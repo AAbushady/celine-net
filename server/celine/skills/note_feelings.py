@@ -45,14 +45,6 @@ def hashes(text: str) -> list[tuple[str, str | None]]:
     return out
 
 
-def checked(felt: str) -> str | None:
-    """The sentence why `felt` is refused, or None when it is fine (or empty)."""
-    if len(felt.strip()) > FELT_MAX:
-        return (f"felt is a word or a few, at most {FELT_MAX} characters, and this one has "
-                f"{len(felt.strip())}. Nothing was saved.")
-    return None
-
-
 async def keep(store, path: str, old: str | None, new: str, felt: str,
                conversation_id: str) -> int:
     """`felt` given to each section of `new` that `old` did not have word for word. -> how

@@ -275,8 +275,6 @@ class Notebook:
             return ToolResult(content=self.cfg.substitute(
                 f"{path} is {{{{username}}}}'s, not yours to change. You can read it. "
                 f"Write your own version somewhere else if you want one."), is_error=True)
-        if why := note_feelings.checked(felt):
-            return ToolResult(content=why, is_error=True)
         old = p.read_text() if p.is_file() else None
         if old is not None and mode is None:
             return ToolResult(content=(
@@ -406,8 +404,6 @@ class Notebook:
         if not p.exists():
             return ToolResult(content=f"{path} does not exist. notebook__write makes a new "
                                       f"note.", is_error=True)
-        if why := note_feelings.checked(felt):
-            return ToolResult(content=why, is_error=True)
         if isinstance(edits, str):
             try:                        # the list sent as its JSON text
                 edits = json.loads(edits)
@@ -469,9 +465,14 @@ class Notebook:
     async def _felt(self, ctx: ToolContext, path: str, old: str | None, new: str,
                     felt: str) -> str:
         """`felt` kept with the sections of `new` this save made or changed
-        (note_feelings.keep); what the answer says of it, "" without one."""
+        (note_feelings.keep); what the answer says of it, "" without one. One over
+        FELT_MAX characters is not kept and the save stands: a feeling never costs the
+        text it came with (bug 106)."""
         if not felt.strip():
             return ""
+        if len(felt.strip()) > note_feelings.FELT_MAX:
+            return (f" The feeling was not kept: felt is a word or a few, at most "
+                    f"{note_feelings.FELT_MAX} characters, and it had {len(felt.strip())}.")
         if await folder_of(ctx):
             return " A sub-agent's feeling is not kept."
         n = await note_feelings.keep(ctx.store, path, old, new, felt, ctx.conversation_id)

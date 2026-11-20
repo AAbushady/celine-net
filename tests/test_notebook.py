@@ -621,10 +621,16 @@ async def test_a_feeling_stays_with_the_text_it_was_written_with(store, cfg):
     assert "What you felt is kept with 1 section." in out.content, out.content
     assert "the top felt \"proud, a bit shy\"; \"## drinks\" felt \"tired\"" in \
         (await nb.read(ctx, "opinions/food.md")).content, "a head line is not the text"
-    before = (cfg.agent.notebook / "opinions/food.md").read_text()
-    out = await nb.write(ctx, "opinions/food.md", "x", "food", mode="append", felt="w" * 81)
-    assert out.is_error and out.content.startswith("felt is a word or a few, at most 80")
-    assert (cfg.agent.notebook / "opinions/food.md").read_text() == before
+    out = await nb.write(ctx, "opinions/food.md", "- water: yes", "food", mode="append",
+                         felt="w" * 81)
+    assert not out.is_error and "The feeling was not kept: felt is a word or a few, at most " \
+        "80 characters, and it had 81." in out.content, "bug 106: the text is saved"
+    assert (cfg.agent.notebook / "opinions/food.md").read_text().endswith("- water: yes")
+    a = _anchors((await nb.read(ctx, "opinions/food.md")).content)
+    out = await nb.edit(ctx, "opinions/food.md", [{"op": "replace", "start": a[2],
+                                                   "text": "keys: food, tea"}], felt="w" * 92)
+    assert not out.is_error and "and it had 92." in out.content
+    assert "keys: food, tea" in (cfg.agent.notebook / "opinions/food.md").read_text()
     parent = await conversations.create(store)
     sub = await conversations.create(store, agent_of=parent, agent_name="scout one",
                                      notebook_folder="agents/scout")
