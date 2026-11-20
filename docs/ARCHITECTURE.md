@@ -495,8 +495,9 @@ past_conversations__read(...) reads them): ...", the summary's address; then the
 newest valid compaction, tool results verbatim or, for replies at or before
 `context_state.aged_through`, as a stub (`compact.stub`: the call, its first lines, its
 size, up to 40 message refs, the lines whose refs it cited in a later reply kept whole).
-`notebook__*` and results under 300 tokens are never shortened; a result that carries an
-image is shortened like any other. The calls of those replies go with every string argument over
+Results under 300 tokens are never shortened, and `notebook__*` results only by a turn that
+fills the context (the `turn` row below); a result that carries an image is shortened like
+any other. The calls of those replies go with every string argument over
 about 300 tokens shortened (`compact.short_arguments`): its first line, then "… [N lines,
 about T tokens, shortened; the call is kept: <id>; read it back with
 past_conversations__read_tool_call(id=...)]", the JSON still valid (a heredoc written
@@ -568,7 +569,7 @@ of the loaded model's window:
 |---|---|---|
 | turn start (`start`) | above 60 %, down to 45 %, keeping the current exchange and the 2 before it; never for less than 4,000 tokens | still above 75 %: down to 40 %, keeping at least the current exchange and the 2 before it |
 | right after a `done` turn (`background`) | same | above 60 %, so the next turn usually starts from a ready summary |
-| between steps (`turn`) | next request above 85 %: down to 30 %, never the last 2 results, this turn's included | still above 75 % |
+| between steps (`turn`) | next request above 85 %: down to 30 %, never the last 2 results, this turn's included; still above 85 %, the oldest results with `notebook__*` ones too, down to 60 % (`_age_notes`; also in `emergency`): a note whose newest read is such a stub is not edited or replaced until it is read again (`context.unseen`, the stub says so) | still above 75 % |
 | the server said it does not fit (`emergency`) | all but the last result | down to the current exchange |
 | `/compact [focus]` (`manual`) | nothing | everything but the latest exchange |
 | `/usage` and `GET .../context` (`dry`) | reports what it would do | reports |

@@ -23,9 +23,11 @@ the notes on {{username}} under `people/` and every note with a line `load: alwa
 the top (one over 1.5 KB with only its head lines and the lines you start with `!!`,
 the rest by `notebook__read`; samples.md, the replies {{username}} kept as voice samples, always whole).
 How you talk is not a note: it is your talk (me__read, me__edit). Any other note you read
-with `notebook__read`: its text stays in the conversation as that read's result, and an
-old result gets shortened like any other. Every note stays in your index and you can
-read it any time. A note can also be left out of one conversation; the block then names
+with `notebook__read`: its text stays in the conversation as that read's result. Only a
+turn that runs out of room shortens its oldest note reads, and the note itself stays as it
+is: read it again before you change it, since an edit or a replacing write of a note whose
+read was shortened waits for that read. Every note stays in your index and you can read
+it any time. A note can also be left out of one conversation; the block then names
 it.
 
 Head lines sit at the top of a note, right under the Last changed line, before the

@@ -282,6 +282,8 @@ class Notebook:
             return ToolResult(content=(
                 f"{path} exists ({_lines(old)}). Nothing was saved: mode=\"append\" adds "
                 f"content to its end, mode=\"replace\" replaces all its text."), is_error=True)
+        if old is not None and mode == "replace" and (why := _out_of_view(ctx, path)):
+            return ToolResult(content=why, is_error=True)
         p.parent.mkdir(parents=True, exist_ok=True)
         first = 0                                   # an append: the number of its first line
         if mode == "append" and old is not None:
@@ -369,6 +371,8 @@ class Notebook:
         if not lines:
             body = "(empty)"
         content = head + body
+        from ..turns import context
+        context.seen(ctx.conversation_id, path)     # in view again: it may be changed
         return ToolResult(content=content, display={"path": path, "bytes": len(text),
                                                     "owner": self.owner(path),
                                                     "class": class_line(text)})
@@ -404,14 +408,18 @@ class Notebook:
                                       f"note.", is_error=True)
         if why := note_feelings.checked(felt):
             return ToolResult(content=why, is_error=True)
-        text = p.read_text(newline="")
-        lines, newline, trailing = lines_of(text)
-        has_stamp = bool(lines) and is_stamp(lines[0])
         if isinstance(edits, str):
             try:                        # the list sent as its JSON text
                 edits = json.loads(edits)
             except ValueError:
                 pass
+        adds_only = isinstance(edits, list) and bool(edits) and all(
+            isinstance(e, dict) and e.get("op") == "append" for e in edits)
+        if not adds_only and (why := _out_of_view(ctx, path)):
+            return ToolResult(content=why, is_error=True)
+        text = p.read_text(newline="")
+        lines, newline, trailing = lines_of(text)
+        has_stamp = bool(lines) and is_stamp(lines[0])
         moved: list[str] = []
         try:
             edits = [{**e, "text": _joined(e["text"])}
@@ -1001,6 +1009,16 @@ def _lines(text: str) -> str:
 def _folder(path: str) -> ToolResult:
     return ToolResult(content=f"{path} is a folder. notebook__list(folder=\"{path}\") "
                               f"shows its notes.", is_error=True)
+
+
+def _out_of_view(ctx: ToolContext, path: str) -> str | None:
+    """The refusal of a change to note `path` whose read this turn's context shortened to
+    make room (turns/context.py unseen): it is changed only once it is in view again."""
+    from ..turns import context
+    if path not in context.unseen(ctx.conversation_id):
+        return None
+    return (f"Nothing changed in {path}: your read of it was shortened to make room in this "
+            f"turn. notebook__read shows it again; change it after that.")
 
 
 def _read_deleted(entry: dict) -> str:

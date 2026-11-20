@@ -158,9 +158,16 @@ def stub(name: str, arguments: str | None, content: str | None,
             more = len(kept) - MAX_CITED_LINES
             out.append("Lines you cited, kept whole:\n" + "\n".join(kept[:MAX_CITED_LINES])
                        + (f"\n(+{more} more cited lines)" if more > 0 else ""))
-    out.append("The full text is no longer in view. Call the tool again, or get the "
+    out.append(NOTE_GONE if name == "notebook__read" else
+               "The full text is no longer in view. Call the tool again, or get the "
                "reference with chat_archive__get_messages.")
     return "\n".join(out)
+
+
+# the end of a note read's stub (turns/context.py _age_notes): the note is what it was, and
+# notebook__edit and a replacing notebook__write wait for a read of it (context.unseen)
+NOTE_GONE = ("The note's text is no longer in view; the note itself is unchanged. "
+             "notebook__read shows it again, and it can be changed after that.")
 
 
 MAX_DROPPED_REFS = 60

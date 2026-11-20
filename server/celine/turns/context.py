@@ -21,7 +21,10 @@ Modes (who asks):
 - "background" after a turn ended: the same, but compacts above 60 %, so the next turn
                usually starts from a ready summary.
 - "turn"       between the steps of one turn when the next request would pass 85 %:
-               ages everything but the last 2 results, compacts if still above 75 %.
+               ages everything but the last 2 results, compacts if still above 75 %;
+               still above 85 %, its oldest results age with their notebook results
+               too, as few as bring it to 60 % (_age_notes), and a note whose newest
+               read went that way is not changed until it is read again (`unseen`).
 - "emergency"  the backend said the request does not fit: ages everything but the
                last result, compacts down to the current turn.
 - "manual"     /compact: summarises all but the latest exchange, now.
@@ -46,7 +49,9 @@ tries again. No other model is asked.
 """
 from __future__ import annotations
 
+import json
 import logging
+import posixpath
 import weakref
 from dataclasses import dataclass, field
 from typing import Any
@@ -80,7 +85,8 @@ class Policy:
     min_edit_tokens: int = 4000    # never break the prompt cache for less
     turn_min_edit_tokens: int = 2000   # ... mid-turn, where every step breaks it anyway
     never_age_below: int = 300     # small results are cheap and often load-bearing
-    never_age: tuple[str, ...] = ("notebook__",)
+    never_age: tuple[str, ...] = ("notebook__",)   # ... save in a turn that fills the context
+    notes_to: float = 0.60         # ... the notebook results such a turn ages go down to this
     summary_cap: int = 3000        # tokens of the summary
     summary_input_share: float = 0.5   # of the window, per summary request
 
@@ -292,8 +298,9 @@ def _kept(call: dict, policy: Policy) -> bool:
     return any((call.get("name") or "").startswith(p) for p in policy.never_age)
 
 
-def _agable(call: dict, policy: Policy, counter) -> bool:
-    if _kept(call, policy):
+def _agable(call: dict, policy: Policy, counter, notes: bool = False) -> bool:
+    """`notes`: a call that never ages ages too (_age_notes)."""
+    if _kept(call, policy) and not notes:
         return False
     if call.get("attachments") or (call.get("display") or {}).get("see"):
         return True                     # an image goes with its result
@@ -326,6 +333,9 @@ class _Plan:
         self.start = self.pos[self.compaction["through_message_id"]] + 1 \
             if self.compaction else 0
         self.mark = self.pos.get(view["aged"] or "", -1)
+        # results at or before this position go as stubs, notebook results too
+        # (_age_notes); set by the build of a turn that fills the context, never kept
+        self.notes_mark = -1
         self._whole: tuple[int, frozenset[str]] | None = None
         self.limit = limit
         self.opening = ""           # what goes before its first message (history)
@@ -354,43 +364,53 @@ class _Plan:
         return cut
 
     # -- rendering
+    @property
+    def edge(self) -> int:
+        """The newest aged position: the mark, or past it the notebook results' mark."""
+        return max(self.mark, self.notes_mark)
+
     def aged(self, it: _Item) -> bool:
-        return bool(it.calls) and it.idx <= self.mark
+        return bool(it.calls) and it.idx <= self.edge
 
     def whole(self) -> frozenset[str]:
         """The aged calls whose arguments still go whole: the newest call of each tool at
-        or before the mark. A model whose every earlier call of a tool shows shortened
+        or before the edge. A model whose every earlier call of a tool shows shortened
         copies that form, mark and all, so one whole call of each tool stays. The set
-        changes only when the mark moves, so the request's prefix stays the same bytes
+        changes only when the edge moves, so the request's prefix stays the same bytes
         between agings."""
-        if self._whole is None or self._whole[0] != self.mark:
+        edge = self.edge
+        if self._whole is None or self._whole[0] != edge:
             newest: dict[str, str] = {}
             for it in self.all_items:
-                if it.idx > self.mark:
+                if it.idx > edge:
                     break
                 for c in it.calls or ():
                     newest[c["name"]] = c["id"]
-            self._whole = (self.mark, frozenset(newest.values()))
+            self._whole = (edge, frozenset(newest.values()))
         return self._whole[1]
 
-    def _key(self, it: _Item, aged: bool) -> tuple[bool, frozenset[str]]:
+    def _key(self, it: _Item, aged: bool,
+             notes: bool | None = None) -> tuple[bool, frozenset[str], bool]:
+        """`notes`: its notebook results age too, else as `notes_mark` has it."""
         if not aged or not it.calls:
-            return aged, frozenset()
+            return aged, frozenset(), False
         whole = self.whole()
-        return aged, frozenset(c["id"] for c in it.calls if c["id"] in whole)
+        return (aged, frozenset(c["id"] for c in it.calls if c["id"] in whole),
+                it.idx <= self.notes_mark if notes is None else notes)
 
-    def wire(self, it: _Item, aged: bool) -> list[dict]:
-        key = self._key(it, aged)
+    def wire(self, it: _Item, aged: bool, notes: bool | None = None) -> list[dict]:
+        key = self._key(it, aged, notes)
         if key not in it._wire:
-            it._wire[key] = calls_wire(self.cfg, it, self.guarded, self if aged else None) \
+            it._wire[key] = calls_wire(self.cfg, it, self.guarded, self if aged else None,
+                                       key[2]) \
                 if it.calls else wire_message(self.cfg, it)
         return it._wire[key]
 
-    def cost(self, it: _Item, aged: bool | None = None) -> int:
+    def cost(self, it: _Item, aged: bool | None = None, notes: bool | None = None) -> int:
         a = self.aged(it) if aged is None else aged
-        key = self._key(it, a)
+        key = self._key(it, a, notes)
         if key not in it._cost:
-            it._cost[key] = sum(self.counter.message(w) for w in self.wire(it, a))
+            it._cost[key] = sum(self.counter.message(w) for w in self.wire(it, a, notes))
         return it._cost[key]
 
     def history(self) -> list[dict]:
@@ -464,11 +484,13 @@ def wire_message(cfg, it: _Item) -> list[dict]:
     return [{"role": it.role, "content": it.content, **_thought(it), ORIGIN: came}]
 
 
-def calls_wire(cfg, it: _Item, guarded: bool, plan: _Plan | None = None) -> list[dict]:
+def calls_wire(cfg, it: _Item, guarded: bool, plan: _Plan | None = None,
+               notes: bool = False) -> list[dict]:
     """A reply with calls on the wire: the reply with its thinking, each result, and the
     images of its results after them as a user message. With `plan`, aged as `plan` ages
-    it. A turn's next step (step_wire) and every later build send a reply through here,
-    so the server's cached prefix holds from one request to the next."""
+    it; `notes`, its notebook results too. A turn's next step (step_wire) and every later
+    build send a reply through here, so the server's cached prefix holds from one request
+    to the next."""
     aged = plan is not None
     # an aged call's long string arguments go shortened (compact.short_arguments),
     # whatever the size of its result, where the request offers the tool that reads
@@ -488,7 +510,7 @@ def calls_wire(cfg, it: _Item, guarded: bool, plan: _Plan | None = None) -> list
         came = origin(it.cid, turn=it.turn, message=c.get("result_message_id"),
                       call=c["id"])
         res = c["result"] if c["result"] is not None else "result unavailable"
-        stubbed = aged and _agable(c, plan.policy, plan.counter)
+        stubbed = aged and _agable(c, plan.policy, plan.counter, notes)
         if not stubbed:
             res = mark.shown(res, c.get("display"), guarded)  # guard/mark.py
         images: list[dict] = []
@@ -640,11 +662,20 @@ async def _build(store, cfg, backend, cid, system, tools, mode, focus, policy,
                 "results": n, "tokens_saved": saved, "scope": mode,
                 "tokens_before": now_used})
 
+    # 4. a turn that still fills the context: its oldest notebook results age too
+    _age_notes(run)
+    if mode in ("start", "turn", "emergency"):
+        if gone := _out_of_view(plan):
+            _unseen[cid] = gone
+        else:
+            _unseen.pop(cid, None)
+
     msgs = plan.messages(system)
     est = counter.request(msgs, tools)
 
     aged_n = sum(1 for it in plan.items if plan.aged(it)
-                 for c in it.calls or [] if _agable(c, policy, counter))
+                 for c in it.calls or [] if _agable(c, policy, counter,
+                                                    it.idx <= plan.notes_mark))
     verb = sum(plan.cost(it) for it in plan.items if not plan.aged(it))
     aged_t = sum(plan.cost(it) for it in plan.items if plan.aged(it))
     summary_t = counter.estimate(plan.system(system)) - counter.estimate(system) \
@@ -681,6 +712,83 @@ async def _age(run: _Run) -> None:
         "results": n, "tokens_saved": saved, "scope": run.mode, "tokens_before": before})
     log.info("aged tool results", extra={"event": "context.aged", "mode": run.mode,
                                           "results": n, "saved": saved})
+
+
+def _age_notes(run: _Run) -> None:
+    """A turn whose next request is still over `turn_at` after every other result aged
+    (mid-turn, an emergency): its oldest results become stubs, notebook results too, as
+    few as bring it to `notes_to`; past the mark when the mark could not move (a run of
+    notebook reads alone gives it nothing to gain). Never at a turn's start or for less: a
+    note's text stays in view until its turn runs out of room. The newest results stay
+    whole, as many as the mode's aging keeps, and the stored rows are untouched."""
+    plan, policy = run.plan, run.policy
+    rule = _age_rule(run.mode, policy)
+    if run.mode not in ("turn", "emergency") or rule is None:
+        return
+    used = run.used()
+    if used <= policy.turn_at * run.win:
+        return
+    cands = [it for it in plan.items if it.calls]
+    kept, cut = 0, len(cands)
+    while cut > 0 and kept < rule.keep:
+        cut -= 1
+        kept += len(cands[cut].calls or [])
+    target = int(policy.notes_to * run.win)
+    saved, n = 0, 0
+    for it in cands[:cut]:
+        gain = plan.cost(it) - plan.cost(it, True, True)
+        if gain <= 0:
+            continue
+        plan.notes_mark = it.idx
+        saved += gain
+        n += sum(1 for c in it.calls if _kept(c, policy)
+                 and _agable(c, policy, plan.counter, True))
+        if used - saved <= target:
+            break
+    if n:
+        run.actions.append(f"shortened {n} notebook results ({saved:,} tokens)")
+        log.info("aged notebook results", extra={"event": "context.aged_notes",
+                                                  "mode": run.mode, "results": n,
+                                                  "saved": saved})
+
+
+# conversation -> the notes whose newest read in its request is a stub (_age_notes):
+# skills/notebook.py changes none of them until it reads them again
+_unseen: dict[str, frozenset[str]] = {}
+
+
+def unseen(cid: str) -> frozenset[str]:
+    """The notes conversation `cid` read whose text is out of its view now."""
+    return _unseen.get(cid, frozenset())
+
+
+def seen(cid: str, path: str) -> None:
+    """Note `path` was read again in conversation `cid`: its text is in view."""
+    if left := unseen(cid) - {path}:
+        _unseen[cid] = left
+    else:
+        _unseen.pop(cid, None)
+
+
+def note_path(arguments: str | None) -> str | None:
+    """The note a notebook call names, as skills/notebook.py places it ("a/./b.md": a/b.md)."""
+    try:
+        got = json.loads(arguments or "{}")
+    except ValueError:
+        return None
+    path = got.get("path") if isinstance(got, dict) else None
+    return posixpath.normpath(path.strip()) if isinstance(path, str) and path.strip() else None
+
+
+def _out_of_view(plan: _Plan) -> frozenset[str]:
+    """The notes whose newest notebook__read in the request goes as a stub."""
+    newest: dict[str, bool] = {}
+    for it in plan.items:
+        for c in it.calls or ():
+            if c["name"] == "notebook__read" and (path := note_path(c["arguments"])):
+                newest[path] = it.idx <= plan.notes_mark and \
+                    _agable(c, plan.policy, plan.counter, True)
+    return frozenset(p for p, gone in newest.items() if gone)
 
 
 def _age_rule(mode: str, p: Policy) -> Rule | None:
