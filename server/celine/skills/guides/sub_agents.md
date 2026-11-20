@@ -37,8 +37,10 @@ need only when this conversation does.
   also write, such as notes, and open and act on pages. Without `access` it is read, or work when you give a
   folder.
 - `folder`: a folder of your notebook, such as `agents/<name>`. It sees (and with work
-  access writes) only that folder. Without it, your whole notebook, or the folder you
-  are limited to yourself.
+  access writes) only that folder, and the notes that come back to it on their own
+  ([your memory]) are only that folder's. Without it, your whole notebook, or the folder
+  you are limited to yourself, and your notes on its topic come back to it. A sub-agent
+  that checks your work blind gets a folder that holds none of your findings on it.
 - `model`: which of your models it thinks with (models__list names them). A big one for
   hard reading and judgment, a small fast one for many quick lookups. Without it, the
   model this conversation runs on.
