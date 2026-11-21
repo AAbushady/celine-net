@@ -154,7 +154,7 @@ class Box:
         self.ran = []
 
     @tool(read_only=False)
-    async def run(self, ctx, command: str) -> ToolResult:
+    async def run(self, ctx, command: str, terminal: str = "") -> ToolResult:
         """Run a command."""
         self.ran.append(command)
         return ToolResult(content="ok")

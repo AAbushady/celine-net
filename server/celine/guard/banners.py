@@ -56,6 +56,7 @@ SAID = {
     "keep": "Nothing changed.",
     "gates": "That gate is closed in guard.toml. Only the file opens it.",
     "off_limits": "That place is off limits in guard.toml. Only the file opens it.",
+    "push": "A push runs once Bastet can read what it carries. No answer opens it.",
 }
 STILL_FROZEN = " {{name}} stays frozen until you unfreeze {{name}}."
 NOT_READ = "she could not make sense of it, say it in other words."

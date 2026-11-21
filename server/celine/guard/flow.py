@@ -165,10 +165,9 @@ async def check(turn: dict, call: dict, request: list[dict], *, mode: str,
     # image and music prompts are never checked (image moderation is left to the ComfyUI
     # server), the vault has its own taps: only the owner's confirm list reaches them
     if ask is not None and not never(call["name"]):
-        if on["leak"] and sink != "house" and (pieces := [
-                p for p in facts.copies(await facts.private(store, turn, request), sent,
-                                        await facts.outside(store, request))
-                if p.cls in facts.LEAKS and rule_set.gate(rules, p.cls, sink) != "open"]):
+        keep = {c for c in facts.LEAKS if rule_set.gate(rules, c, sink) != "open"}
+        if on["leak"] and sink != "house" and keep and (
+                pieces := await leaks(store, turn, request, call, sent, keep, cfg)):
             p = max(pieces, key=lambda x: facts.CLASSES.index(x.cls))
             found["leak"] = {"what": bastet.KINDS[p.kind], "where": p.where, "cls": p.cls,
                              "sink": bastet.sub(cfg, bastet.SINKS[sink]), "piece": p.text,
@@ -283,6 +282,34 @@ async def check(turn: dict, call: dict, request: list[dict], *, mode: str,
     return await _verdict(v, answers, rules, mode, store, turn, call, cfg)
 
 
+async def leaks(store, turn: dict, request: list[dict], call: dict, sent: list[str],
+                keep: set[str], cfg) -> list[facts.Piece]:
+    """The private pieces of the classes in `keep` the call copies: of the notes of the
+    turn and the classed results of its request (facts.copies), and for a push (its
+    `carries`, push.py) of every note of the notebook (facts.carried, in a thread)."""
+    seen = await facts.outside(store, request)
+    corpus = [p for p in await facts.private(store, turn, request) if p.cls in keep]
+    out = facts.copies(corpus, sent, seen)
+    root = getattr(getattr(cfg, "agent", None), "notebook", None)
+    if call.get("carries") and keep and root is not None:
+        out += await anyio.to_thread.run_sync(lambda: facts.carried(
+            facts.notebook_private(root, keep), call["carries"], seen))
+    return out
+
+
+async def unread(turn: dict, call: dict, why: str, *, mode: str, store, cfg) -> Verdict:
+    """A push Bastet could not read (push.py), stopped like a closed gate, in Watch and
+    On: rule `push`, its row decision "closed", why it could not its piece."""
+    rid = await decisions.record(store, turn=turn, call=call, mode=mode, rule="push",
+                                 does="closed", decision="closed", layer=1, piece=why)
+    metrics.record_guard("closed", "push", 0, mode=mode)
+    log.info("guard push unread", extra={"event": "guard.push_unread", "tool": call["name"],
+                                         "why": why})
+    said = rule_set.TABLE["push"].to_agent.replace("{why}", why)
+    return Verdict("stop", None, rule="push", row=rid, text=bastet.fill(
+        cfg, bastet.STOPPED, said=bastet.sub(cfg, said), why="", then=bastet.CARRY))
+
+
 async def closed(turn: dict, call: dict, request: list[dict], *, mode: str, store,
                  cfg) -> Verdict | None:
     """The closed gates, before any rule and the same in Watch and On: a private piece
@@ -295,8 +322,7 @@ async def closed(turn: dict, call: dict, request: list[dict], *, mode: str, stor
     shut = {c for c in rule_set.GATED if rule_set.gate(rules, c, sink) == "closed"}
     if not shut or never(call["name"]) or not "".join(sent).strip():
         return None
-    corpus = [p for p in await facts.private(store, turn, request) if p.cls in shut]
-    pieces = facts.copies(corpus, sent, await facts.outside(store, request))
+    pieces = await leaks(store, turn, request, call, sent, shut, cfg)
     if not pieces:
         return None
     p = max(pieces, key=lambda x: facts.CLASSES.index(x.cls))

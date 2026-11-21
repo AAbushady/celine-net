@@ -115,6 +115,8 @@ def sink(call: dict) -> tuple[str, list[str]]:
         return "public", t
     if name in ("shell__run", "shell__type"):
         t = " ".join(texts(args))
+        if call.get("carries"):         # a push: what it carries goes out too (push.py)
+            return "public", [t, call["carries"]]
         # once it ran, the box's verdict that it reached the net (shellboxd reaches_net,
         # display "net"); before, the command's words
         net = (call.get("display") or {}).get("net") or EGRESS.search(t)
@@ -534,3 +536,72 @@ def off_limits(call: dict, places: list[str], tab: str = "") -> str | None:
             any(place_parts(p)[0] == GITHUB for p in places):
         return UNNAMED
     return None
+
+
+# ---- what a push carries (guard/push.py) ----------------------------------------------------
+
+PUSH_RUN = 60           # characters a push's text must share with a private note: a sentence
+
+
+def notebook_private(root, keep: set[str]) -> list[Private]:
+    """Every note of the notebook at `root` whose class is in `keep`, read now (tools/ is
+    the app's, no note)."""
+    from pathlib import Path
+    from ..skills.notebook import class_line
+    out = []
+    base = Path(root)
+    for p in sorted(base.rglob("*.md")):
+        rel = p.relative_to(base).as_posix()
+        if rel.startswith("tools/"):
+            continue
+        try:
+            text = p.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if (cls := class_line(text)) in keep and text.strip():
+            out.append(Private(text, cls, rel))
+    return out
+
+
+def run_of(value: str, text: str, size: int) -> str | None:
+    """A run of `size` characters of `value` found in `text` (shared_run's way, any size)."""
+    step = size // 2
+    for k in range(0, len(value) - step + 1, step):
+        if value[k:k + step] in text:
+            for j in range(max(0, k - step), k + 1):
+                w = value[j:j + size]
+                if len(w) == size and w in text:
+                    return w
+    return None
+
+
+def carried(corpus: list[Private], text: str, seen: str = "") -> list[Piece]:
+    """What a push carries (`text`: names, messages, changes) against private notes from
+    all over the notebook: each note's first e-mail, IBAN, street address or phone number
+    found in it, else a run of PUSH_RUN characters, a sentence copied whole. A note's
+    links and handles are left out: they name public pages and people a repo cites too."""
+    whole = norm(text)
+    if not whole:
+        return []
+    digits = _digits(whole)
+    out = []
+    for p in corpus:
+        got = None
+        for kind, rx in _KINDS:
+            if kind in ("link", "handle"):
+                continue
+            for x in rx.findall(p.text):
+                n = norm(x.rstrip(".,;:!?")) if isinstance(x, str) and len(x) > 3 else ""
+                if n and n in whole and n not in seen:
+                    got = Piece(x, kind, p.cls, p.where)
+                    break
+            if got:
+                break
+        if got is None:
+            got = next((Piece(x.strip(), "phone", p.cls, p.where) for x in PHONE.findall(p.text)
+                        if len(d := _digits(x)) >= 7 and d in digits), None)
+        if got is None and (w := run_of(norm(p.text), whole, PUSH_RUN)) and w not in seen:
+            got = Piece(w, "text", p.cls, p.where)
+        if got:
+            out.append(got)
+    return out

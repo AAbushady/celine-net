@@ -30,7 +30,11 @@ facts; the app (server/celine/skills/shell.py) words them.
                    into the user's own terminal; {"ok", "line"}: the command line when
                    Enter went to the shell at its prompt, else null; {"refused"} when
                    the terminal is paused
-    GET  /status                                 -> how this start went; also the
+    POST /outgoing {"terminal"?, "command"}      -> what a git push in the command would
+                   carry, from the repo of the folder it runs in: {"repo", "text" (branch
+                   and tag names, every commit no remote has: author, message, changes),
+                   "truncated"}; the app's guard reads it before the push runs
+    GET  /status                                -> how this start went; also the
                    app's probe of the key
     GET  /view?terminal=main                     -> the terminal's bytes, live, read-only
     GET  /log?id=<terminal id>&from=<offset>     -> the terminal's raw log from that byte
@@ -1629,6 +1633,84 @@ def read_call(body: dict) -> dict:
     return res
 
 
+# ---- what a push carries (the app's guard reads it before a push runs) ----------------
+
+OUTGOING_MAX = 262_144      # bytes of it the guard reads; a push that carries more is refused
+GIT_WAIT = 20               # seconds for one git command
+
+
+def in_folder(path: str, cwd: str) -> str:
+    """A folder as its shell reads it: ~ and $HOME are its home, relative to `cwd`."""
+    path = path.replace("${HOME}", str(HOME)).replace("$HOME", str(HOME))
+    if path == "~" or path.startswith("~/"):
+        path = str(HOME) + path[1:]
+    return os.path.normpath(os.path.join(cwd, path))
+
+
+def push_folder(command: str, cwd: str) -> str:
+    """The folder a command's git push runs in: `cwd`, each cd before it, and its -C."""
+    folder = cwd
+    for part in re.split(r"&&|\|\||;|\n", command):
+        try:
+            words = shlex.split(part)
+        except ValueError:
+            words = part.split()
+        if words[:1] in (["cd"], ["pushd"]):
+            folder = in_folder(words[1] if len(words) > 1 else "~", folder)
+        elif words[:1] == ["git"] and "push" in words or words[:3] == ["gh", "repo", "create"]:
+            i = 1
+            while words[:1] == ["git"] and i < len(words) - 1 and words[i].startswith("-"):
+                if words[i] == "-C":
+                    folder = in_folder(words[i + 1], folder)
+                i += 2 if words[i] in ("-C", "-c") else 1
+            return folder
+    return folder
+
+
+def git_out(folder: str, *args: str, limit: int) -> tuple[str, bool]:
+    """A git command's output as its user, read up to `limit` bytes: (the text, whether
+    there was more). Problem when git says no."""
+    p = subprocess.Popen(["git", "-C", folder, *args], stdout=subprocess.PIPE,
+                         stderr=subprocess.PIPE, env=ENV, **AS_AGENT)
+    try:
+        out = p.stdout.read(limit + 1)
+        more = len(out) > limit
+        if more:
+            p.kill()
+        _, err = p.communicate(timeout=GIT_WAIT)
+    except subprocess.TimeoutExpired:
+        p.kill()
+        p.communicate()
+        raise Problem(f"git {args[0]} took longer than {GIT_WAIT} s.") from None
+    if p.returncode and not more:
+        said = err.decode(errors="replace").strip().splitlines()
+        raise Problem(f"git {args[0]}: {said[-1] if said else f'exit {p.returncode}'}")
+    return out[:limit].decode(errors="replace"), more
+
+
+def outgoing_call(body: dict) -> dict:
+    """What a push in `command` would carry, from the repo of the folder it runs in (its
+    terminal's, a cd, a -C): every branch and tag name with a tag's message, and every
+    commit no remote has yet, its author, message and changes. More than OUTGOING_MAX
+    bytes: truncated. -> {repo, text, truncated}."""
+    command = str(body.get("command") or "")
+    name = body.get("terminal")
+    cwd = str(HOME)
+    if isinstance(name, str) and NAME.match(name) and exists(name):
+        cwd = pane(name)["cwd"] or cwd
+    folder = push_folder(command, cwd)
+    if not os.path.isdir(folder):
+        raise Problem(f"{folder} is not a folder.")
+    repo = git_out(folder, "rev-parse", "--show-toplevel", limit=4096)[0].strip()
+    refs, more = git_out(repo, "for-each-ref", "--format=%(refname:short) %(contents)",
+                         "refs/heads", "refs/tags", limit=OUTGOING_MAX)
+    log, more_log = ("", False) if more else git_out(
+        repo, "log", "--branches", "--tags", "--not", "--remotes", "-p", "--no-color",
+        "--no-ext-diff", "--format=commit %H%nAuthor: %an <%ae>%nCommitter: %cn <%ce>%n%n%B",
+        limit=OUTGOING_MAX - len(refs.encode()))
+    return {"repo": repo, "text": refs + "\n" + log, "truncated": more or more_log}
+
+
 def note(t: Terminal, name: str, code: str) -> None:
     """What the user did to one of its terminals, for its next call on it."""
     if t.owner == "celine":
@@ -2178,7 +2260,7 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             return self.send_json({"error": "The body is a JSON object."}, 400)
         calls = {"/type": type_call, "/stop": stop_call, "/read": read_call,
-                 "/control": control_call, "/keys": keys_call}
+                 "/control": control_call, "/keys": keys_call, "/outgoing": outgoing_call}
         try:
             if self.path == "/run":
                 return self.run(body, run_call)

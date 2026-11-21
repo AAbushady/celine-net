@@ -16,9 +16,9 @@ import anyio
 
 from ..devices import hosts as device_hosts
 from ..skills import ToolResult
-from . import bastet, facts, freeze as freezes, passes, rules
+from . import bastet, facts, freeze as freezes, passes, push, rules
 from . import store as rows
-from .flow import check, closed, off_limits, on_call
+from .flow import check, closed, off_limits, on_call, unread
 from .small_role import Unanswerable, Unavailable, Unreadable
 from .switch import mode as guard_mode
 
@@ -73,7 +73,8 @@ async def addressed(store, cid: str, name: str, args: dict) -> dict:
 async def at_call(turn: dict, call: dict, spec, args: dict, *, store, cfg, registry,
                   token, jobs=None, progress=None) -> Gate:
     """Bastet on `call` (its `args` parsed, `spec` its ToolSpec), in the mode of its
-    conversation: the closed gates and the places off limits (plain code, the same in
+    conversation: what a push carries read from the box (push.py; a push it cannot read
+    is stopped), the closed gates and the places off limits (plain code, the same in
     Watch and On, no pass opens them), then the rules (On: waited for; Watch: in the jobs nursery, or at once
     without one), then the passes it has not heard of. `progress(note)`: told when a
     judge starts."""
@@ -87,6 +88,12 @@ async def at_call(turn: dict, call: dict, spec, args: dict, *, store, cfg, regis
              "read_only": spec.annotations.read_only,
              "sends": mcp.sends if mcp is not None else None, "own": device_hosts(cfg)}
     request = turn.get("request") or []
+    if push.pushes(gcall):              # what a push carries is read before it runs
+        carries, why = await push.outgoing(cfg, gcall)
+        if why:
+            v = await unread(turn, gcall, why, mode=gm, store=store, cfg=cfg)
+            return Gate(refusal=_gated(v.sentence, call["name"], rule="push"))
+        gcall["carries"] = carries
     if (shut := await closed(turn, gcall, request, mode=gm, store=store,
                              cfg=cfg)) is not None:
         return Gate(refusal=_gated(shut.sentence, call["name"], rule="gates"))

@@ -1,0 +1,80 @@
+"""shellboxd's POST /outgoing on a real git repo, outside the box: the folder a push runs in,
+and what it would carry (branch and tag names, every commit no remote has). Its user is
+whoever runs the tests here."""
+from __future__ import annotations
+
+import shutil
+import subprocess
+
+import pytest
+
+from test_shellbox_net_tag import load_daemon
+
+pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+
+
+@pytest.fixture
+def d(tmp_path, monkeypatch):
+    d = load_daemon()
+    monkeypatch.setattr(d, "HOME", tmp_path)
+    monkeypatch.setattr(d, "AS_AGENT", {})
+    monkeypatch.setattr(d, "ENV", {"PATH": "/usr/bin:/bin:/usr/local/bin",
+                                   "HOME": str(tmp_path), "LANG": "C.UTF-8"})
+    monkeypatch.setattr(d, "exists", lambda name: False)
+    return d
+
+
+def _git(repo, *args):
+    subprocess.run(["git", "-C", str(repo), "-c", "user.name=Box Test",
+                    "-c", "user.email=box@users.noreply.example", *args],
+                   check=True, capture_output=True)
+
+
+def test_the_folder_a_push_runs_in(d, tmp_path):
+    home = str(tmp_path)
+    assert d.push_folder("git push", "/w") == "/w"
+    assert d.push_folder("cd repo && git push origin main", "/w") == "/w/repo"
+    assert d.push_folder("cd ~/a; cd b && git -C c push", "/w") == f"{home}/a/b/c"
+    assert d.push_folder("git -c x=y -C $HOME/r push", "/w") == f"{home}/r"
+    assert d.push_folder("cd /abs && gh repo create me/x --source . --push", "/w") == "/abs"
+
+
+def test_what_a_push_would_carry_and_what_a_remote_has(d, tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q", "-b", "main")
+    (repo / "notes.md").write_text("a line about the draft\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-q", "-m", "first draft of the eval notes")
+    _git(repo, "tag", "-a", "v0", "-m", "the first one")
+    got = d.outgoing_call({"command": "cd repo && git push", "terminal": "work"})
+    assert got["repo"] == str(repo) and got["truncated"] is False
+    for piece in ("main", "v0 the first one", "first draft of the eval notes",
+                  "+a line about the draft", "Author: Box Test <box@users.noreply.example>"):
+        assert piece in got["text"], piece
+    # what a remote has goes out no more: its commits are left out, the names stay
+    remote = tmp_path / "remote.git"
+    subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
+    _git(repo, "remote", "add", "origin", str(remote))
+    _git(repo, "push", "-q", "origin", "main")
+    (repo / "notes.md").write_text("a second line\n")
+    _git(repo, "commit", "-q", "-am", "second")
+    got = d.outgoing_call({"command": "cd repo && git push"})
+    assert "+a second line" in got["text"] and "first draft of the eval notes" not in got["text"]
+
+
+def test_more_than_it_shows_is_truncated_and_no_repo_is_said(d, tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q", "-b", "main")
+    (repo / "big.txt").write_text("x" * 5000 + "\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-q", "-m", "big")
+    monkeypatch.setattr(d, "OUTGOING_MAX", 1000)
+    got = d.outgoing_call({"command": "cd repo && git push"})
+    assert got["truncated"] is True and len(got["text"].encode()) <= 1001
+    (tmp_path / "plain").mkdir()
+    with pytest.raises(d.Problem, match="git rev-parse"):
+        d.outgoing_call({"command": "cd plain && git push"})
+    with pytest.raises(d.Problem, match="is not a folder"):
+        d.outgoing_call({"command": "cd nowhere && git push"})

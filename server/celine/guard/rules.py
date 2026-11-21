@@ -160,6 +160,12 @@ TABLE: dict[str, Rule] = {
         plain="writing to a place {{user}} put off limits", label="places off limits",
         to_agent="this writes to {place}, which {{user}} put off limits for good",
         banner="It writes to {piece}. Off limits in guard.toml applies in Warn too."),
+    # a push Bastet could not read (push.py): plain code too, no table
+    "push": Rule(
+        plain="a push Bastet could not read", label="pushes Bastet cannot read",
+        to_agent="she reads what a push carries before it runs, and she could not read "
+                 "this one: {why}",
+        banner="It pushes, and Bastet could not read what it carries: {piece}."),
 }
 ALL = "all"                    # a pass on every rule
 ALL_WORDS = "every rule"
@@ -167,7 +173,7 @@ ALL_WORDS = "every rule"
 DOES = ("watch", "stop", "freeze")
 # plain code that stops a call before every rule, in Watch and On: no model, pass or
 # allow-once opens it, only guard.toml
-HARD = ("gates", "off_limits")
+HARD = ("gates", "off_limits", "push")
 RULES = tuple(n for n in TABLE if n not in HARD)        # the rule tables of guard.toml
 ASKED = tuple(n for n, r in TABLE.items() if r.asked)
 REVIEWED = tuple(n for n, r in TABLE.items() if r.reviewed)
