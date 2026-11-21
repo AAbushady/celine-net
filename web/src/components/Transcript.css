@@ -50,13 +50,13 @@
 .ui-msg--mine .ui-msg__before > .ui-fold { display: flex; flex-direction: column; align-items: flex-end; flex-basis: 100%; }
 /* its column takes the fold's own width: a head pulled out by a margin would be cut short */
 .ui-msg--mine .ui-msg__before > .ui-fold > .ui-fold__head { flex-shrink: 0; margin-left: 0; }
-.msg__audio {
-  display: flex; align-items: center; gap: var(--s-2); padding: var(--s-2) var(--s-3); border-radius: var(--r-md);
-  background: var(--surface-2);
+.msg__media {
+  display: flex; flex-direction: column; align-items: stretch; gap: var(--s-1); width: min(30rem, 100%);
+  padding: var(--s-2) var(--s-3); border-radius: var(--r-md); background: var(--surface-2);
 }
-.msg__audio { flex-direction: column; align-items: stretch; gap: var(--s-1); width: min(30rem, 100%); }
-.msg__audio-title { font-weight: var(--fw-medium); }
-.msg__audio audio { width: 100%; height: var(--h-md); }
+.msg__media-title { font-weight: var(--fw-medium); }
+.msg__media audio { width: 100%; height: var(--h-md); }
+.msg__media video { display: block; width: 100%; max-height: 60vh; border-radius: var(--r-sm); background: var(--surface-1); }
 
 /* its prose: markdown with real type */
 .msg__prose { font-size: var(--t-lg); line-height: var(--lh-read); color: var(--text-primary); overflow-wrap: anywhere; }

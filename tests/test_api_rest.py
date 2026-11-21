@@ -69,6 +69,11 @@ async def test_a_file_comes_back_under_its_own_name_and_type(c, store):
     assert "sandbox" in r.headers["content-security-policy"]
     r = await c.get(f"/api/attachments/{aid}/file?download=1")
     assert r.headers["content-disposition"] == 'attachment; filename="cat.png"'
+    # a clip plays inline too, in the same sandbox
+    aid = await stored(b"\x00\x00\x00\x18ftypmp42", "video/mp4", "rain.mp4")
+    r = await c.get(f"/api/attachments/{aid}/file")
+    assert r.headers["content-disposition"] == 'inline; filename="rain.mp4"'
+    assert "sandbox" in r.headers["content-security-policy"]
     assert (await c.get("/api/attachments/nope/file")).status_code == 404
 
 

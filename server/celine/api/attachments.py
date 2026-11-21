@@ -31,13 +31,14 @@ async def delete_attachment(store: TheStore, aid: str) -> dict:
 
 
 # the browser may render these, so nothing uploaded can run on this origin: only raster
-# images and audio are shown inline, the rest is a download, and a sandbox covers both
+# images, audio and video are shown inline, the rest is a download, and a sandbox covers both
 SAFE_FILE_HEADERS = {"X-Content-Type-Options": "nosniff",
                      "Content-Security-Policy": "default-src 'none'; sandbox"}
 
 
 def shown_inline(media_type: str) -> bool:
-    return (media_type.startswith("image/") and media_type != "image/svg+xml") or media_type.startswith("audio/")
+    return ((media_type.startswith("image/") and media_type != "image/svg+xml")
+            or media_type.startswith(("audio/", "video/")))
 
 
 @router.get("/attachments/{aid}/file")

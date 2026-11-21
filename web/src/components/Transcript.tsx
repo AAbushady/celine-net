@@ -300,7 +300,7 @@ export function Transcript(
               {waitsHere && <div className="step">{thinkingFirst ? <EventLine quiet running className="thinking">Thinking</EventLine> : <Status words={waiting} />}</div>}
               <ArtifactCards cards={artifactsOf(calls)} />
               <ShareCards cards={sharesOf(calls)} />
-              <FileCards list={seg.msgs.flatMap(m => (m.attachments ?? []).filter(a => !a.batch_id && a.kind !== 'image' && a.kind !== 'audio'))} />
+              <FileCards list={seg.msgs.flatMap(m => (m.attachments ?? []).filter(a => !a.batch_id && !SHOWN.has(a.kind)))} />
             </div></ToolSheets>
           )}
         </Line>
@@ -321,9 +321,9 @@ export function Transcript(
             : isLive && !thinkingNow && !(toolCalls[m.id] ?? []).some(busy) && <Status words={waiting} />}
           {formingOf(m.id)}
           <ToolLines calls={toolCalls[m.id] ?? []} inline={!hide_tools} />
-          {/* the pictures and sounds it sent you, where it sent them; files are cards under the
-              reply (FileCards); what a batch made is in its gallery */}
-          <Attached list={(m.attachments ?? []).filter(a => !a.batch_id && (a.kind === 'image' || a.kind === 'audio'))} />
+          {/* the pictures, sounds and clips it sent you, where it sent them; files are cards
+              under the reply (FileCards); what a batch made is in its gallery */}
+          <Attached list={(m.attachments ?? []).filter(a => !a.batch_id && SHOWN.has(a.kind))} />
         </div>
       )
     }
@@ -453,8 +453,11 @@ function Line({ t, m, steps, calls, writing = false, thoughts = null, sawTitle, 
   )
 }
 
+/** the kinds of file a message shows as themselves (a picture, a player); any other is a file to download */
+const SHOWN = new Set<Attachment['kind']>(['image', 'audio', 'video'])
+
 /* The files on a message: pictures (under a fold that hides them, open until its head is
-   clicked, a hidden one hidden on this device), tracks, and other files to download */
+   clicked, a hidden one hidden on this device), tracks and clips, and other files to download */
 export function Attached({ list }: { list: Attachment[] }) {
   if (!list.length) return null
   const pictures = list.filter(a => a.kind === 'image')
@@ -465,13 +468,15 @@ export function Attached({ list }: { list: Attachment[] }) {
         <div className="msg__pictures">{pictures.map(a => <YourPicture key={a.id} a={a} />)}</div>
       </Fold>
     )}
-    {list.filter(a => a.kind === 'audio').map(a => (
-      <div key={a.id} className="msg__audio">
-        <span className="msg__audio-title">{a.filename}</span>
-        <audio controls src={fileUrl(a)} preload="metadata" />
+    {list.filter(a => a.kind === 'audio' || a.kind === 'video').map(a => (
+      <div key={a.id} className="msg__media">
+        <span className="msg__media-title">{a.filename}</span>
+        {a.kind === 'video'
+          ? <video controls src={fileUrl(a)} preload="metadata" />
+          : <audio controls src={fileUrl(a)} preload="metadata" />}
       </div>
     ))}
-    {list.filter(a => a.kind !== 'image' && a.kind !== 'audio').map(a => <FileLine key={a.id} name={a.filename} a={a} />)}
+    {list.filter(a => !SHOWN.has(a.kind)).map(a => <FileLine key={a.id} name={a.filename} a={a} />)}
   </>
 }
 

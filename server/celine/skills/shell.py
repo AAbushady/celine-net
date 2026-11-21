@@ -683,8 +683,9 @@ class Shell:
                                          "a list of up to 5."],
     ) -> ToolResult:
         """Send {{username}} files from your shellbox: they are attached to this
-        conversation, images shown, other files to download. Up to 5 at once; for more,
-        zip them first (`zip -r ~/out/files.zip <folder>`) and send the zip.
+        conversation, images shown, sound and video with a player, other files to
+        download. Up to 5 at once; for more, zip them first
+        (`zip -r ~/out/files.zip <folder>`) and send the zip.
         Returns: each file's name, size and short id (intercom__send takes it)."""
         from .. import attachments, box_files
         paths = path_list(path)
