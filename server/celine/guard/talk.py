@@ -146,7 +146,7 @@ def decided(c: sqlite3.Connection, cfg, tz) -> list[str]:
     judge's why."""
     out = []
     for r in decisions.decided(c, DECIDED):
-        kind = "stop" if r["rule"] == "gates" else view.kind(r)   # a closed gate stopped it
+        kind = "stop" if r["rule"] in rule_set.HARD else view.kind(r)   # plain code stopped it
         if kind not in DID:
             continue
         when = f"{datetime.fromisoformat(r['created_at']).astimezone(tz):%a %H:%M}"

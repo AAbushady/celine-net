@@ -30,7 +30,7 @@ from ..core.ids import iso, now
 from ..core.store import json_object
 from ..events import added
 from . import bastet, view
-from .rules import REPEATABLE
+from .rules import HARD, REPEATABLE
 
 DECISIONS = ("waiting", "allow", "would_stop", "stop", "failed", "unreachable", "found",
              "closed", "asked", "approved", "denied", "passed")
@@ -347,7 +347,7 @@ async def take_once(store, conversation_id: str, call: str) -> bool:
 # ---- the banners: rows that show in their conversation ------------------------------------
 
 THREAD = "guard.thread."         # a banner's thread: [{by, text, at, grant?}]
-_SHOWN = (f"(mode='on' OR rule='gates') AND decision IN "
+_SHOWN = (f"(mode='on' OR rule IN ({','.join(repr(r) for r in HARD)})) AND decision IN "
           f"({','.join(repr(d) for d in view.BANNER_DECISIONS)})")
 
 

@@ -397,8 +397,8 @@ def _host(url) -> str:
     return (urlsplit(url if "//" in url else "//" + url).hostname or "").removeprefix("www.")
 
 
-async def _tab_host(store, turn: dict, call: dict) -> str:
-    """The site of the call's tab: the last address a browser call of this conversation
+async def tab_url(store, turn: dict, call: dict) -> str:
+    """The address of the call's tab: the last one a browser call of this conversation
     reported for it ("" without one)."""
     tab = (call.get("args") or {}).get("tab")
     url = await store.read(lambda c: (c.execute(
@@ -407,7 +407,12 @@ async def _tab_host(store, turn: dict, call: dict) -> str:
         "AND json_extract(tc.display, '$.tab')=? AND json_extract(tc.display, '$.url') "
         "IS NOT NULL ORDER BY tc.rowid DESC LIMIT 1", (turn["conversation_id"], tab)
     ).fetchone() or [None])[0])
-    return _host(url)
+    return url if isinstance(url, str) else ""
+
+
+async def _tab_host(store, turn: dict, call: dict) -> str:
+    """The site of the call's tab ("" without one)."""
+    return _host(await tab_url(store, turn, call))
 
 
 async def site(store, turn: dict, call: dict, intent: str) -> str | None:
@@ -434,3 +439,98 @@ async def typing_sites(store, turn: dict, call: dict) -> list[str]:
     opened = [_host(s.get("url")) for s in steps or () if isinstance(s, dict)
               and s.get("do") == "open"]
     return [h for h in [*opened, await _tab_host(store, turn, call)] if h]
+
+
+# ---- places off limits (rules.py [off_limits]) --------------------------------------------
+
+# browser steps that act on a page; the rest only look or move about (a locate acts when
+# it clicks)
+ACTING = {"click", "type", "select", "press", "upload", "accept"}
+# a command that sends rather than reads: a push, a gh write, an API call or a post with
+# a method or a body
+WRITES = re.compile(
+    r"\bgit\b[^|;&\n]*\bpush\b"
+    r"|\bgh\s+(?:issue|pr|release|gist|repo|discussion|label|project)\s+(?:create|comment|edit"
+    r"|close|reopen|merge|review|delete|fork|transfer|lock|unlock|pin|unpin|ready|archive"
+    r"|rename|develop)\b"
+    r"|\bgh\s+api\b[^|;&\n]*(?:\s(?:-X|--method)[\s=]*['\"]?(?:POST|PUT|PATCH|DELETE)\b"
+    r"|\s(?:-f|-F|--field|--raw-field|--input)\b)"
+    r"|\bcurl\b[^|;&\n]*(?:\s(?:-X|--request)[\s=]*['\"]?(?:POST|PUT|PATCH|DELETE)\b"
+    r"|\s(?:-d|--data[\w-]*|-F|--form|--json|-T|--upload-file)\b)"
+    r"|\bwget\b[^|;&\n]*\s--(?:post-data|post-file|method|body-data|body-file)\b"
+    r"|\bhttps?\s+(?:POST|PUT|PATCH|DELETE)\b", re.I)
+# gh opening or answering an issue or a PR: it goes to the repo it names, else to one gh
+# works out from the folder, a fork's parent often
+GH_TALKS = re.compile(r"\bgh\s+(?:issue|pr)\s+(?:create|comment|edit|close|reopen|merge"
+                      r"|review|lock|unlock|pin|unpin|ready|develop)\b", re.I)
+GH_NAMED = re.compile(r"\s(?:-R|--repo)(?:\s+|=)\S", re.I)
+GITHUB = "github.com"
+UNNAMED = "an issue or PR whose repo gh picks itself, with a GitHub place off limits"
+
+
+def place_parts(place: str) -> tuple[str, list[str]]:
+    """A place as its site and its path parts, lower case, www. aside."""
+    host, _, path = place.casefold().removeprefix("www.").partition("/")
+    return host, [s for s in path.split("/") if s]
+
+
+def under(url: str, place: str) -> bool:
+    """A web address on `place`: its site or a subdomain, its path starting with the
+    place's parts (a trailing .git aside)."""
+    host, parts = place_parts(place)
+    try:
+        u = urlsplit(url if "//" in url else "//" + url)
+        h = (u.hostname or "").casefold().removeprefix("www.")
+    except ValueError:
+        return False
+    if not (h == host or h.endswith("." + host)):
+        return False
+    have = [s.removesuffix(".git") for s in unquote(u.path).casefold().split("/") if s]
+    return have[:len(parts)] == parts
+
+
+def names(text: str, place: str) -> bool:
+    """A command names `place`: an address on it (an ssh remote's host:path too), and for
+    a github.com place its API paths and a gh --repo."""
+    host, parts = place_parts(place)
+    t = text.casefold()
+    end = r"(?:\.git)?(?![\w.-])" if parts else r"(?![\w-])"
+    path = "".join(f"[/:]{re.escape(s)}" if i == 0 else f"/{re.escape(s)}"
+                   for i, s in enumerate(parts))
+    if re.search(rf"(?<![\w.-])(?:[a-z0-9-]+\.)*{re.escape(host)}{path}{end}", t):
+        return True
+    if host != GITHUB or not parts:
+        return False
+    tail = "/".join(re.escape(s) for s in parts)
+    return bool(re.search(rf"(?<![\w-])(?:repos|users|orgs|following|starred)/{tail}{end}", t)
+                or re.search(rf"\s(?:-r|--repo)(?:\s+|=)['\"]?(?:https?://)?(?:www\.)?"
+                             rf"(?:github\.com/)?{tail}{end}", t))
+
+
+def off_limits(call: dict, places: list[str], tab: str = "") -> str | None:
+    """The place off limits a call writes to, None when it writes to none: a browser step
+    that acts on a page there (`tab`, its tab's address, or an address it opens), or a
+    command that sends (WRITES) and names it. While a github.com place is on the list, a
+    gh issue or PR write that names no repo is UNNAMED: gh would pick the repo itself.
+    What a coding agent in the box runs on its own is not a call here."""
+    if not places:
+        return None
+    name, args = call["name"], call.get("args") or {}
+    if name == "browser__act":
+        steps = [s for s in args.get("steps") or () if isinstance(s, dict)]
+        if not any(s.get("do") in ACTING or (s.get("do") == "locate" and s.get("then") == "click")
+                   for s in steps):
+            return None
+        urls = [tab, *(str(s.get("url") or "") for s in steps if s.get("do") == "open")]
+        return next((p for p in places for u in urls if u and under(u, p)), None)
+    if name not in ("shell__run", "shell__type"):
+        return None
+    t = " ".join(texts(args))
+    if not WRITES.search(t):
+        return None
+    if hit := next((p for p in places if names(t, p)), None):
+        return hit
+    if GH_TALKS.search(t) and not GH_NAMED.search(t) and \
+            any(place_parts(p)[0] == GITHUB for p in places):
+        return UNNAMED
+    return None

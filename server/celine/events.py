@@ -205,8 +205,10 @@ def _run(r, cfg) -> dict:
 
 def _guard(r, cfg) -> dict:
     from .guard import view
-    # a closed gate's row is decision closed too: it stopped the call, nobody was asked
-    word, tone = ("Stopped", ERROR) if r["rule"] == "gates" else _GUARD.get(
+    from .guard.rules import HARD
+    # a closed gate's row (and a place off limits) is decision closed too: it stopped the
+    # call, nobody was asked
+    word, tone = ("Stopped", ERROR) if r["rule"] in HARD else _GUARD.get(
         view.kind(r), ("Running", RUNNING))
     return {"title": _label(r["tool"]), "outcome": word, "tone": tone,
             "detail": _first(r["why"] or view.line(r)),

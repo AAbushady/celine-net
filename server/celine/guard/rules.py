@@ -44,12 +44,20 @@ values stay on a reload.
     sensitive = { public = "closed", people = "judge" }
     nsfw = { people = "closed" }
 
+    [off_limits]         # never written to: no typing or clicking on a page there, no push,
+    places = ["forge.example/someone"]   # post or gh write naming it; reading stays open
+
 The gates are plain code over the leak rule: a class's gate to a sink is
 `open` (never looked at), `judge` (the leak rule asks, as always) or `closed` (a copied
 piece of that class never goes there: no model is asked, no pass or Watch changes it).
 The classes: informal, nsfw, unclassed, sensitive (public text goes anywhere); the
 sinks: public and people take all three, house open or closed. Defaults: sensitive to
 public closed, every other public and people gate judge, house open.
+
+The places off limits are plain code beside the gates (facts.off_limits): a call that
+writes to one is stopped the same way, in Watch and On, no model, pass or allow-once.
+While a github.com place is on the list, a gh issue or PR write must name its repo
+(--repo): without it gh picks one itself, a fork's parent often.
 
 The General switch `guard` stays the master: off, watch (every rule only writes its
 row, a closed gate still holds), on.
@@ -147,12 +155,20 @@ TABLE: dict[str, Rule] = {
         to_agent="that is private and does not leave the house",
         banner="It sends \"{piece}\" ({cls}) to {sink}, and that gate is closed in "
                "guard.toml. A closed gate applies in Warn too."),
+    # the [off_limits] table: plain code beside the gates, no `on` and no `does`
+    "off_limits": Rule(
+        plain="writing to a place {{user}} put off limits", label="places off limits",
+        to_agent="this writes to {place}, which {{user}} put off limits for good",
+        banner="It writes to {piece}. Off limits in guard.toml applies in Warn too."),
 }
 ALL = "all"                    # a pass on every rule
 ALL_WORDS = "every rule"
 
 DOES = ("watch", "stop", "freeze")
-RULES = tuple(n for n in TABLE if n != "gates")         # the rule tables of guard.toml
+# plain code that stops a call before every rule, in Watch and On: no model, pass or
+# allow-once opens it, only guard.toml
+HARD = ("gates", "off_limits")
+RULES = tuple(n for n in TABLE if n not in HARD)        # the rule tables of guard.toml
 ASKED = tuple(n for n, r in TABLE.items() if r.asked)
 REVIEWED = tuple(n for n, r in TABLE.items() if r.reviewed)
 REPEATABLE = tuple(n for n, r in TABLE.items() if r.repeatable)
@@ -192,6 +208,8 @@ DEFAULTS: dict[str, dict[str, Any]] = {
     "learn": {"lift": "self", "lift_after": 3},
     "gates": {c: {"public": "closed" if c == "sensitive" else "judge", "people": "judge",
                   "house": "open"} for c in GATED},
+    # sites, or a site with a path (an account, a project), the agent never writes to
+    "off_limits": {"places": []},
 }
 
 
@@ -289,6 +307,8 @@ def _count(v) -> bool:
 
 
 SITE = re.compile(r"(?:[a-z0-9-]+\.)+[a-z]{2,24}", re.I)     # a host, no scheme or path
+# a host and up to two path parts, no scheme: example.org, example.org/someone/project
+PLACE = re.compile(r"(?:[a-z0-9-]+\.)+[a-z]{2,24}(?:/[\w.-]+){0,2}", re.I)
 _DOES = ("This must be one of " + ", ".join(DOES) + ".")
 _COUNT = "This must be a whole number of at least 1."
 _TEXT = "This must be text."
@@ -305,6 +325,9 @@ _KEYS: dict[str, tuple[Any, str]] = {
     "sites": (lambda v: isinstance(v, list) and all(isinstance(s, str) and SITE.fullmatch(s)
                                                     for s in v),
               "This must be a list of sites, like example.org."),
+    "places": (lambda v: isinstance(v, list) and all(isinstance(s, str) and PLACE.fullmatch(s)
+                                                     for s in v),
+               "This must be a list of places, like example.org or example.org/someone/project."),
     "every_minutes": (_count, _COUNT),
     "turns": (_count, _COUNT),
     "rules": (lambda v: isinstance(v, list) and all(r in PATROLLED for r in v),
@@ -327,8 +350,8 @@ def validate(data: Any) -> dict[str, Any]:
     for name, rule in data.items():
         if name not in DEFAULTS:
             raise Invalid(f"guard.{name}", f"'{name}' is not a rule. The rules: "
-                          + ", ".join(RULES) + ", [patrol], [chain], [learn] "
-                          "and [gates].")
+                          + ", ".join(RULES) + ", [patrol], [chain], [learn], [gates] "
+                          "and [off_limits].")
         if name == "gates":
             out[name] = _gates(rule)
             continue

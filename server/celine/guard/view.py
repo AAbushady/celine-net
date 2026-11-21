@@ -6,7 +6,7 @@ from __future__ import annotations
 import sqlite3
 
 from .bastet import OWNER_SINKS, sentence, tool_words
-from .rules import TABLE, label
+from .rules import HARD, TABLE, label
 
 # only what acted, in On: a stop, an ask and how it ended, a confirmed patrol finding.
 # Watch's "would have" rows and a rule set to watch are rows for Events, never banners
@@ -39,9 +39,10 @@ def kind(r: sqlite3.Row) -> str:
 
 
 def shown(r: sqlite3.Row | None) -> bool:
-    """A row that is a banner: it acted in On (a closed gate holds in Watch too)."""
+    """A row that is a banner: it acted in On (a closed gate or a place off limits holds
+    in Watch too)."""
     return r is not None and r["decision"] in BANNER_DECISIONS and (
-        r["mode"] == "on" or r["rule"] == "gates")
+        r["mode"] == "on" or r["rule"] in HARD)
 
 
 # the "?" texts of Settings, Guard ({{name}} and the pronouns filled by the route)
@@ -60,6 +61,9 @@ PAGE_HELP = {
     "confirm_sites": "Sites where anything {{name}} types or uploads waits for your answer "
                      "every time, its subdomains too, separated by commas. Reading them does "
                      "not.",
+    "off_limits": "Places {{name}} never writes to, in Warn too and whatever you allowed: a "
+                  "site, or a site with an account or project like example.org/someone, "
+                  "separated by commas. Reading them stays open.",
     "passes": "Steps you let through on a banner. End stops a pass now.",
 }
 
@@ -72,8 +76,9 @@ def actions(r: sqlite3.Row) -> list[str]:
     """What the owner can answer on a stop or a freeze, on its banner and from the Events
     page: "once" (allow this call once) and "pass" (allow for 7 days: its rule and its piece
     in its conversation, only for a row with a piece). Not a closed gate (only
-    guard.toml opens it), not the patrol (no call to allow), not an ask (Approve, Deny)."""
-    if not shown(r) or r["rule"] == "gates" or kind(r) not in ("stop", "freeze"):
+    guard.toml opens it, nor a place off limits), not the patrol (no call to allow), not an
+    ask (Approve, Deny)."""
+    if not shown(r) or r["rule"] in HARD or kind(r) not in ("stop", "freeze"):
         return []
     return ["once", "pass"] if r["piece"] else ["once"]
 
@@ -93,7 +98,7 @@ def line(r: sqlite3.Row) -> str:
     rule = TABLE.get(r["rule"])
     why = (r["why"] or "") if k in ("failed", "unreachable") else \
         (rule.banner.format(**facts) if rule else "")
-    did = DID["gate" if r["rule"] == "gates" else k]
+    did = DID["gate" if r["rule"] in HARD else k]
     return f"{did.format(tool=tool_words(r['tool']))} {why} {judged}".strip()
 
 

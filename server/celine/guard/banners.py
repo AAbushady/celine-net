@@ -26,7 +26,7 @@ from . import bastet, freeze as freezes, passes as passes_mod, prompts, store as
 from . import talk
 from .bastet import tool_words
 from .owner import must
-from .rules import ALL, RULES, label
+from .rules import ALL, HARD, RULES, label
 from .small_role import Unavailable, complete, parse_json
 
 log = logging.getLogger("celine.guard")
@@ -54,7 +54,8 @@ SAID = {
     "keep_frozen": "Still frozen.",
     "keep_stopped": "Still stopped.",
     "keep": "Nothing changed.",
-    "gate": "That gate is closed in guard.toml. Only the file opens it.",
+    "gates": "That gate is closed in guard.toml. Only the file opens it.",
+    "off_limits": "That place is off limits in guard.toml. Only the file opens it.",
 }
 STILL_FROZEN = " {{name}} stays frozen until you unfreeze {{name}}."
 NOT_READ = "she could not make sense of it, say it in other words."
@@ -148,8 +149,8 @@ async def _apply(app, banner: dict, g: dict, by) -> str:
     approvals = getattr(app, "approvals", None)
     ask = banner["kind"] == "ask"
     waiting = approvals.by_ref(banner["id"]) if approvals is not None and ask else None
-    if banner["rule"] == "gates" and g["grant"] in ("once", "pass"):
-        return SAID["gate"]                # a closed gate: no answer opens it
+    if banner["rule"] in HARD and g["grant"] in ("once", "pass"):
+        return SAID[banner["rule"]]        # plain code: no answer opens it
     if ask and waiting is None:            # nothing waits: closed, no Approve or Deny
         await decisions.close_ask(store, banner["id"])
     if g["grant"] in ("once", "keep") and ask:

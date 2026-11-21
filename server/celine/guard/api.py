@@ -33,8 +33,9 @@ async def list_decisions(request: Request, services: TheServices, decision: str 
     person_only(request)
     if decision is not None and decision not in decisions.DECISIONS:
         raise Invalid("decision", "This must be one of " + ", ".join(decisions.DECISIONS) + ".")
-    if rule is not None and rule not in (*rule_set.RULES, "gates"):
-        raise Invalid("rule", "This must be one of " + ", ".join(rule_set.RULES) + ", gates.")
+    if rule is not None and rule not in (*rule_set.RULES, *rule_set.HARD):
+        raise Invalid("rule", "This must be one of "
+                      + ", ".join((*rule_set.RULES, *rule_set.HARD)) + ".")
     if mode is not None and mode not in ("watch", "on"):
         raise Invalid("mode", "This must be watch or on.")
     limit = max(1, min(limit, 500))

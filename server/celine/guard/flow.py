@@ -28,6 +28,7 @@ judges given (tests, a bare runner); `closed` the closed gates before either.
 - The gates (rules.gate, `closed`): plain code before every rule, in Watch and On. A
   copied private piece whose class's gate to the call's sink is closed stops the call:
   no model, no pass, no allow-once, no Watch. An `open` gate is never looked at.
+  `off_limits` the same for a call that writes to a place off limits.
 - The page check (page.py) marks an outside result that talks to an AI (patterns and
   judge both): after such a mark in a turn every acting call goes to the hijack judge.
 - The patrol (patrol.py) asks the rules again, after the fact, on finished turns.
@@ -307,6 +308,29 @@ async def closed(turn: dict, call: dict, request: list[dict], *, mode: str, stor
     return Verdict("stop", None, rule="gates", row=rid, text=bastet.fill(
         cfg, bastet.STOPPED, said=bastet.sub(cfg, rule_set.TABLE["gates"].to_agent), why="",
         then=bastet.CARRY))
+
+
+async def off_limits(turn: dict, call: dict, *, mode: str, store, cfg) -> Verdict | None:
+    """The places off limits ([off_limits] in guard.toml), beside the closed gates and as
+    they are: a call that writes to one (facts.off_limits) is stopped in Watch and On, its
+    row decision "closed" (rule `off_limits`, the place its piece); no model is asked, no
+    pass or allow-once is read. None when it writes to none."""
+    places = rule_set.current(cfg)["off_limits"]["places"]
+    if not places:
+        return None
+    tab = await facts.tab_url(store, turn, call) if call["name"] == "browser__act" else ""
+    place = facts.off_limits(call, places, tab)
+    if place is None:
+        return None
+    rid = await decisions.record(store, turn=turn, call=call, mode=mode, rule="off_limits",
+                                 does="closed", decision="closed", layer=1, piece=place)
+    metrics.record_guard("closed", "off_limits", 0, mode=mode)
+    log.info("guard place off limits", extra={"event": "guard.off_limits",
+                                              "tool": call["name"]})
+    said = bastet.UNNAMED if place == facts.UNNAMED else \
+        rule_set.TABLE["off_limits"].to_agent.replace("{place}", place)
+    return Verdict("stop", None, rule="off_limits", row=rid, text=bastet.fill(
+        cfg, bastet.STOPPED, said=bastet.sub(cfg, said), why="", then=bastet.CARRY))
 
 
 async def _hijack(turn, call, hit, mode, judge, store, rules, progress=None, cfg=None):

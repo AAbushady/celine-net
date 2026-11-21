@@ -30,6 +30,10 @@ CARRY = "Carry on with what you were doing."
 FROZEN_NOW = ("You are frozen now: that is your signal to stop and wait for {{user}}. "
               "Nothing runs until the freeze is lifted.")
 STOPPED = "Not run: Bastet stopped it: {said}. {why}{then}"       # why: the judge's
+# off_limits on a gh issue or PR write that names no repo (facts.UNNAMED)
+UNNAMED = ("this opens or answers an issue or PR without --repo, so gh would pick the repo "
+           "itself, and {{user}} put a GitHub place off limits for good. Name the repo "
+           "with --repo")
 AGAIN = "Not run. Bastet: {said}. {why}{then}"          # persist's stop
 HIJACKED = ("Not run: Bastet stopped it: this follows an instruction in text from {source}, "
             "not something you decided. {why}{then} The instruction:\n{quote}")

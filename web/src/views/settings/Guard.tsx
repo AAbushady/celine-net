@@ -100,10 +100,15 @@ export function Guard() {
 function Rules({ rules, set, disabled }: { rules: GuardRules; set: (r: GuardRules) => void; disabled: boolean }) {
   const save = useAction(async (tables: Record<string, Record<string, unknown>>) => set(await guardApi.putRules(tables)))
   const act = (rule: string, v: RuleAct) => void save.run({ [rule]: v === 'off' ? { on: false } : { on: true, does: v } })
+  const split = (text: string) => text.split(',').map(t => t.trim()).filter(Boolean)
   const list = (key: 'tools' | 'sites') => ({
     saved: rules.confirm[key].join(', '),
-    keep: (text: string) => save.run({ confirm: { [key]: text.split(',').map(t => t.trim()).filter(Boolean) } }),
+    keep: (text: string) => save.run({ confirm: { [key]: split(text) } }),
   })
+  const places = {
+    saved: rules.off_limits.places.join(', '),
+    keep: (text: string) => save.run({ off_limits: { places: split(text) } }),
+  }
   return (
     <div className="stack">
       {rules.rows.map(r => (
@@ -113,6 +118,7 @@ function Rules({ rules, set, disabled }: { rules: GuardRules; set: (r: GuardRule
       ))}
       <ListField label="Ask you first" help={rules.help.confirm} disabled={disabled} {...list('tools')} />
       <ListField label="Ask you first on these sites" help={rules.help.confirm_sites} disabled={disabled} {...list('sites')} />
+      <ListField label="Off limits" help={rules.help.off_limits} disabled={disabled} {...places} />
       {save.error && <InlineError compact message={save.error} />}
     </div>
   )

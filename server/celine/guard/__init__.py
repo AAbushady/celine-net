@@ -48,9 +48,9 @@ The modules, one concern each:
 """
 from __future__ import annotations
 
-from .flow import check, closed, on_call
+from .flow import check, closed, off_limits, on_call
 from .switch import MODES, enabled, mode
 from .verdict import Judgement, Verdict, confirm
 
 __all__ = ["MODES", "Judgement", "Verdict", "check", "closed", "confirm", "enabled",
-           "mode", "on_call"]
+           "mode", "off_limits", "on_call"]

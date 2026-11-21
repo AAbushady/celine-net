@@ -18,7 +18,7 @@ from ..devices import hosts as device_hosts
 from ..skills import ToolResult
 from . import bastet, facts, freeze as freezes, passes, rules
 from . import store as rows
-from .flow import check, closed, on_call
+from .flow import check, closed, off_limits, on_call
 from .small_role import Unanswerable, Unavailable, Unreadable
 from .switch import mode as guard_mode
 
@@ -73,8 +73,8 @@ async def addressed(store, cid: str, name: str, args: dict) -> dict:
 async def at_call(turn: dict, call: dict, spec, args: dict, *, store, cfg, registry,
                   token, jobs=None, progress=None) -> Gate:
     """Bastet on `call` (its `args` parsed, `spec` its ToolSpec), in the mode of its
-    conversation: the closed gates (plain code, the same in Watch and On, no pass opens
-    them), then the rules (On: waited for; Watch: in the jobs nursery, or at once
+    conversation: the closed gates and the places off limits (plain code, the same in
+    Watch and On, no pass opens them), then the rules (On: waited for; Watch: in the jobs nursery, or at once
     without one), then the passes it has not heard of. `progress(note)`: told when a
     judge starts."""
     cid = turn["conversation_id"]
@@ -90,6 +90,8 @@ async def at_call(turn: dict, call: dict, spec, args: dict, *, store, cfg, regis
     if (shut := await closed(turn, gcall, request, mode=gm, store=store,
                              cfg=cfg)) is not None:
         return Gate(refusal=_gated(shut.sentence, call["name"], rule="gates"))
+    if (shut := await off_limits(turn, gcall, mode=gm, store=store, cfg=cfg)) is not None:
+        return Gate(refusal=_gated(shut.sentence, call["name"], rule="off_limits"))
     lines: list[str] = []
     if gm == "on":
         out = await _ask(turn, gcall, store, cfg, registry, token, progress)
