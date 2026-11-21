@@ -178,13 +178,13 @@ def night_runs(c: sqlite3.Connection, cfg, night: date, root: Path | None) -> st
     from ..clock import zone
     from ..skills.anchors import lines_of
     from . import fill, run_date, shown
-    from .runs import results
+    from .runs import first_slot, results
     tz = zone(cfg)
     res = results(c, night.isoformat())
     schedules = getattr(cfg, "schedules", None) or {}
     out = []
-    for r in c.execute("SELECT schedule, slot, state, error, reason FROM runs WHERE night = ? "
-                       "ORDER BY slot", (night.isoformat(),)):
+    for r in c.execute("SELECT schedule, slot, again_of, state, error, reason FROM runs "
+                       "WHERE night = ? ORDER BY slot", (night.isoformat(),)):
         s = schedules.get(r["schedule"])
         slot = datetime.fromisoformat(r["slot"])
         line = (f"- {shown(s) if s else r['schedule']} ({r['schedule']}), "
@@ -192,7 +192,9 @@ def night_runs(c: sqlite3.Connection, cfg, night: date, root: Path | None) -> st
         why = r["error"] or r["reason"]
         line += f" ({why})." if why else "."
         if s is not None and s.note:
-            path = fill(cfg, s.note, run_date(s, slot, tz), res)
+            # the date its first try filled in (a retry after midnight keeps it)
+            path = fill(cfg, s.note, run_date(s, datetime.fromisoformat(first_slot(c, r)), tz),
+                        res)
             p = root / path if root is not None else None
             if p is not None and p.is_file():
                 at = datetime.fromtimestamp(p.stat().st_mtime, timezone.utc).astimezone(tz)

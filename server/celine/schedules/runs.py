@@ -410,24 +410,30 @@ def results(c: sqlite3.Connection, night: str) -> dict[str, str]:
     return out
 
 
-def unwritten(c: sqlite3.Connection, cfg, night: str, day: date, own: str, root) -> list[str]:
+def unwritten(c: sqlite3.Connection, cfg, night: str, own: str, root) -> list[str]:
     """The notes of that night's finished runs (done, failed or stopped; the latest run
     of a schedule counts) that are not in the notebook at `root`, but `own`'s: one line
-    each, the note, its routine and why, from the run's error or reason."""
-    res = results(c, night)
+    each, the note, its routine, the run's time and why, from the run's error or reason.
+    A note's path has its own run's date (run_date of its first try): a daytime routine's
+    22:00 run fills in that date, never the next one of the run that asks (bug 113)."""
+    res, tz = results(c, night), zone(cfg)
     last: dict[str, sqlite3.Row] = {}
-    for r in c.execute("SELECT schedule, state, error, reason FROM runs WHERE night = ? AND "
-                       "state IN ('done', 'failed', 'stopped') ORDER BY slot", (night,)):
+    for r in c.execute("SELECT schedule, slot, again_of, state, error, reason FROM runs "
+                       "WHERE night = ? AND state IN ('done', 'failed', 'stopped') "
+                       "ORDER BY slot", (night,)):
         last[r["schedule"]] = r
     out = []
     for name, r in last.items():
         s = (getattr(cfg, "schedules", None) or {}).get(name)
         if name == own or s is None or not s.note:
             continue
+        day = run_date(s, datetime.fromisoformat(first_slot(c, r)), tz)
         path = fill(cfg, s.note, day, res)
         if root is not None and (root / path).is_file():
             continue
-        out.append(f"- {path} ({shown(s)}): {r['error'] or r['reason'] or 'the run left no note'}")
+        at = datetime.fromisoformat(r["slot"]).astimezone(tz)
+        out.append(f"- {path} ({shown(s)}, its run of {night_words(at.date().isoformat())} "
+                   f"{at:%H:%M}): {r['error'] or r['reason'] or 'the run left no note'}")
     return out
 
 
@@ -1076,7 +1082,7 @@ class Scheduler:
                 prompt = fill(cfg, s.prompt, day, res, await extras(self.app, s.prompt, night))
                 # tonight's notes that earlier runs left out: nothing there to read
                 root = cfg.agent.notebook if getattr(cfg, "agent", None) else None
-                gone = await store.read(lambda c: unwritten(c, cfg, r["night"], day, s.name, root))
+                gone = await store.read(lambda c: unwritten(c, cfg, r["night"], s.name, root))
                 if gone:
                     prompt += "\n\n" + prompts.fill(cfg, __file__, "missing.md", lines="\n".join(gone))
             if not fresh:

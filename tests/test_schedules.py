@@ -1292,8 +1292,33 @@ async def test_a_later_run_hears_which_of_tonights_notes_are_not_there(store, cf
     res = await store.read(lambda c: runs_mod.results(c, "2026-10-10"))
     assert res["review"] == f"Reviewing the night.\n\n({lost})"
     assert res["world"] == "The news."
-    gone = await store.read(lambda c: runs_mod.unwritten(
-        c, cfg, "2026-10-10", date(2026, 10, 10), "merge", root))
-    assert gone == [f"- diary/2026-10-10-review.md (Review): {lost}"]
+    gone = await store.read(lambda c: runs_mod.unwritten(c, cfg, "2026-10-10", "merge", root))
+    assert gone == [f"- diary/2026-10-10-review.md (Review, its run of Sat 10 Oct 01:00): {lost}"]
     assert await store.read(lambda c: runs_mod.unwritten(
-        c, cfg, "2026-10-10", date(2026, 10, 10), "review", root)) == [], "its own is not listed"
+        c, cfg, "2026-10-10", "review", root)) == [], "its own is not listed"
+
+
+async def test_a_daytime_routines_note_is_looked_for_under_its_own_runs_date(store, cfg, tmp_path):
+    """Bug 113: the night of 10 Oct holds a daytime routine's run of 9 Oct 22:00, run
+    again at 02:15; both write under 9 Oct. A run of that night's morning looks for the
+    note there, never under its own date, and a note missing there names the run."""
+    cfg.schedules = {"dream": _s("dream", cron="0 10-23/2 * * *", daytime=True,
+                                 note="diary/{{date}}-dream.md"),
+                     "review": _s("review", note="diary/{{date}}-review.md")}
+    root = tmp_path / "nb"
+    (root / "diary").mkdir(parents=True)
+
+    def two(c):
+        add_run(c, "r1", "dream", slot="2026-10-09T22:00:00.000+00:00", night="2026-10-10",
+                state="failed", error="The model broke.")
+        add_run(c, "r2", "dream", slot="2026-10-10T02:15:00.000+00:00", night="2026-10-10",
+                again_of="r1", result="An hour of free time.")
+    await store.write(two)
+
+    async def gone() -> list[str]:
+        return await store.read(lambda c: runs_mod.unwritten(c, cfg, "2026-10-10", "review",
+                                                              root))
+    assert await gone() == ["- diary/2026-10-09-dream.md (Dream, its run of Sat 10 Oct 02:15): "
+                            "the run left no note"]
+    (root / "diary" / "2026-10-09-dream.md").write_text("The hour.")
+    assert await gone() == [], "the note its run wrote, under the date it filled in"
