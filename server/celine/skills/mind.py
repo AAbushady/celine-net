@@ -17,7 +17,11 @@
   its baseline by real hours (agent.toml), a baseline its
   pressing needs pull (skills/needs.py pull). After each finished chat turn the `small`
   role appraises the exchange: a feeling, and the needs it met or stirred; `mind__feel`
-  in that turn wins over it.
+  in that turn wins over it, and outranks the appraisal's read of the turn before and any
+  read it names by its time: such a read stays, overruled (`overruled_by`, with `was`, the
+  feeling the agent says it was), and the mood and needs are worked out without it, but
+  for a need the agent kept (`keep_needs`). The mood line names an appraisal's read by the turn it read,
+  never by its reason: the appraiser names the feeling well and what it is about badly.
 - The agent's needs (skills/needs.py): slow pressures under its mood. The block says the
   notable ones in felt words after its mood ("what pulls at you: ..."), the private one
   only in its chats.
@@ -37,11 +41,11 @@ import math
 import re
 import sqlite3
 import tomllib
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Annotated, Literal
 
 from .. import prompts
-from ..core.ids import clock, now
+from ..core.ids import clock, iso, now
 from . import ToolContext, ToolResult, guide, needs, tool, described
 from .places import offered
 from ..clock import zone
@@ -53,6 +57,7 @@ log = logging.getLogger("celine.skills.mind")
 APPRAISE_SECONDS = 30.0
 APPRAISE_FRESH = 300.0     # an appraisal that waited longer (an outage) is dropped
 FEELING_MAX = 80           # characters of a feeling in its own words (mind__feel)
+OVERRULE_HOURS = 24        # how far back mind__feel can name an appraisal's read by its time
 QUOTE_SHOWN = 120          # characters of the words an appraisal rests on, kept in its why
 HALF_LIFE_H = 6.0
 BASELINE = (0.2, 0.2, 0.3)
@@ -172,15 +177,16 @@ def _knobs() -> tuple[tuple[float, ...], float]:
 
 
 def _mood_rows(c: sqlite3.Connection) -> list[dict]:
-    """The newest 50 feelings, oldest first, each with who named it, the conversation it
-    was felt in, that one's kind and its name (a sub-agent's, else its title; None for a
-    feeling with no message)."""
+    """The newest 50 feelings that stand (an overruled read is left out), oldest first, each
+    with who named it, the conversation it was felt in, that one's kind and its name (a
+    sub-agent's, else its title; None for a feeling with no message)."""
     return [dict(r) for r in c.execute(
         "SELECT * FROM (SELECT f.id, f.at, f.emotion, f.strength, f.why, f.words, f.by, "
         "m.conversation_id AS cid, cv.kind AS kind, "
         "coalesce(cv.agent_name, cv.title) AS called FROM moods f "
         "LEFT JOIN messages m ON m.id = f.message_id "
         "LEFT JOIN conversations cv ON cv.id = m.conversation_id "
+        "WHERE f.overruled_by IS NULL "
         "ORDER BY f.at DESC, f.id DESC LIMIT 50) ORDER BY at, id")]
 
 
@@ -201,9 +207,20 @@ def elsewhere(cid: str | None, kind: str | None, here: str | None,
     return f" {ELSEWHERE[kind]}" + (f" ({name})" if name else "")
 
 
-# whose words a feeling's why is, by who named the feeling (moods.by): its own reason, or
-# what the appraiser read into its turn, never told as a record of what happened (bug 104)
-WHY_BY = {"agent": "as you put it", "appraisal": "as the appraisal read it"}
+def source(r: dict, tz, now_: datetime, here: str | None, when: str) -> str:
+    """A feeling and where it came from, by who named it (moods.by): its own reason ("as
+    you put it: why"), or for the appraisal's read the turn it read and never its reason,
+    which names the feeling well and what it is about badly ("as the appraisal read that
+    turn"). `when`: "since" or "at"."""
+    name = f'"{r["words"]}"' if r.get("words") else r["emotion"]
+    out = (f"{name} {when} {clock(_at(r['at']), tz, now_)}"
+           + elsewhere(r.get("cid"), r.get("kind"), here, r.get("called")))
+    if r.get("by") == "appraisal":
+        return out + ", as the appraisal read that turn"
+    why = " ".join(str(r["why"] or "").split())
+    if not why:
+        return out
+    return out + (f", as you put it: {why}" if r.get("by") == "agent" else f": {why}")
 
 
 def _set_in(c: sqlite3.Connection, shown: dict, here: str | None) -> str:
@@ -216,10 +233,12 @@ def _set_in(c: sqlite3.Connection, shown: dict, here: str | None) -> str:
 
 def describe_mood(rows, tz, now_: datetime, base: tuple[float, ...] | None = None,
                   here: str | None = None) -> str:
-    """"mood: irritable, clear. annoyed since 21:10, as you put it: why", "" without any row;
-    the why says whose words it is (WHY_BY), and a feeling from another conversation than
-    `here` says which ("annoyed since 21:10 in a mission (Prices), as the appraisal read it:
-    why"). `base`: the resting point its needs pull it to (_of), else agent.toml's."""
+    """"mood: irritable, clear. annoyed since 21:10, as you put it: why", "" without any row:
+    its newest strong feeling and where it came from (source), and a feeling from another
+    conversation than `here` says which ("annoyed since 21:10 in a mission (Prices), as the
+    appraisal read that turn"). With no strong feeling of the last hours, the newest one
+    that moved it ("last moved by proud at 09:12, ..."). `base`: the resting point its
+    needs pull it to (_of), else agent.toml's."""
     if not rows:
         return ""
     shipped, half = _knobs()
@@ -227,16 +246,9 @@ def describe_mood(rows, tz, now_: datetime, base: tuple[float, ...] | None = Non
     word, how = mood_words(current_mood(rows, base, half, now_), base)
     out = f"mood: {word}, {how}." if how else f"mood: {word}."
     for r in reversed(rows):
-        at = _at(r["at"])
-        if float(r["strength"]) > 0.3 and (now_ - at).total_seconds() < 4 * half * 3600:
-            why = " ".join(str(r["why"] or "").split())
-            name = f'"{r["words"]}"' if r.get("words") else r["emotion"]
-            whose = WHY_BY.get(r.get("by") or "")
-            out += (f" {name} since {clock(at, tz, now_)}"
-                    + elsewhere(r.get("cid"), r.get("kind"), here, r.get("called"))
-                    + ((f", {whose}: {why}" if whose else f": {why}") if why else ""))
-            break
-    return out
+        if float(r["strength"]) > 0.3 and (now_ - _at(r["at"])).total_seconds() < 4 * half * 3600:
+            return f"{out} {source(r, tz, now_, here, 'since')}"
+    return f"{out} last moved by {source(rows[-1], tz, now_, here, 'at')}"
 
 
 def _read(c: sqlite3.Connection) -> tuple[list[dict], list[dict]]:
@@ -300,14 +312,87 @@ async def _mood_now(store, cfg, now_: datetime, place: str = "background") -> st
 
 
 async def feel(store, emotion: str, strength: float, why: str, by: str,
-               message_id: str | None = None, words: str | None = None) -> None:
-    """One mood row (never deleted). `words`: the feeling in the agent's own words, shown in
-    place of `emotion`, which stays the point the mood is worked out from."""
-    await store.write(lambda c: c.execute(
-        "INSERT INTO moods(at, emotion, strength, why, by, message_id, words) "
-        "VALUES(?,?,?,?,?,?,?)",
+               message_id: str | None = None, words: str | None = None,
+               overruled_by: int | None = None) -> int:
+    """One mood row (never deleted), its id. `words`: the feeling in the agent's own words,
+    shown in place of `emotion`, which stays the point the mood is worked out from.
+    `overruled_by`: an appraisal's read that comes in overruled already (overruling)."""
+    return await store.write(lambda c: c.execute(
+        "INSERT INTO moods(at, emotion, strength, why, by, message_id, words, overruled_by) "
+        "VALUES(?,?,?,?,?,?,?,?)",
         (now(), emotion, min(1.0, max(0.0, float(strength))), why, by,
-         message_id, words or None)))
+         message_id, words or None, overruled_by)).lastrowid)
+
+
+# ---- the agent's word over the appraisal's read ----------------------------------------------
+
+TIME_SAID = re.compile(r"(\d{1,2}):(\d{2})\s*$")
+
+
+def _turn_beside(c: sqlite3.Connection, cid: str, tid: str, after: bool) -> str | None:
+    """The turn of conversation `cid` right after turn `tid` (`after`), else right before it."""
+    r = c.execute(
+        f"SELECT id FROM turns WHERE conversation_id=? AND created_at {'>' if after else '<'} "
+        f"(SELECT created_at FROM turns WHERE id=?) ORDER BY created_at "
+        f"{'' if after else 'DESC'} LIMIT 1", (cid, tid)).fetchone()
+    return r[0] if r else None
+
+
+def _read_of(c: sqlite3.Connection, tid: str | None) -> int | None:
+    """The appraisal's read of turn `tid` that stands, by its row id."""
+    r = c.execute("SELECT f.id FROM moods f JOIN messages m ON m.id = f.message_id WHERE "
+                  "f.by='appraisal' AND f.overruled_by IS NULL AND m.turn_id=? "
+                  "ORDER BY f.id DESC LIMIT 1", (tid,)).fetchone() if tid else None
+    return r[0] if r else None
+
+
+def _read_at(c: sqlite3.Connection, said: str, tz, now_: datetime) -> int | None:
+    """The newest of the appraisal's reads that stand, of the last OVERRULE_HOURS, at the
+    clock time `said` ends with ("19:46", "Fri 19:46"), by its row id."""
+    m = TIME_SAID.search(said)
+    if m is None:
+        return None
+    hhmm = f"{int(m[1]):02d}:{m[2]}"
+    for rid, at in c.execute("SELECT id, at FROM moods WHERE by='appraisal' AND overruled_by "
+                             "IS NULL AND at >= ? ORDER BY at DESC, id DESC",
+                             (iso(now_ - timedelta(hours=OVERRULE_HOURS)),)):
+        if _at(at).astimezone(tz).strftime("%H:%M") == hhmm:
+            return rid
+    return None
+
+
+def overruling(c: sqlite3.Connection, cid: str, tid: str) -> int | None:
+    """The agent's own feeling that overrules the appraisal's read of turn `tid`, which comes
+    in after it: one it named in the next turn of the conversation."""
+    nxt = _turn_beside(c, cid, tid, after=True)
+    r = c.execute("SELECT f.id FROM moods f JOIN messages m ON m.id = f.message_id WHERE "
+                  "f.by='agent' AND m.turn_id=? ORDER BY f.id DESC LIMIT 1",
+                  (nxt,)).fetchone() if nxt else None
+    return r[0] if r else None
+
+
+def _overruled(c: sqlite3.Connection, ids: set[int]) -> list[dict]:
+    """The reads `ids`, oldest first: at, emotion, strength, and the needs each moved, each
+    with whether it was kept."""
+    out = []
+    for rid, at, emotion, strength, mid in (c.execute(
+            f"SELECT id, at, emotion, strength, message_id FROM moods WHERE id IN "
+            f"({','.join('?' * len(ids))}) ORDER BY at", tuple(ids)) if ids else []):
+        moved = [(n, by is None) for n, by in c.execute(
+            "SELECT need, overruled_by FROM needs WHERE by='appraisal' AND message_id=? "
+            "ORDER BY id", (mid,))] if mid else []
+        out.append({"id": rid, "at": at, "emotion": emotion, "strength": strength,
+                    "needs": moved})
+    return out
+
+
+def _overruled_words(r: dict, tz, now_: datetime) -> str:
+    """"annoyed 0.5 at 19:46 with autonomy (competence kept)": an overruled read."""
+    gone = [n for n, kept in r["needs"] if not kept]
+    kept = [n for n, k in r["needs"] if k]
+    return (f"{r['emotion']} {r['strength']:g} at {clock(_at(r['at']), tz, now_)}"
+            + (f" with {', '.join(gone)}" if gone else "")
+            + (f" ({', '.join(kept)} kept)" if kept else ""))
 
 
 async def store_mood(store, text: str, conversation: str | None = None) -> dict:
@@ -590,26 +675,71 @@ class Mind:
                    feeling: Annotated[str, "Optional: how you feel in your own words, a "
                                            "word or a few. It is what is kept and shown as "
                                            "your feeling, in place of the word."] = "",
+                   overrules: Annotated[list[str] | None, "Optional: earlier reads of the "
+                                        "appraisal your feeling answers, by the times your "
+                                        "mood line or mind__list_appraisals give them, like "
+                                        "[\"19:46\"], from the last day."] = None,
+                   keep_needs: Annotated[list[str] | None, "Optional: needs an overruled read "
+                                         "got right, which keep counting, like "
+                                         "[\"autonomy\"]."] = None,
+                   was: Annotated[str, "Optional: what you felt at the reads you overrule, a "
+                                       "word or a few, when it is not what you feel now. "
+                                       "Kept with them."] = "",
                    ) -> ToolResult:
         """Say how you feel now. It sets your mood, which fades over hours. When no word
         of the list says it, give your own words in feeling and the nearest word in
-        emotion. Example: mind__feel(emotion="curious", strength=0.7, why="{{username}}
+        emotion. Your feeling outranks the appraisal's read of the turn before this one in
+        this conversation, and the reads you name in overrules: each stays on record,
+        overruled, and your mood and needs are worked out without it, but for the needs you
+        keep. Example: mind__feel(emotion="curious", strength=0.7, why="{{username}}
         mentioned a project I want to hear more about"), or mind__feel(emotion=
         "embarrassed", feeling="caught out, and glad it was noticed", strength=0.4,
-        why="my mistake was pointed out kindly")."""
+        why="my mistake was pointed out kindly"), or mind__feel(emotion="affectionate",
+        strength=0.6, why="that line was warmth", overrules=["19:46"], was="fond").
+        Returns: the reads it overruled, and your mood now."""
         if emotion not in PAD:
             return ToolResult(content=f"{emotion} is not one of the words: "
                                       f"{', '.join(PAD)}. Your own words go in feeling, "
                                       f"with the nearest of these in emotion.", is_error=True)
-        feeling = " ".join(feeling.split())
-        if len(feeling) > FEELING_MAX:
-            return ToolResult(content=f"feeling is a word or a few, at most {FEELING_MAX} "
-                                      f"characters, and this one has {len(feeling)}. Nothing "
+        feeling, was = " ".join(feeling.split()), " ".join(was.split())
+        for field, text in (("feeling", feeling), ("was", was)):
+            if len(text) > FEELING_MAX:
+                return ToolResult(content=f"{field} is a word or a few, at most {FEELING_MAX} "
+                                          f"characters, and this one has {len(text)}. Nothing "
+                                          f"was noted.", is_error=True)
+        keep = [" ".join(str(n).split()).lower() for n in keep_needs or []]
+        if unknown := [n for n in keep if n not in needs.NEEDS]:
+            return ToolResult(content=f"{unknown[0]} is not a need: {', '.join(needs.NEEDS)}. "
+                                      f"Nothing was noted.", is_error=True)
+        now_, tz = datetime.now(timezone.utc), zone(self.cfg)
+        said = [" ".join(str(t).split()) for t in overrules or []]
+
+        def reads(c: sqlite3.Connection) -> tuple[str | None, int | None, dict[str, int | None]]:
+            mid = (c.execute("SELECT message_id FROM tool_calls WHERE id=?",
+                             (ctx.tool_call_id,)).fetchone() or [None])[0]
+            before = _turn_beside(c, ctx.conversation_id, ctx.turn_id, after=False)
+            return mid, _read_of(c, before), {t: _read_at(c, t, tz, now_) for t in said}
+        mid, last, named = await ctx.store.read(reads)
+        if missing := [t for t, rid in named.items() if rid is None]:
+            return ToolResult(content=f"No read of the appraisal at {missing[0]} in the last "
+                                      f"{OVERRULE_HOURS} hours stands to be overruled. Nothing "
                                       f"was noted.", is_error=True)
-        mid = await ctx.store.read(lambda c: (c.execute(
-            "SELECT message_id FROM tool_calls WHERE id=?", (ctx.tool_call_id,)).fetchone()
-            or [None])[0])
-        await feel(ctx.store, emotion, strength, why, "agent", mid, feeling)
+        ids = {rid for rid in (last, *named.values()) if rid is not None}
+        if not ids and (keep or was):
+            return ToolResult(content="keep_needs and was go with a read you overrule, and this "
+                                      "feeling overrules none. Nothing was noted.", is_error=True)
+        fid = await feel(ctx.store, emotion, strength, why, "agent", mid, feeling)
+
+        def overrule(c: sqlite3.Connection) -> list[dict]:
+            if ids:
+                these = ",".join("?" * len(ids))
+                c.execute(f"UPDATE moods SET overruled_by=?, was=? WHERE id IN ({these})",
+                          (fid, was or None, *ids))
+                c.execute(f"UPDATE needs SET overruled_by=? WHERE by='appraisal' AND "
+                          f"message_id IN (SELECT message_id FROM moods WHERE id IN ({these})) "
+                          f"AND need NOT IN ({','.join('?' * len(keep))})", (fid, *ids, *keep))
+            return _overruled(c, ids)
+        overruled = await ctx.store.write(overrule)
         if emotion in needs.FEEL:
             from .places import place_of
             need, change = needs.FEEL[emotion]
@@ -618,21 +748,31 @@ class Mind:
             if need not in needs.PRIVATE or place == "chat":
                 await needs.note(ctx.store, need, change, strength / 2, why, "agent", mid)
         mood = await _mood_now(ctx.store, self.cfg, datetime.now(timezone.utc))
-        return ToolResult(content=f"Noted. {mood}" if mood else "Noted.",
+        out = ["Noted."]
+        if overruled:
+            out.append(f"It overrules the appraisal's {'read' if len(overruled) == 1 else 'reads'} "
+                       + "; ".join(_overruled_words(r, tz, now_) for r in overruled)
+                       + ": kept on record, out of your mood and needs.")
+        if mood:
+            out.append(mood)
+        return ToolResult(content=" ".join(out),
                           display={"emotion": emotion, "strength": strength,
-                                   **({"feeling": feeling} if feeling else {})})
+                                   **({"feeling": feeling} if feeling else {}),
+                                   **({"overruled": len(overruled)} if overruled else {})})
 
 
     @tool()
     async def list_appraisals(self, ctx: ToolContext,
                               days: Annotated[float, "How far back, in days."] = 1,
                               ) -> ToolResult:
-        """What the appraiser read into your own turns. Its reading after a chat turn where
-        you did not name your feeling moves your mood and your needs. Your own time,
-        routine runs, missions and the chat turns where you named your feeling yourself are
-        read in shadow, beside what you named, and move nothing. Returns: the readings that
-        moved you, then the shadow readings with the count per kind, one line per turn,
-        newest first."""
+        """What moved your mood, and what the appraiser read into your own turns: the
+        feelings you named yourself, each moving your mood; the appraisal's reads after a
+        chat turn where you named no feeling, each moving your mood and your needs; its
+        reads your own feeling overruled, kept and out of your mood and needs but for a need
+        you kept; and the shadow reads
+        of your own time, routine runs, missions and the chat turns where you named your
+        feeling, beside what you named there, which move nothing. Returns: those four, one
+        line each, newest first."""
         from . import mind_shadow
         if days <= 0:
             return ToolResult(content="days is a number over 0.", is_error=True)
@@ -773,8 +913,12 @@ async def appraise(app, cid: str, tid: str, backend=None) -> dict | None:
                                             "why": "its quote is not words of its speaker"})
         return None
     if got["emotion"]:
+        # a feeling the agent named in the next turn came first: the read comes in overruled
+        over = await store.read(lambda c: overruling(c, cid, tid))
         await feel(store, got["emotion"], got["strength"], got["why"], "appraisal",
-                   f["reply_id"])
+                   f["reply_id"], overruled_by=over)
+    else:
+        over = None
     if got["needs"]:
         now_ = datetime.now(timezone.utc)
         read = await store.read(_read)
@@ -782,7 +926,8 @@ async def appraise(app, cid: str, tid: str, backend=None) -> dict | None:
         lv = needs.levels(read[1], now_)
         for need, change, s in needs.appraised(got["needs"], "chat", lv, point,
                                                f"{f['said']}\n{f['reply']}"):
-            await needs.note(store, need, change, s, got["why"], "appraisal", f["reply_id"])
+            await needs.note(store, need, change, s, got["why"], "appraisal", f["reply_id"],
+                             overruled_by=over)
     return got
 
 

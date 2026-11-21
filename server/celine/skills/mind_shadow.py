@@ -13,8 +13,9 @@ what it names in `shadow_feelings`, moving neither its mood nor its needs:
 
 Each row keeps what the agent named with mind__feel in that turn, so the two can be set
 side by side. Never a sub-agent's turn, and intimacy only in a chat. The agent reads the
-rows with mind__list_appraisals (view), after the live appraisal's readings, which did
-move its mood and needs."""
+rows with mind__list_appraisals (view), after the feelings it named itself and the live
+appraisal's readings, which did move its mood (and its needs), and the readings its own
+feeling overruled (mind.py)."""
 from __future__ import annotations
 
 import json
@@ -185,64 +186,116 @@ async def appraise(app, cid: str, tid: str, backend=None) -> dict | None:
 
 def _needs_words(moved: list[dict]) -> str:
     return "; needs: " + ", ".join(f"{n['need']} {n['change']} {n['strength']:g}"
+                                   + (" (kept)" if n.get("kept") else "")
                                    for n in moved) if moved else ""
 
 
-def _live(c: sqlite3.Connection, since: str, tz) -> str:
-    """The readings of the appraisal after a chat turn (mind.appraise) since `since`, which
-    moved the mood and the needs, one line per reply read, newest first; "" without any."""
+def _when(at: str, tz) -> str:
+    return datetime.fromisoformat(at).astimezone(tz).strftime("%a %-d %b %H:%M")
+
+
+def _block(head: str, lines: list[str]) -> str:
+    more = f"\n(the newest {SHOWN} of {len(lines)})" if len(lines) > SHOWN else ""
+    return head + "\n\n" + "\n".join(lines[:SHOWN]) + more
+
+
+def _feeling(emotion: str, words: str | None) -> str:
+    return f'"{words}" ({emotion})' if words else emotion
+
+
+def _own(c: sqlite3.Connection, since: str, tz) -> str:
+    """The feelings the agent named itself since `since` (mind__feel), each of which moved
+    its mood, with the appraisal's reads each overruled, newest first; "" without any."""
+    rows = c.execute("SELECT id, at, emotion, strength, why, words FROM moods WHERE "
+                     "by = 'agent' AND at >= ? ORDER BY at DESC, id DESC", (since,)).fetchall()
+    if not rows:
+        return ""
+    over: dict[int, list[str]] = {}
+    for by_id, at, emotion, strength, was in c.execute(
+            "SELECT overruled_by, at, emotion, strength, was FROM moods WHERE overruled_by IN "
+            "(SELECT id FROM moods WHERE by = 'agent' AND at >= ?) ORDER BY at", (since,)):
+        over.setdefault(by_id, []).append(f"{emotion} {strength:g} at {_when(at, tz)}"
+                                          + (f" (it was: {was})" if was else ""))
+    lines = []
+    for fid, at, emotion, strength, why, words in rows:
+        line = f"- {_when(at, tz)}: {_feeling(emotion, words)} {strength:g}" + (
+            f": {why}" if why else "") + "."
+        if fid in over:
+            line += f" It overruled the appraisal's read {'; '.join(over[fid])}."
+        lines.append(line)
+    n = len(rows)
+    return _block(f"{n} {'feeling' if n == 1 else 'feelings'} you named yourself, each moving "
+                  f"your mood:", lines)
+
+
+def _appraised(c: sqlite3.Connection, since: str, tz) -> tuple[str, str]:
+    """The readings of the appraisal after a chat turn (mind.appraise) since `since`, one
+    line per reply read, newest first: (those that moved the mood and the needs, those the
+    agent's own feeling overruled, which move only a need it kept); "" for none."""
     turns: dict[str, dict] = {}
-    for at, emotion, strength, why, mid in c.execute(
-            "SELECT at, emotion, strength, why, message_id FROM moods WHERE by = 'appraisal' "
-            "AND at >= ?", (since,)):
+    for at, emotion, strength, why, mid, was, o_at, o_emotion, o_words in c.execute(
+            "SELECT f.at, f.emotion, f.strength, f.why, f.message_id, f.was, o.at, o.emotion, "
+            "o.words FROM moods f LEFT JOIN moods o ON o.id = f.overruled_by WHERE "
+            "f.by = 'appraisal' AND f.at >= ?", (since,)):
         turns.setdefault(mid or at, {"at": at, "needs": []}).update(
-            emotion=emotion, strength=strength, why=why)
-    for at, need, change, strength, why, mid in c.execute(
-            "SELECT at, need, change, strength, why, message_id FROM needs WHERE "
+            emotion=emotion, strength=strength, why=why,
+            over=f"{_feeling(o_emotion, o_words)} at {_when(o_at, tz)}"
+                 + (f"; it was: {was}" if was else "") if o_at else None)
+    for at, need, change, strength, why, mid, by in c.execute(
+            "SELECT at, need, change, strength, why, message_id, overruled_by FROM needs WHERE "
             "by = 'appraisal' AND at >= ?", (since,)):
         t = turns.setdefault(mid or at, {"at": at, "needs": [], "why": why})
-        t["needs"].append({"need": need, "change": change, "strength": strength})
-    if not turns:
-        return ""
-    rows = sorted(turns.values(), key=lambda t: t["at"], reverse=True)
-    lines = []
-    for t in rows[:SHOWN]:
-        when = datetime.fromisoformat(t["at"]).astimezone(tz).strftime("%a %-d %b %H:%M")
+        t["needs"].append({"need": need, "change": change, "strength": strength,
+                           "standing": by is None})
+    for t in turns.values():         # a need an overruled read moved that still counts: kept
+        for n in t["needs"]:
+            n["kept"] = bool(t.get("over")) and n["standing"]
+    moved, overruled = [], []
+    for t in sorted(turns.values(), key=lambda t: t["at"], reverse=True):
         said = f"{t['emotion']} {t['strength']:g}" if t.get("emotion") else "no feeling"
         said += (f" ({t['why']})" if t.get("why") else "") + _needs_words(t["needs"])
-        lines.append(f"- {when}, chat: {said}.")
-    more = f"\n(the newest {SHOWN} of {len(rows)})" if len(rows) > SHOWN else ""
-    return (f"{len(rows)} of your chat turns read as they ended, each reading moving your "
-            f"mood or your needs:\n\n" + "\n".join(lines) + more)
+        if t.get("over"):
+            overruled.append(f"- {_when(t['at'], tz)}, chat: {said}. Overruled by your "
+                             f"{t['over']}.")
+        else:
+            moved.append(f"- {_when(t['at'], tz)}, chat: {said}.")
+    return (_block(f"{len(moved)} of your chat turns read by the appraisal as they ended, each "
+                   f"reading moving your mood or your needs:", moved) if moved else "",
+            _block(f"{len(overruled)} of the appraisal's reads overruled by your own feeling, "
+                   f"kept here and out of your mood and needs, but for a need you kept:",
+                   overruled)
+            if overruled else "")
 
 
 def view(c: sqlite3.Connection, cfg, days: float, now_: datetime | None = None) -> str:
-    """mind__list_appraisals, the last `days` of both appraisals, newest first: the readings
-    after its chat turns, which moved its mood and needs, then the shadow readings, with
-    what the agent named beside them, which moved nothing."""
+    """mind__list_appraisals, the last `days`, newest first: the feelings the agent named
+    itself, which moved its mood; the appraisal's readings after its chat turns that moved
+    its mood and needs; those its own feeling overruled; then the shadow readings, with what
+    the agent named beside them, which moved nothing themselves."""
     from ..clock import zone
     now_ = now_ or datetime.now(timezone.utc)
     since = iso(now_ - timedelta(days=days))
     tz = zone(cfg)
-    live = _live(c, since, tz)
+    moved, overruled = _appraised(c, since, tz)
+    first = [b for b in (_own(c, since, tz), moved, overruled) if b]
     rows = c.execute("SELECT at, kind, emotion, strength, why, needs, named FROM "
                      "shadow_feelings WHERE at >= ? ORDER BY at DESC, id DESC",
                      (since,)).fetchall()
     if not rows:
         shadow = ("Nothing was read in shadow in that time." if cfg.r("shadow_appraisal")
                   else "Shadow appraisal is off, and nothing was read in shadow in that time.")
-        return f"{live}\n\n{shadow}" if live else shadow
+        return "\n\n".join([*first, shadow])
     per = {k: sum(1 for r in rows if r[1] == k) for k in KINDS}
     head = (f"{len(rows)} of your turns read in shadow ("
             + ", ".join(f"{k} {n}" for k, n in per.items() if n) + "), a feeling named in "
-            f"{sum(1 for r in rows if r[2])}. None of it moved your mood or your needs.")
+            f"{sum(1 for r in rows if r[2])}. The shadow readings moved nothing"
+            + ("; what you named in those turns moved your mood." if any(r[6] for r in rows)
+               else "."))
     lines = []
-    for at, kind, emotion, strength, why, listed, named in rows[:SHOWN]:
-        when = datetime.fromisoformat(at).astimezone(tz).strftime("%a %-d %b %H:%M")
+    for at, kind, emotion, strength, why, listed, said_named in rows:
         said = f"{emotion} {strength:g}" + (f" ({why})" if why else "") if emotion else \
             "nothing"
         said += _needs_words(json.loads(listed or "[]"))
-        lines.append(f"- {when}, {kind}: {said}." + (f" You named: {named}." if named else ""))
-    more = f"\n(the newest {SHOWN} of {len(rows)})" if len(rows) > SHOWN else ""
-    shadow = head + "\n\n" + "\n".join(lines) + more
-    return f"{live}\n\n{shadow}" if live else shadow
+        lines.append(f"- {_when(at, tz)}, {kind}: {said}."
+                     + (f" You named: {said_named}." if said_named else ""))
+    return "\n\n".join([*first, _block(head, lines)])

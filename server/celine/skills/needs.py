@@ -160,9 +160,12 @@ def levels(rows: list[dict], now_: datetime,
 
 
 def rows(c: sqlite3.Connection) -> list[dict]:
+    """The newest ROWS that stand (one an overruled read of the appraisal moved is left out,
+    skills/mind.py), oldest first."""
     return [dict(r) for r in c.execute(
         "SELECT * FROM (SELECT id, at, need, change, strength, why FROM needs "
-        "ORDER BY at DESC, id DESC LIMIT ?) ORDER BY at, id", (ROWS,))]
+        "WHERE overruled_by IS NULL ORDER BY at DESC, id DESC LIMIT ?) ORDER BY at, id",
+        (ROWS,))]
 
 
 def low_mood(mood: tuple[float, float, float] | None) -> bool:
@@ -205,14 +208,15 @@ def pull(base: tuple[float, ...], lv: dict[str, float], place: str) -> tuple[flo
 # ---- the rows -------------------------------------------------------------------------------
 
 async def note(store, need: str, change: str, strength: float, why: str, by: str,
-               message_id: str | None = None) -> None:
-    """One row of `needs`, when the need is on."""
+               message_id: str | None = None, overruled_by: int | None = None) -> None:
+    """One row of `needs`, when the need is on. `overruled_by`: one an overruled read of the
+    appraisal moved, kept and counting for nothing (skills/mind.py)."""
     if need not in knobs() or change not in ("met", "stirred") or strength <= 0:
         return
     await store.write(lambda c: c.execute(
-        "INSERT INTO needs(at, need, change, strength, why, by, message_id) "
-        "VALUES(?,?,?,?,?,?,?)",
-        (now(), need, change, min(1.0, float(strength)), why, by, message_id)))
+        "INSERT INTO needs(at, need, change, strength, why, by, message_id, overruled_by) "
+        "VALUES(?,?,?,?,?,?,?,?)",
+        (now(), need, change, min(1.0, float(strength)), why, by, message_id, overruled_by)))
 
 
 async def read(store, at: datetime | None = None) -> dict[str, float]:

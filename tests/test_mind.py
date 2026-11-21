@@ -15,7 +15,7 @@ from fake_backend import FakeBackend
 from celine.boot import load
 from celine.conversations import store as conversations, tree
 from celine.skills import Registry, ToolContext
-from celine.skills import mind
+from celine.skills import mind, needs
 from celine.turns import context, message_context
 from runs_fixtures import add_run
 
@@ -151,8 +151,8 @@ async def test_a_feeling_or_status_from_another_conversation_says_where(store):
     await mind.feel(store, "guilty", 0.9, "she let the build break", "appraisal", there)
     rows = await store.read(mind._mood_rows)
     line = mind.describe_mood(rows, timezone.utc, datetime.now(timezone.utc), here=here)
-    assert " in a mission (Harbour plans), as the appraisal read it: she let the build break" \
-        in line
+    assert line.endswith(" in a mission (Harbour plans), as the appraisal read that turn"), \
+        "the read's turn, never its reason"
     mine, _, _ = await user_says(store, here, "still there?")
     await mind.feel(store, "proud", 0.9, "fixed it", "agent", mine)
     rows = await store.read(mind._mood_rows)
@@ -317,6 +317,126 @@ async def test_an_appraisal_is_kept_only_on_words_its_speaker_said(store):
     got = await reads(quote=long.strip(), by=agent)
     assert got["why"].endswith('…")') and len(got["why"]) < len(long), "a long quote is cut"
     assert len(await moods()) == 3
+
+
+def test_with_no_strong_feeling_of_late_the_line_says_what_last_moved_it():
+    rows = [{"at": T0.isoformat(), "emotion": "proud", "strength": 0.9, "why": "x",
+             "by": "appraisal"}]
+    line = mind.describe_mood(rows, timezone.utc, T0 + timedelta(days=2))
+    assert line.endswith(" last moved by proud at Fri 07:12, as the appraisal read that turn"), \
+        line
+    rows = [{**rows[0], "strength": 0.2, "by": "agent", "why": "it held"}]
+    line = mind.describe_mood(rows, timezone.utc, T0 + timedelta(minutes=5))
+    assert line.endswith(" last moved by proud at 07:12, as you put it: it held"), line
+
+
+async def _next_turn(store, cid, n: int, minutes: int):
+    """Turn t<n> of the chat, `minutes` after T0: its prompt u<n> and its reply a<n>."""
+    at = (T0 + timedelta(minutes=minutes)).isoformat()
+
+    def fn(c):
+        c.execute("INSERT INTO messages(id, conversation_id, role, content, created_at) "
+                  "VALUES(?, ?, 'user', 'and now?', ?)", (f"u{n}", cid, at))
+        c.execute("INSERT INTO turns(id, conversation_id, root_message_id, state, created_at) "
+                  "VALUES(?, ?, ?, 'done', ?)", (f"t{n}", cid, f"u{n}", at))
+        c.execute("INSERT INTO messages(id, conversation_id, parent_id, role, content, turn_id, "
+                  "created_at) VALUES(?, ?, ?, 'assistant', 'here', ?, ?)",
+                  (f"a{n}", cid, f"u{n}", f"t{n}", at))
+    await store.write(fn)
+
+
+async def test_a_named_feeling_overrules_the_read_before_it_and_one_named_by_its_time(store):
+    """The agent's word outranks the appraisal's read of the turn before, and any read of
+    the last day it names by its time: each stays, overruled, and the mood is worked out
+    without it, in every conversation, also once the feeling that overruled it fades."""
+    from celine.clock import zone
+    cfg = load()
+    skill, _ = await _agent(store, cfg)
+    cid, other = await conversations.create(store), await conversations.create(store)
+    await _chat_turn(store, cid)
+    await mind.feel(store, "annoyed", 0.6, "reads the tease as a jab", "appraisal", "a1")
+    await needs.note(store, "autonomy", "stirred", 0.6, "handled for", "appraisal", "a1")
+    await needs.note(store, "connection", "met", 0.3, "a tease", "appraisal", "a1")
+    await _next_turn(store, cid, 2, 1)
+    earlier = datetime.now(timezone.utc) - timedelta(hours=2)
+    there, _, _ = await user_says(store, other, "look")
+    await store.write(lambda c: c.execute(
+        "INSERT INTO moods(at, emotion, strength, why, by, message_id) VALUES "
+        "(?, 'hurt', 0.5, 'reads a no as a rebuff', 'appraisal', ?)", (earlier.isoformat(), there)))
+    await store.write(lambda c: c.execute(
+        "INSERT INTO tool_calls(id, message_id, name, arguments, state) "
+        "VALUES('k2', 'a2', 'mind__feel', '{}', 'ok')"))
+    ctx = ToolContext(cid, "t2", "k2", store, cfg, None)  # type: ignore[arg-type]
+    out = await skill.feel(ctx, emotion="affectionate", strength=0.6, why="that was warmth",
+                           overrules=["03:61"])
+    assert out.is_error and "Nothing was noted" in out.content
+    out = await skill.feel(ctx, emotion="affectionate", strength=0.6, why="x",
+                           keep_needs=["hunger"])
+    assert out.is_error and out.content.startswith("hunger is not a need")
+    assert len(await store.read(mind._mood_rows)) == 2, "nothing noted, nothing overruled"
+    hhmm = earlier.astimezone(zone(cfg)).strftime("%H:%M")
+    out = await skill.feel(ctx, emotion="affectionate", strength=0.6, why="that was warmth",
+                           overrules=[f"Fri {hhmm}"], keep_needs=["Connection"], was="fond")
+    assert not out.is_error, out.content
+    assert "It overrules the appraisal's reads hurt 0.5 at " in out.content
+    assert "; annoyed 0.6 at " in out.content
+    assert " with autonomy (connection kept): kept on record, out of your mood and needs." \
+        in out.content
+    kept = await store.read(lambda c: c.execute(
+        "SELECT emotion, overruled_by, was FROM moods WHERE by='appraisal' ORDER BY at"
+    ).fetchall())
+    mine = await store.read(lambda c: c.execute(
+        "SELECT id FROM moods WHERE by='agent'").fetchone()[0])
+    assert [tuple(r) for r in kept] == [("hurt", mine, "fond"), ("annoyed", mine, "fond")], \
+        "kept, overruled, with what it was"
+    rows = await store.read(mind._mood_rows)
+    assert [r["emotion"] for r in rows] == ["affectionate"], "out of the mood, everywhere"
+    standing = await store.read(needs.rows)
+    assert [r["need"] for r in standing] == ["connection"], "the need it got right is kept"
+    assert await store.read(lambda c: c.execute(
+        "SELECT overruled_by FROM needs WHERE need='autonomy'").fetchone()[0]) == mine, \
+        "the overruled need stays on the record"
+    later = datetime.now(timezone.utc) + timedelta(days=3)
+    assert mind.current_mood(rows, mind.BASELINE, 6, later) == pytest.approx(mind.BASELINE, abs=1e-3), \
+        "as the feeling fades the mood goes home, never back to the read it overruled"
+    line = mind.describe_mood(rows, timezone.utc, datetime.now(timezone.utc), here=cid)
+    assert "affectionate since " in line and line.endswith(", as you put it: that was warmth")
+    out = await skill.feel(ctx, emotion="content", strength=0.3, why="settled")
+    assert not out.is_error and "overrules" not in out.content, \
+        "a read overruled once stands overruled"
+    out = await skill.feel(ctx, emotion="content", strength=0.3, why="settled", was="fine")
+    assert out.is_error and "overrules none" in out.content
+
+
+async def test_a_read_that_comes_in_after_the_feeling_that_answers_it_comes_in_overruled(store):
+    from celine.backends.llm import LLM
+    cfg = load()
+    cid = await conversations.create(store)
+    await _chat_turn(store, cid)
+    await _next_turn(store, cid, 2, 1)
+    mine = await mind.feel(store, "affectionate", 0.6, "that was warmth", "agent", "a2")
+    answer = FakeBackend([TextDelta(json.dumps({
+        "emotion": "annoyed", "strength": 0.6, "why": "a jab",
+        "quote": "the build broke again", "by": cfg.user,
+        "needs": [{"need": "autonomy", "change": "stirred", "strength": 0.6}]})),
+        Done(reason="stop")])
+    app = SimpleNamespace(store=store, cfg=cfg, llm=LLM(cfg))
+    assert await mind.appraise(app, cid, "t1", backend=answer) is not None
+    row = await store.read(lambda c: c.execute(
+        "SELECT emotion, overruled_by FROM moods WHERE by='appraisal'").fetchone())
+    assert tuple(row) == ("annoyed", mine)
+    assert await store.read(lambda c: [tuple(r) for r in c.execute(
+        "SELECT need, overruled_by FROM needs")]) == [("autonomy", mine)], \
+        "its need comes in overruled with it"
+    assert await store.read(needs.rows) == []
+    await _next_turn(store, cid, 3, 2)
+    answer = FakeBackend([TextDelta(json.dumps({
+        "emotion": "proud", "strength": 0.6, "why": "it built",
+        "quote": "and now?", "by": cfg.user})), Done(reason="stop")])
+    assert await mind.appraise(app, cid, "t3", backend=answer) is not None
+    assert await store.read(lambda c: c.execute(
+        "SELECT overruled_by FROM moods WHERE emotion='proud'").fetchone()[0]) is None, \
+        "a feeling never outranks a read of a later turn"
 
 
 async def test_the_agents_own_feeling_wins_over_the_appraisal(store):
