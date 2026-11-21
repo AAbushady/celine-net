@@ -84,8 +84,9 @@ SHOTS = {"id": "marks", "text": "plain"}   # what the answering model sees
 TOP_WITH_TARGET = ("top and bottom are for the page; inside an element, scroll down or up, "
                    "or by a number of px.")
 # a vault entry in a type step's text (vault/skill.py): filled in here, never by it. The
-# name is any printable text up to the last /password or /previous, a / in it too
-VAULT = re.compile(r"vault:([^\x00-\x1f\x7f]+)/(password|previous)(\n?)")
+# name is any printable text up to the last /password, /previous or /code (its 2FA code
+# now), a / in it too
+VAULT = re.compile(r"vault:([^\x00-\x1f\x7f]+)/(password|previous|code)(\n?)")
 PASSWORD_FIELD = re.compile(r"^\s*- password field\b")    # an outline line (snapshot.py)
 
 
@@ -435,7 +436,7 @@ class Browser:
                 return self._error("restart goes alone in its call.", tab)
             return await self._restart(name)
         try:
-            filled, said = await self._filled(ctx, sent)
+            filled, said = await self._filled(ctx, sent, name)
         except EntryError as e:
             return self._error(f"Nothing was typed. {e}", tab)
         except VaultError as e:
@@ -510,11 +511,14 @@ class Browser:
             raise BrowserRefused(422, {"error": "not_located", "text": text, "said": got.said})
         return res, in_view(got.value), got.model
 
-    async def _filled(self, ctx: ToolContext | None,
-                      sent: list[dict]) -> tuple[list[dict], list[dict]]:
+    async def _filled(self, ctx: ToolContext | None, sent: list[dict],
+                      tab: str = "") -> tuple[list[dict], list[dict]]:
         """Every vault entry in a type step's text filled in, before anything is sent:
         that step is secret (browserd: no draft, no shot) and carries the entry's sites,
         and browserd types it only into a page of one of them; that is its guard, no tap.
+        A 2FA code goes into a code field, no password field, so it is plain text, sent
+        only while tab `tab` shows a page of one of the entry's sites (the box's /status):
+        it holds for 30 seconds and is nothing without the password.
         -> (the
         steps to send, the steps as it wrote them with each placeholder naming the
         entry it matched). VaultError or EntryError when one cannot be."""
@@ -525,11 +529,28 @@ class Browser:
                 it, pw = await self.app.vault.secret(m[1], m[2])
                 entry, sites = it["name"], vault_mod.origins(it)
                 said.append({**step, "text": f"vault:{entry}/{m[2]}{m[3]}"})
-                step = {**step, "text": pw + m[3], "secret": True, "sites": sites}
+                if m[2] == "code":
+                    page = await self._page_of(tab)
+                    if vault_mod.origin(page) not in sites:
+                        raise EntryError(f"A 2FA code of {entry} goes only into a page of "
+                                         f"{', '.join(sites)}, and tab {tab} shows "
+                                         f"{page or 'no page'}.")
+                    step = {**step, "text": pw + m[3]}
+                else:
+                    step = {**step, "text": pw + m[3], "secret": True, "sites": sites}
             else:
                 said.append(step)
             filled.append(step)
         return filled, said
+
+    async def _page_of(self, tab: str) -> str:
+        """The address tab `tab` shows now, as the box says ("" without one)."""
+        try:
+            got = await sync.status(self.cfg)
+        except (httpx.HTTPError, BrowserRefused):
+            return ""
+        return next((str(t.get("url") or "") for t in got.get("tabs") or ()
+                     if isinstance(t, dict) and t.get("name") == tab), "")
 
     @tool(read_only=True, open_world=True)       # the page changes nothing: reading may scroll
     async def scroll(

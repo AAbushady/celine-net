@@ -14,13 +14,19 @@ environment or stdin, never on its command line.
 An entry is typed only on its own sites: origins() reads them from the entry's URIs,
 and the browser refuses every other page (browser/browserd.py, secret steps).
 
+An entry's 2FA key (its login's totp, as Vaultwarden keeps it) gives the current code
+(totp), typed the same way as its password; its recovery codes are a hidden field.
+
 Every password the vault holds, and every old one, is in the redaction set
-(errors.set_secrets) from the unlock on, and each new one from the moment it is made.
+(errors.set_secrets) from the unlock on, and each new one from the moment it is made;
+so is every 2FA key and recovery code.
 """
 from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
+import hmac
 import json
 import logging
 import os
@@ -29,7 +35,7 @@ import string
 import subprocess
 import time
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import anyio
 
@@ -78,6 +84,34 @@ class EntryError(Exception):
 
 def missing(name: str) -> str:
     return f"There is no vault entry {name}. vault__set(name) makes one."
+
+
+RECOVERY = "recovery codes"     # the hidden field of an entry's 2FA recovery codes
+KEY_BYTES = 10                  # 80 bits, the shortest setup key a site gives (16 letters)
+_HASHES = {"SHA1": hashlib.sha1, "SHA256": hashlib.sha256, "SHA512": hashlib.sha512}
+
+
+def totp(key: str, at: float | None = None) -> str:
+    """The code of a 2FA key now (RFC 6238): a base32 secret, spaces and case aside, or an
+    otpauth:// address with its secret, digits, period and algorithm. ValueError when it is
+    neither."""
+    key = key.strip()
+    digits, period, algo = 6, 30, "SHA1"
+    if key.lower().startswith("otpauth://"):
+        q = {k.lower(): v[0] for k, v in parse_qs(urlsplit(key).query).items()}
+        key, algo = q.get("secret", ""), q.get("algorithm", "SHA1").upper()
+        digits, period = int(q.get("digits", 6)), int(q.get("period", 30))
+    secret = "".join(key.split()).upper()
+    if not secret or algo not in _HASHES or digits not in (6, 7, 8) or period < 1:
+        raise ValueError("not a 2FA key")
+    raw = base64.b32decode(secret + "=" * (-len(secret) % 8))      # binascii.Error is one
+    if len(raw) < KEY_BYTES:
+        raise ValueError("a 2FA key that short is no key")
+    counter = int((time.time() if at is None else at) // period)
+    mac = hmac.new(raw, counter.to_bytes(8, "big"), _HASHES[algo]).digest()
+    o = mac[-1] & 0x0F
+    n = int.from_bytes(mac[o:o + 4], "big") & 0x7FFFFFFF
+    return str(n % 10 ** digits).zfill(digits)
 
 
 def pick(items: list[dict], name: str) -> tuple[dict | None, list[str]]:
@@ -203,8 +237,12 @@ class Vault:
 
     def _learn(self, items: list[dict]) -> None:
         for it in items:
-            self.known.add((it.get("login") or {}).get("password") or "")
+            login = it.get("login") or {}
+            self.known.update((login.get("password") or "", login.get("totp") or ""))
             self.known.update(h.get("password") or "" for h in it.get("passwordHistory") or ())
+            for f in it.get("fields") or ():
+                if f.get("name") == RECOVERY:
+                    self.known.update(str(f.get("value") or "").split())
         self.known.discard("")
         errors.set_secrets(sorted(self.known), "vault")
 
@@ -375,9 +413,10 @@ class Vault:
         return pick(await self.items(), name)
 
     async def secret(self, name: str, which: str) -> tuple[dict, str]:
-        """An entry's password, or its previous one (which: password or previous).
-        -> (the entry it is from, the password). VaultError when the vault cannot
-        answer, EntryError when the entry has none or has no site to be typed on."""
+        """An entry's password, its previous one, or its 2FA code now (which: password,
+        previous or code). -> (the entry it is from, what is typed). VaultError when the
+        vault cannot answer, EntryError when the entry has none or has no site to be
+        typed on."""
         it, _ = await self.entry(name)
         if it is None:
             raise EntryError(missing(name))
@@ -391,6 +430,17 @@ class Vault:
                 raise EntryError(f"{name} has no previous password: vault__rotate(name) has "
                                  f"not changed it yet.")
             return it, old[0]["password"]
+        if which == "code":
+            key = (it.get("login") or {}).get("totp")
+            if not key:
+                raise EntryError(f"{name} has no 2FA key. vault__set_code(name, key) keeps the "
+                                 f"setup key the site shows.")
+            try:
+                return it, totp(key)
+            except ValueError:
+                raise EntryError(f"The 2FA key of {name} is not one a code comes from. "
+                                 f"vault__set_code(name, key) keeps the site's setup key "
+                                 f"again.") from None
         pw = (it.get("login") or {}).get("password")
         if not pw:
             raise EntryError(f"{name} has no password. vault__rotate(name) gives it one.")
@@ -408,6 +458,23 @@ class Vault:
                     "login": {"username": username or None, "password": pw, "totp": None,
                               "uris": [{"match": None, "uri": url}] if url else []}}
             return json.loads(await self._bw("create", "item", stdin=self._stdin(item)))
+        return await self._run(fn)
+
+    async def keep_code(self, entry: dict, key: str, recovery: str) -> dict:
+        """The entry's 2FA key, and its recovery codes when given (a hidden field,
+        replacing the ones it had). -> the entry."""
+        async def fn():
+            item = json.loads(await self._bw("get", "item", entry["id"]))
+            item["login"]["totp"] = key
+            fields = [f for f in item.get("fields") or () if f.get("name") != RECOVERY]
+            if recovery:
+                fields.append({"name": RECOVERY, "value": recovery, "type": 1})
+            elif len(fields) != len(item.get("fields") or ()):
+                fields = item["fields"]                 # none given: the old ones stay
+            item["fields"] = fields
+            self._learn([item])
+            return json.loads(await self._bw("edit", "item", item["id"],
+                                             stdin=self._stdin(item)))
         return await self._run(fn)
 
     async def rotate(self, entry: dict) -> dict:

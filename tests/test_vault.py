@@ -4,6 +4,7 @@ lands nowhere stored."""
 from __future__ import annotations
 
 import json
+import time
 
 import pytest
 
@@ -382,3 +383,59 @@ async def test_the_first_unlock_syncs_even_right_after_the_host_booted(vault_app
     await vault_app.post("/api/vault/lock")
     await vault_app.post("/api/vault/unlock", json={"master_password": MASTER})
     assert vault_app.bw.state()["syncs"] == before + 1
+
+
+def test_a_2fa_key_gives_the_code_of_its_moment():
+    """RFC 6238's test values: a base32 secret, or an otpauth address with its digits and
+    algorithm; anything else is no key."""
+    import base64
+    from celine.vault import totp
+    sha1 = base64.b32encode(b"12345678901234567890").decode()
+    sha256 = base64.b32encode(b"12345678901234567890123456789012").decode()
+    assert totp(f"otpauth://totp/x?secret={sha1}&digits=8", at=59) == "94287082"
+    assert totp(f"otpauth://totp/x?secret={sha1}&digits=8", at=1111111109) == "07081804"
+    assert totp(f"otpauth://totp/x?secret={sha256}&digits=8&algorithm=SHA256",
+                at=59) == "46119246"
+    spaced = " ".join(sha1[i:i + 4] for i in range(0, len(sha1), 4)).lower()
+    assert totp(spaced, at=59) == "287082", "spaces and case aside, six digits"
+    for bad in ("", "not a key!", "otpauth://totp/x?digits=6", f"otpauth://totp/x?secret={sha1}&algorithm=MD5"):
+        with pytest.raises(ValueError):
+            totp(bad)
+
+
+async def test_a_kept_2fa_key_is_typed_as_its_code_and_its_recovery_codes_stay_hidden(
+        vault_app, store):
+    from celine.vault import RECOVERY, totp
+    skill, bw = vault_app.skill, vault_app.bw
+    ctx = ctx_for(store)
+    await skill.set(ctx, name="example-forge", username="celine@example.com",
+                    url="https://forge.example")
+    out = await skill.set_code(ctx, name="example-forge", key="no key at all")
+    assert out.is_error and out.content.startswith("That is not a 2FA setup key")
+    out = await skill.set_code(ctx, name="nope", key="JBSW Y3DP EHPK 3PXP")
+    assert out.is_error and out.content == "There is no vault entry nope. vault__set(name) makes one."
+    out = await skill.set_code(ctx, name="example-forge", key="JBSW Y3DP EHPK 3PXP",
+                               recovery_codes="aaaa-1111 bbbb-2222")
+    assert out.content.splitlines() == [
+        "example-forge keeps its 2FA key and its recovery codes.",
+        'Into a 2FA code field: {"do": "type", "target": "<field id>", "text": '
+        '"vault:example-forge/code"}']
+    [item] = bw.state()["items"]
+    assert item["login"]["totp"] == "JBSW Y3DP EHPK 3PXP"
+    assert item["fields"] == [{"name": RECOVERY, "value": "aaaa-1111 bbbb-2222", "type": 1}]
+    assert redact("JBSW Y3DP EHPK 3PXP and aaaa-1111") == "**** and ****"
+    # a new key alone keeps the recovery codes the entry has
+    await skill.set_code(ctx, name="example-forge", key="JBSWY3DPEHPK3PXP")
+    [item] = bw.state()["items"]
+    assert item["login"]["totp"] == "JBSWY3DPEHPK3PXP" and len(item["fields"]) == 1
+    it, code = await vault_app.vault.secret("example-forge", "code")
+    assert it["name"] == "example-forge" and code in {totp("JBSWY3DPEHPK3PXP", at=t)
+                                                      for t in (time.time() - 30, time.time())}
+    got = await skill.get(ctx, name="example-forge")
+    assert got.content.splitlines()[-1] == (
+        'Into a 2FA code field: {"do": "type", "target": "<field id>", "text": '
+        '"vault:example-forge/code"}')
+    await skill.set(ctx, name="no-code", url="https://other.example")
+    from celine.vault import EntryError
+    with pytest.raises(EntryError, match="no-code has no 2FA key"):
+        await vault_app.vault.secret("no-code", "code")

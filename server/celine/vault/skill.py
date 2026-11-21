@@ -1,7 +1,8 @@
-"""The agent's vault tools (guide skills/guides/vault.md): get, set and rotate an entry. It
-never sees a password: a form gets the placeholder vault:<name>/password, which its
-browser fills in (skills/browser.py), and a script reads ~/.vault/<name>/password, a
-file in its home written through the shellbox's PUT /file (box_files.py).
+"""The agent's vault tools (guide skills/guides/vault.md): get, set and rotate an entry, and
+keep its 2FA key (set_code). It never sees a password: a form gets the placeholder
+vault:<name>/password, which its browser fills in (skills/browser.py), and a script reads
+~/.vault/<name>/password, a file in its home written through the shellbox's PUT /file
+(box_files.py). A 2FA code field gets vault:<name>/code the same way.
 
 The file for a script and a new password are high-risk: they wait for the user's tap
 (celine/approvals.py) and need its reason (`why`). A new entry, the list and the
@@ -121,6 +122,8 @@ class VaultSkill:
         lines = [self._who(it), *_twins(it, others), f"Into a password field: {step(name)}"]
         if it.get("passwordHistory"):
             lines.append(f"The one before the last rotate: {step(name, 'previous')}")
+        if (it.get("login") or {}).get("totp"):
+            lines.append(f"Into a 2FA code field: {step(name, 'code')}")
         if shell:
             if not (it.get("login") or {}).get("password"):
                 return self._bad(f"{name} has no password the vault lets you read: in a "
@@ -180,6 +183,38 @@ class VaultSkill:
         return ToolResult(content="\n".join([f"Made {self._who(it)}",
                                              f"Into a password field: {step(name)}"]),
                           display={"entry": name})
+
+    @tool(read_only=False, destructive=False, open_world=True)
+    async def set_code(
+        self,
+        ctx: ToolContext,
+        name: Annotated[str, "The entry of the account that turns on 2FA."],
+        key: Annotated[str, "The setup key the site shows beside its QR code (letters and "
+                            "digits, spaces are fine), or its otpauth:// address."],
+        recovery_codes: Annotated[str, "The recovery codes the site gives, as it shows them. "
+                                       "Empty keeps the ones the entry has."] = "",
+    ) -> ToolResult:
+        """Keep a site's 2FA key in a vault entry, and its recovery codes; your browser
+        then types the current code like a password. Returns: the step for the code field.
+        Example: vault__set_code(name="example-shop", key="JBSW Y3DP EHPK 3PXP")."""
+        try:
+            vault.totp(key)
+        except ValueError:
+            return self._bad("That is not a 2FA setup key: the site shows it as letters A to "
+                             "Z and digits 2 to 7, or as an otpauth:// address.")
+        try:
+            it, others = await self.app.vault.entry(name)
+            if it is None:
+                return self._bad(missing(name))
+            await self.app.vault.keep_code(it, key.strip(), recovery_codes.strip())
+        except VaultError as e:
+            return self._refused(e)
+        name = it["name"]
+        return ToolResult(content="\n".join([
+            f"{name} keeps its 2FA key" + (" and its recovery codes." if recovery_codes.strip()
+                                           else "."),
+            *_twins(it, others),
+            f"Into a 2FA code field: {step(name, 'code')}"]), display={"entry": name})
 
     @tool(read_only=False, destructive=True, open_world=True)
     async def rotate(

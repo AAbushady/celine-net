@@ -15,6 +15,9 @@ in a note, a script, a message or a reply. A note keeps the vault name, never th
   never an env var or a command line: your terminal is logged.
 - `vault__rotate(name)` changes a password; a change-password form gets the old one as
   vault:<name>/previous.
+- Turning on 2FA (a code app): `vault__set_code(name, key, recovery_codes)` keeps the
+  setup key the site shows beside its QR code, and the recovery codes it gives. A code
+  field then gets vault:<name>/code, the code of that moment, typed like a password.
 - An entry is typed only on its own site, the address it has in the vault; any other
   page gets nothing and {{username}} hears about it. Give `vault__set` the site's url.
 - Two things are high risk and wait for {{username}}'s tap in the chat (in a routine or

@@ -306,6 +306,38 @@ async def test_a_vault_entry_is_typed_with_no_draft_and_no_shot(box, monkeypatch
 
 
 @pytest.mark.anyio
+async def test_a_2fa_code_is_typed_into_its_field_only_on_its_entrys_site(
+        box, monkeypatch, vault_app, store):
+    """vault:<name>/code: the code of the moment, as plain text into a code field (no
+    password field), only while the tab shows a page of the entry's site."""
+    from celine import vault as vault_mod
+    ctx = ctx_for(store, await conversations.create(store))
+    await vault_app.skill.set(ctx, name="example-shop", url="https://x")
+    await vault_app.skill.set_code(ctx, name="example-shop", key="JBSWY3DPEHPK3PXP")
+    page = _login_page(box, monkeypatch, vault_app)
+    box.tab.nodes[15] = browserd.Node(15, "s1", 150, "textbox", (0, 0, 100, 40),
+                                      SimpleNamespace(owner=None), password=False)
+
+    async def status(cfg):
+        return {"tabs": [{"name": "a", "url": page.url}]}
+    monkeypatch.setattr(sync, "status", status)
+    monkeypatch.setattr(browserd.time, "sleep", lambda s: None)
+    monkeypatch.setattr(vault_mod, "totp", lambda key, at=None: "123456")
+    out = await page.browser.act(ctx, steps=[{"do": "type", "target": "e15",
+                                              "text": "vault:example-shop/code"}], tab="a")
+    assert not out.is_error
+    assert out.display["steps"][0]["step"] == "Typed vault:example-shop/code into e15"
+    assert [p["text"] for m, p in box.sent if m == "Input.dispatchKeyEvent"
+            and p.get("type") == "keyDown" and p.get("text")] == list("123456")
+    page.url = "https://elsewhere.example/login"
+    out = await page.browser.act(ctx, steps=[{"do": "type", "target": "e15",
+                                              "text": "vault:example-shop/code"}], tab="a")
+    assert out.is_error and out.content == (
+        "Nothing was typed. A 2FA code of example-shop goes only into a page of "
+        "https://x:443, and tab a shows https://elsewhere.example/login.")
+
+
+@pytest.mark.anyio
 async def test_a_missing_entry_names_its_tool(
         box, monkeypatch, vault_app, store):
     """A placeholder at the cursor is typed; one of an entry that is not there, or has no
