@@ -376,10 +376,11 @@ async def test_a_named_feeling_overrules_the_read_before_it_and_one_named_by_its
     assert len(await store.read(mind._mood_rows)) == 2, "nothing noted, nothing overruled"
     hhmm = earlier.astimezone(zone(cfg)).strftime("%H:%M")
     out = await skill.feel(ctx, emotion="affectionate", strength=0.6, why="that was warmth",
-                           overrules=[f"Fri {hhmm}"], keep_needs=["Connection"], was="fond")
+                           overrules=[f"Fri {hhmm}"], keep_needs=["Connection"],
+                           was={f"Fri {hhmm}": "fond"})
     assert not out.is_error, out.content
     assert "It overrules the appraisal's reads hurt 0.5 at " in out.content
-    assert "; annoyed 0.6 at " in out.content
+    assert ", it was: fond; annoyed 0.6 at " in out.content, "what it was, read by read"
     assert " with autonomy (connection kept): kept on record, out of your mood and needs." \
         in out.content
     kept = await store.read(lambda c: c.execute(
@@ -387,8 +388,8 @@ async def test_a_named_feeling_overrules_the_read_before_it_and_one_named_by_its
     ).fetchall())
     mine = await store.read(lambda c: c.execute(
         "SELECT id FROM moods WHERE by='agent'").fetchone()[0])
-    assert [tuple(r) for r in kept] == [("hurt", mine, "fond"), ("annoyed", mine, "fond")], \
-        "kept, overruled, with what it was"
+    assert [tuple(r) for r in kept] == [("hurt", mine, "fond"), ("annoyed", mine, None)], \
+        "kept, overruled, each with what it was said to be"
     rows = await store.read(mind._mood_rows)
     assert [r["emotion"] for r in rows] == ["affectionate"], "out of the mood, everywhere"
     standing = await store.read(needs.rows)
@@ -404,8 +405,28 @@ async def test_a_named_feeling_overrules_the_read_before_it_and_one_named_by_its
     out = await skill.feel(ctx, emotion="content", strength=0.3, why="settled")
     assert not out.is_error and "overrules" not in out.content, \
         "a read overruled once stands overruled"
-    out = await skill.feel(ctx, emotion="content", strength=0.3, why="settled", was="fine")
+    out = await skill.feel(ctx, emotion="content", strength=0.3, why="settled",
+                           was={"12:00": "fine"})
+    assert out.is_error and "was names 12:00, which is not in overrules" in out.content
+    out = await skill.feel(ctx, emotion="content", strength=0.3, why="settled",
+                           keep_needs=["rest"])
     assert out.is_error and "overrules none" in out.content
+    # a read overruled before, named again: the newest word on it stands, what it was and
+    # which needs it keeps
+    at = await store.read(lambda c: c.execute(
+        "SELECT at FROM moods WHERE emotion='annoyed'").fetchone()[0])
+    when = datetime.fromisoformat(at).astimezone(zone(cfg)).strftime("%H:%M")
+    out = await skill.feel(ctx, emotion="content", strength=0.3, why="set it right",
+                           overrules=[when], keep_needs=["autonomy", "connection"],
+                           was={when: "wary for him"})
+    assert not out.is_error and \
+        f"annoyed 0.6 at {when} (autonomy, connection kept), it was: wary for him" in out.content
+    newest = await store.read(lambda c: c.execute(
+        "SELECT max(id) FROM moods WHERE by='agent'").fetchone()[0])
+    assert await store.read(lambda c: tuple(c.execute(
+        "SELECT overruled_by, was FROM moods WHERE emotion='annoyed'").fetchone())) == \
+        (newest, "wary for him")
+    assert sorted(r["need"] for r in await store.read(needs.rows)) == ["autonomy", "connection"]
 
 
 async def test_a_read_that_comes_in_after_the_feeling_that_answers_it_comes_in_overruled(store):
