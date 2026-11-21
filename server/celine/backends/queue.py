@@ -91,6 +91,8 @@ class Ticket:
     granted: bool = False
     exclusive: bool = False             # a lease: the whole endpoint, nothing beside it
     first: bool = False                 # served before the round-robin of its priority
+    # a Routine run's clock (backends/llm.py HeldClock): the slot, while held, is its work
+    clock: Any = None
     changed: anyio.Event = field(default_factory=anyio.Event)
 
     @property
@@ -251,6 +253,8 @@ class Scheduler:
         t.granted = True
         t.started = time.monotonic()
         self.running.append(t)
+        if t.clock is not None:
+            t.clock.work()
         if t.exclusive:
             self.streak.pop(t.endpoint, None)        # a lease unloads every model
         elif self.limits.exclusive(t.endpoint):
@@ -323,6 +327,8 @@ class Scheduler:
     def release(self, t: Ticket) -> None:
         if t in self.running:
             self.running.remove(t)
+            if t.clock is not None:
+                t.clock.rest()
             if not t.exclusive:
                 self.last_text_end[t.endpoint] = time.monotonic()
             self._dispatch()

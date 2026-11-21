@@ -36,8 +36,9 @@ HELP = {
                  "minutes, else it is skipped at once; so is one still waiting for another "
                  f"reason {LATE_MINUTES} minutes after its time. Run now and Retry are not "
                  "skipped for this.",
-    "wall_minutes": "The most minutes one run may work; waiting for a model does not count. "
-                    "Empty uses the Routine time limit in Settings, Advanced.",
+    "wall_minutes": "The most minutes one run may work; waiting for a model busy with other "
+                    "work does not count. Empty uses the Routine time limit in Settings, "
+                    "Advanced.",
     "tool_rounds": "The most tool rounds one turn of a run may take; its sub-agents keep "
                    "theirs. Empty uses Tool rounds per turn in Settings, Advanced.",
 }

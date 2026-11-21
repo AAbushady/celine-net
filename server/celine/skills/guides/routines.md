@@ -41,5 +41,16 @@ approve, it is on that page.
 A run has an address on the intercom: run:<id> (routines__read lists them), or
 routine:<name> for its newest run. Write there to reach a run while it works.
 
+A run works for at most its time limit: its routine's `wall_minutes`, never more than
+the Routine time limit in Settings. Its clock runs from its start and stands still only
+while a call of the run waits for the model and none of its calls is answered (the
+model busy with {{username}}'s chat, a server that is down or busy). Its sub-agents'
+work and tools count, and so does a call that waits behind the run's own calls.
+me__whoami, in the run or in a sub-agent under it, says how many minutes it used and
+how many are left. A notice tells the run to wrap up 10 minutes before its limit (a
+fifth of the limit when that is shorter). At the limit the run stops, and its sub-agents
+with it; the next run of the routine is told with its prompt that the last one did not
+finish, and why.
+
 A prompt may hold {{date}}, {{day_before}}, {{weekday}}, {{mood}}, {{on_mind}} and
 {{result:<routine>}} (that routine's answer of the same night).

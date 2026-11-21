@@ -60,6 +60,9 @@ APP: dict[str, tuple[str, str]] = {
                                               "before the work and keep it current."),
     "schedules.missing": ("Notes that are missing", "Lists the notes earlier runs of the "
                                                     "night left unwritten."),
+    "schedules.last": ("The last run did not finish", "Tells a routine run how the last run "
+                                                      "of its routine ended when it did not "
+                                                      "finish."),
     "schedules.background": ("A run in the background", "Tells a routine run that "
                              "{{username}} is not there and how to reach them."),
     "schedules.reviewer_first": ("Talk with the reviewer", "Tells a routine run that it "

@@ -787,9 +787,13 @@ async def test_a_busy_wait_holds_the_runs_clock_and_counts_once(tmp_path, monkey
     nets["main/big"].fail = _busy(503)
     now = [0.0]
 
-    class Long(HeldClock):
-        def release(self):                  # every wait takes an hour
-            now[0] += 3600
+    class Long(HeldClock):                  # every wait takes an hour
+        def work(self):                     # a wait for a slot, up to the slot
+            now[0] += 3600 * self.still
+            super().work()
+
+        def release(self):                  # a wait for a busy server
+            now[0] += 3600 * self.still
             super().release()
     run = Long(1800.0, lambda: now[0])
     held = []
@@ -810,6 +814,37 @@ async def test_a_busy_wait_holds_the_runs_clock_and_counts_once(tmp_path, monkey
                                  run_clock=run))
     assert isinstance(out[-1], Done) and held == [1800.0, 1200.0], "only the work counts"
     assert run.left() == 600.0 and now[0] > 3 * 3600, "hours of waiting, none counted"
+
+
+async def test_a_runs_call_waiting_behind_its_own_call_is_its_work():
+    """Bug 112: two calls of one run on a model with one slot. The second waits behind
+    the first, the run's own work, and the clock runs. Behind the user's chat, with none
+    of the run's calls answered, it stands still."""
+    from celine.backends.llm import HeldClock, paused
+    now = [0.0]
+    run = HeldClock(100.0, lambda: now[0])
+    s = Scheduler(StaticLimits(default_slots=1))
+
+    async def waits(t: Ticket, then: float, holder: Ticket) -> None:
+        async with anyio.create_task_group() as tg:
+            async def acquire() -> None:
+                with paused(None, run):
+                    await s.acquire(t, timeout=5)
+            tg.start_soon(acquire)
+            await settle()
+            now[0] = then
+            seen.append(run.left())
+            s.release(holder)
+    seen: list = []
+    first = await hold(s, Ticket(endpoint="e", model="m", priority=A, lane="run", clock=run))
+    second = Ticket(endpoint="e", model="m", priority=A, lane="sub", clock=run)
+    await waits(second, 30.0, first)
+    s.release(second)
+    third = Ticket(endpoint="e", model="m", priority=A, lane="run", clock=run)
+    await waits(third, 90.0, await hold(s, tk(I, "chat")))
+    s.release(third)
+    assert seen == [70.0, None], "its own queue counted, the user's chat not"
+    assert (run.left(), run.spent()) == (70.0, 30.0)
 
 
 async def test_background_work_waits_longer_each_time_a_provider_stays_busy(

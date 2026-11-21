@@ -90,9 +90,14 @@ schedule's next slot; the runs after it wait for it. A failure with no run again
 the notice. Retry on the run's page runs
 a failed, skipped or stopped run again now (`retry`). The ceiling is the Routine time
 limit (Settings, Advanced, 0 none; a schedule's own `wall_minutes` makes it shorter): it
-counts the run's work from its start, not its waits for a model: while any call of the
-run, its sub-agents or its reviewer waits for a slot, a busy server or a GPU lease, its
-clock stands still (RunClock, a backends/llm.HeldClock; overlapping waits count once), and the run reads `waiting`, its reason HELD (view `held`). A request that
+counts the run's work from its start, not its waits for a model: while a call of the
+run, its sub-agents or its reviewer waits for a slot, a busy server or a GPU lease and no
+call of the run holds a slot, its clock stands still (RunClock, a backends/llm.HeldClock;
+overlapping waits count once; a wait behind the run's own calls is its work), and the run
+reads `waiting`, its reason HELD (view `held`). What it counted so far, against its
+limit, me__whoami says inside the run (`used`, `clock_line`); WRAP_UP before the limit a
+notice tells it to wrap up (WRAP_UP_TEXT), and the next run of its routine whose last
+run did not finish is told so with its prompt (`cut_short`, last.md). A request that
 waits for the user's answer runs on the clock: it waits as long as the run's limit lets
 it. A run that waited for its model starts with a new clock. A run that was running when the app stopped is running
 still at the next start: the scheduler continues its cut turn (`_resume`) and takes its
@@ -146,6 +151,13 @@ ENDED = ("done", "failed", "stopped", "skipped")
 DROPS = ("failed", "stopped", "skipped")    # an end that takes the run's scheduled messages
 WOKEN_OVER = ("The work a message woke in this conversation of an ended run stopped at the "
               "run's time limit of {n} minute{s}.")
+# the notice into a running run, WRAP_UP before its limit (a fifth of the limit when that
+# is shorter): the stop takes its sub-agents, and a run cut without warning left a note
+# that read as if the night went fine (bug 112)
+WRAP_UP = timedelta(minutes=10)
+WRAP_UP_TEXT = ("The run's time limit is in {n} min, and at it the run stops with every "
+                "sub-agent still working. Wrap up now: deliver what you have, with what is "
+                "still open.")
 # a Retry routine's failed run runs again this long after it, the first, second and third time
 RUN_AGAIN = (timedelta(minutes=15), timedelta(hours=1), timedelta(hours=4))
 CATCH_UP_DAYS = 7
@@ -214,7 +226,7 @@ class RunFailed(Exception):
 
 class RunClock(HeldClock):
     """The running run's HeldClock (backends/llm.py): its time limit (None: no limit,
-    `left` is None), and `changed()` when it starts or stops waiting for a model."""
+    `left` is None), and `changed()` when it starts or stops standing still."""
 
     def __init__(self, limit: timedelta | None, now, changed):
         super().__init__(limit or timedelta(0), now)
@@ -224,17 +236,10 @@ class RunClock(HeldClock):
 
     @property
     def held(self) -> bool:
-        return self._held > 0
+        return self.still
 
-    def hold(self) -> None:
-        super().hold()
-        if self._held == 1:
-            self.changed()
-
-    def release(self) -> None:
-        super().release()
-        if self._held == 0:
-            self.changed()
+    def turned(self) -> None:
+        self.changed()
 
     def left(self):
         return super().left() if self.limited else None
@@ -437,6 +442,21 @@ def unwritten(c: sqlite3.Connection, cfg, night: str, own: str, root) -> list[st
     return out
 
 
+def cut_short(c: sqlite3.Connection, cfg, name: str, rid: str) -> dict[str, str] | None:
+    """How the run of routine `name` that began before run `rid` ended, when it did not
+    end done, for last.md: {at: its time, why: its error or reason}; None otherwise. A
+    shift cut at its limit with its verifiers out left a note that read as if the night
+    went fine, and the next shift read only the note (bug 112)."""
+    r = c.execute("SELECT slot, error, reason, state FROM runs WHERE schedule = ? AND id <> ? "
+                  "AND started_at IS NOT NULL AND state IN ('done', 'failed', 'stopped', "
+                  "'skipped') ORDER BY started_at DESC LIMIT 1", (name, rid)).fetchone()
+    if r is None or r["state"] == "done":
+        return None
+    at = datetime.fromisoformat(r["slot"]).astimezone(zone(cfg))
+    return {"at": f"{night_words(at.date().isoformat())} {at:%H:%M}",
+            "why": r["error"] or r["reason"] or "it gave no answer"}
+
+
 def waited_on(c: sqlite3.Connection, missions: bool = False,
               parked: frozenset[str] = frozenset()) -> bool:
     """A turn a person waits on is live (WAITED_ON): in a mission the turns the user
@@ -577,6 +597,7 @@ class Scheduler:
         self.current: str | None = None      # the run that runs, by id
         self._clock: RunClock | None = None   # its time limit, held while it waits
         self._over = ""                       # the reason it fails with past the limit
+        self._warned = False                  # its WRAP_UP notice was sent
         self._scope: anyio.CancelScope | None = None   # its work, for `end`
         self._turn_ended = anyio.Event()      # set and replaced at every turn or job end
         # an ended run's id -> the clock of the work a message woke in its conversation, and
@@ -673,8 +694,14 @@ class Scheduler:
         wait = TICK if nxt is None else min(TICK, max(0.0, (nxt - at).total_seconds()))
         left = self._clock.left() if self._clock is not None else None
         if left is not None:                  # the running run's ceiling, while not held
+            if not self._warned:              # or its notice before it
+                left -= self._lead()
             wait = min(wait, max(0.0, left.total_seconds()))
         return wait
+
+    def _lead(self) -> timedelta:
+        """How long before the running run's limit its WRAP_UP notice lands."""
+        return min(WRAP_UP, self._clock.limit / 5) if self._clock is not None else WRAP_UP
 
     # -- making runs
 
@@ -865,7 +892,31 @@ class Scheduler:
                                lambda: self._tell(rid))
         self._over = f"Stopped at its time limit of {n} minute{'' if n == 1 else 's'}." \
             if n else ""
+        self._warned = False
         self._tg.start_soon(self._execute, rid)
+
+    def used(self, rid: str) -> RunClock | None:
+        """The clock of run `rid` while it runs, or of the work a message woke in its
+        conversation after it ended; None otherwise."""
+        return self._clock if rid == self.current else self._woken.get(rid, (None, 0))[0]
+
+    async def clock_line(self, cid: str) -> str | None:
+        """me__whoami's line in a run's conversation or under it at any depth (`binding`):
+        the minutes its clock counted, of its limit; None outside a run, or after it ended
+        with no work woken."""
+        b = await self.app.store.read(lambda c: binding(c, cid, self.app.cfg))
+        clock = self.used(b["run"]) if b is not None else None
+        if clock is None:
+            return None
+        used = int(clock.spent().total_seconds() // 60)
+        head = f"Run: {b['label']}" if b["run"] == self.current else \
+            f"Run: {b['label']}, ended; the work a message woke here"
+        if not clock.limited:
+            return f"{head}, {used} minutes used, no time limit."
+        n = int(clock.limit.total_seconds() // 60)
+        return (f"{head}, {used} of its {n} minutes used, {max(0, n - used)} left. Its clock "
+                "stands still only while a call of the run waits for the model and none of "
+                "its calls is answered.")
 
     def _cap(self, s) -> int:
         """The minutes a run of schedule `s` may work: its own wall_minutes or the Routine
@@ -903,15 +954,24 @@ class Scheduler:
         a model, its clock stands still (backends/llm.HeldClock). A request of the agent's that
         waits for the user runs on the clock; when the limit ends the run meanwhile, the
         reason names it (approvals.lapsed). Else the reason names the sub-agents it cut off
-        (activity.busy_agents)."""
+        (activity.busy_agents). WRAP_UP before the limit, once, its notice lands in the
+        run's conversation."""
         left = self._clock.left() if self._clock is not None else None
-        if left is not None and left < timedelta(0):
-            rid, approvals = self.current, getattr(self.app, "approvals", None)
-            row = await self.app.store.read(lambda c: c.execute(
-                "SELECT conversation_id FROM runs WHERE id = ?", (rid,)).fetchone())
-            cid = row[0] if row else None
+        if left is None or (left >= timedelta(0) and (self._warned or left > self._lead())):
+            return
+        rid, approvals = self.current, getattr(self.app, "approvals", None)
+        row = await self.app.store.read(lambda c: c.execute(
+            "SELECT conversation_id FROM runs WHERE id = ?", (rid,)).fetchone())
+        cid = row[0] if row else None
+        if left < timedelta(0):
             why = approvals.lapsed(cid) if approvals is not None and cid else None
             await self.end(rid, "failed", why or await self._cut_off(cid), ("running",))
+            return
+        self._warned = True
+        intercom = getattr(self.app, "intercom", None)
+        if intercom is not None and cid:
+            await intercom.send("system:app", f"agent:{cid}", WRAP_UP_TEXT.format(
+                n=max(1, round(left.total_seconds() / 60))), kind="notice")
 
     async def _cut_off(self, cid: str | None) -> str:
         """The reason of a run stopped at its limit: the limit, and the sub-agents still
@@ -1085,6 +1145,9 @@ class Scheduler:
                 gone = await store.read(lambda c: unwritten(c, cfg, r["night"], s.name, root))
                 if gone:
                     prompt += "\n\n" + prompts.fill(cfg, __file__, "missing.md", lines="\n".join(gone))
+                # its routine's last run, cut short: what its note may not say
+                if last := await store.read(lambda c: cut_short(c, cfg, s.name, rid)):
+                    prompt += "\n\n" + prompts.fill(cfg, __file__, "last.md", **last)
             if not fresh:
                 answer, final = await self._resume(cid)
             elif s.reviewer:

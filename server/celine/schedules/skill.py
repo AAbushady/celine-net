@@ -172,7 +172,9 @@ class Routines:
                                     "radar/{{date}}.md. Empty: none."] = None,
         after: Annotated[list[str] | None, "Names of the routines of the same night it "
                                            "runs after."] = None,
-        wall_minutes: Annotated[int | None, "The minutes it may run; the Routine time limit in Settings caps it."] = None,
+        wall_minutes: Annotated[int | None, "The minutes a run may work, waits for a model "
+                                            "busy with other work left out; the Routine time "
+                                            "limit in Settings caps it."] = None,
         tool_rounds: Annotated[int | None, "The steps one turn of its run may take, in place of "
                                            "Tool rounds per turn in Settings."] = None,
         daytime: Annotated[bool | None, "true: {{date}} is the calendar date of its slot. "

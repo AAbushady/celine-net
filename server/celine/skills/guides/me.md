@@ -39,6 +39,7 @@ can put an older version back.
 provider answering this turn, for which role, and whether it is the role's first choice
 or a fallback with why the ones before it are left out; your context used of its window;
 the conversation you work in (a chat, a mission, a Routine's run, a sub-agent and who
-it reports to) and who started this turn; which devices and servers answer right now,
+it reports to) and who started this turn; in a Routine's run or under it, the minutes
+the run used of its time limit; which devices and servers answer right now,
 with the reason when one is down; the guard's mode; a freeze or pause when there is one.
 Call it when you are lost.

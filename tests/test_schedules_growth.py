@@ -378,7 +378,12 @@ async def test_the_clock_starts_with_the_run_and_its_ceiling_wakes_the_scheduler
     await store.write(lambda c: c.execute("UPDATE runs SET state='running' WHERE id=?",
                                           (run["id"],)))
     assert sched._clock.left() == timedelta(minutes=10), "the clock starts with the run"
-    clock.at += timedelta(minutes=9, seconds=30)
+    clock.at += timedelta(minutes=7, seconds=30)
+    assert sched.until_next() == 30, "the scheduler looks again at the notice before it"
+    clock.at += timedelta(seconds=30)
+    await sched.tick()
+    assert sched._warned, "the notice to wrap up, 2 minutes before a 10-minute limit"
+    clock.at += timedelta(minutes=1, seconds=30)
     assert sched.until_next() == 30, "the scheduler looks again at its ceiling"
     clock.at += timedelta(seconds=30)
     await sched.tick()

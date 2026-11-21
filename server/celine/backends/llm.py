@@ -23,7 +23,8 @@ provider and Keep waiting. Keep waiting (`keep_waiting`, a turn continued with
 every model call made for that turn (a tool's vision, Writing or models__ask call, bound
 with the turn's id). A wait for a model stops the turn's clock, the
 time limit of the tool that waits (TOOL_CLOCKS) and the time limit of the Routine's run
-it belongs to (`run_clock`, a HeldClock: concurrent waits of one run count once).
+it belongs to (`run_clock`, a HeldClock: only while no other call of the run holds a
+slot, and concurrent waits of one run once).
 
 Priority belongs to the caller: the user's turn is interactive, trigger and job turns
 are agent, titles, descriptions and captions are background.
@@ -140,31 +141,62 @@ TOOL_CLOCKS: contextvars.ContextVar[tuple] = contextvars.ContextVar("tool_clocks
 
 
 class HeldClock:
-    """A time limit that stands still while any work under it waits for a model: a
-    Routine's run, whose turns, sub-agents and reviewer may wait at the same time.
-    `deadline` moves on by the union of the waits, so overlapping waits count once.
-    `now` gives the time in the deadline's own terms (the scheduler's clock), `limit`
-    in the same terms (a timedelta for a datetime clock)."""
+    """A time limit that stands still while its work waits for a model and none of it is
+    answered: a Routine's run, whose turns, sub-agents and reviewer may wait at the same
+    time. A call of it waits (`hold`, `release`: `paused`) for a slot, a busy server or a
+    GPU lease; a call of it holds a slot (`work`, `rest`: backends/queue.py Ticket.clock).
+    A wait behind its own calls is its own work and counts: three sub-agents on a model
+    with two slots stood a run's clock still for two of its three hours (bug 112).
+    `deadline` moves on by the time it stood still, overlapping waits once. `now` gives
+    the time in the deadline's own terms (the scheduler's clock), `limit` in the same
+    terms (a timedelta for a datetime clock)."""
 
     def __init__(self, limit, now: Callable[[], Any]):
         self.now = now
+        self.limit = limit
         self.deadline = now() + limit
-        self._held = 0
-        self._since = None
+        self._held = 0          # its calls that wait
+        self._working = 0       # its calls that hold a slot
+        self._since = None      # when it began to stand still
+
+    @property
+    def still(self) -> bool:
+        return self._held > 0 and self._working == 0
+
+    def _count(self, held: int = 0, working: int = 0) -> None:
+        was = self.still
+        self._held += held
+        self._working += working
+        if was == self.still:
+            return
+        if was:
+            self.deadline += self.now() - self._since
+        else:
+            self._since = self.now()
+        self.turned()
+
+    def turned(self) -> None:
+        """It began or stopped standing still."""
 
     def hold(self) -> None:
-        if self._held == 0:
-            self._since = self.now()
-        self._held += 1
+        self._count(held=1)
 
     def release(self) -> None:
-        self._held -= 1
-        if self._held == 0:
-            self.deadline += self.now() - self._since
+        self._count(held=-1)
+
+    def work(self) -> None:
+        self._count(working=1)
+
+    def rest(self) -> None:
+        self._count(working=-1)
 
     def left(self):
-        """The time to the deadline (negative once past it); None while a wait holds it."""
-        return None if self._held else self.deadline - self.now()
+        """The time to the deadline (negative once past it); None while it stands still."""
+        return None if self.still else self.deadline - self.now()
+
+    def spent(self):
+        """The time it counted so far."""
+        return self.limit - (self.deadline - (self._since if self.still else self.now()))
 
 
 @contextlib.contextmanager
@@ -399,7 +431,8 @@ class LLM:
         ticket = Ticket(endpoint=str(p["base_url"]).rstrip("/"), model="",
                         priority=prio, lane=f"lease-{next(_leases)}", role=label,
                         label=label,
-                        conversation_id=conversation_id, turn_id=turn_id, exclusive=True)
+                        conversation_id=conversation_id, turn_id=turn_id, exclusive=True,
+                        clock=self.turn_run.get(turn_id or ""))
         with self.turn_paused(turn_id):
             await self.scheduler.acquire(ticket, timeout=self.wait_timeout(
                 prio, turn_id is not None), on_wait=on_wait)
@@ -806,7 +839,7 @@ class QueuedBackend:
         ticket = Ticket(endpoint=endpoint, model=model, priority=self.priority,
                         lane=self.lane, role=self.role, label=self.label,
                         conversation_id=self.conversation_id, turn_id=self.turn_id,
-                        first=self.first)
+                        first=self.first, clock=self.run_clock)
         waited = False
 
         async def on_wait(pos: Position) -> None:

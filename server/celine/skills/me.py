@@ -139,8 +139,8 @@ async def whoami_lines(app, cfg, ctx: ToolContext) -> list[str]:
     """Where it is, one fact per line, from what the app reads for the UI: the turn's
     running event (backends/llm.py) and the router for its model and the chain, the
     newest usage event for the window, the conversation row (conversations/here.py),
-    the features' probes and the MCP supervisor for what answers, the guard switch and
-    the hold."""
+    the scheduler for a run's clock (schedules/runs.py clock_line), the features'
+    probes and the MCP supervisor for what answers, the guard switch and the hold."""
     from .. import hold
     from ..conversations import here
     from ..guard import switch
@@ -175,6 +175,9 @@ async def whoami_lines(app, cfg, ctx: ToolContext) -> list[str]:
         lines.append(f"Context: {used:,} of {usage['window']:,} tokens.")
     if where:
         lines.append(where)
+    sched = getattr(app, "schedules", None)
+    if sched is not None and (run := await sched.clock_line(cid)):
+        lines.append(run)
     from .. import devices
     if mine := devices.about(cfg):
         lines.append(mine)
@@ -222,7 +225,8 @@ class Me:
         provider answering this turn, for which role, the first choice or a fallback
         and why, its context window, whether it sees images and calls tools; the
         context used of its window; the conversation you work in and
-        who started this turn; which devices and servers answer, with the reason when
+        who started this turn; in a Routine's run, the minutes it used of its time limit;
+        which devices and servers answer, with the reason when
         one is down; the guard's mode; a freeze or pause when there is one. For when
         you are lost. Returns: one fact per line."""
         return ToolResult(content="\n".join(await whoami_lines(self.app, self.cfg, ctx)))

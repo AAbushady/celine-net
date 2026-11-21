@@ -606,6 +606,84 @@ async def test_a_run_stopped_at_its_limit_names_the_sub_agents_it_cut_off(store,
         "Stopped at its time limit of 30 minutes, with 1 sub-agent still working: tide reader.")
 
 
+async def test_whoami_in_a_run_and_under_it_says_the_minutes_used_of_its_limit(store, cfg):
+    """Bug 112: the clock is readable from inside the run, its sub-agents too."""
+    from celine.schedules.runs import RunClock
+    cfg.schedules = {"world": _s("world")}
+    clock = Clock(datetime(2026, 10, 10, 2, tzinfo=UTC))
+    sched = Scheduler(_app(store, cfg, FakeBackend(echo=True)), clock)
+    cid = await conversations.for_trigger(store, "run:r1", "World news")
+    sub = await conversations.create(store, agent_of=cid, agent_name="scout", kind="agent")
+    chat = await conversations.create(store, "plans")
+    await store.write(lambda c: add_run(c, "r1", "world", slot=iso(clock.at),
+                                        night="2026-10-10", state="running", conversation_id=cid))
+    sched.current = "r1"
+    sched._clock = RunClock(timedelta(minutes=60), clock, lambda: None)
+    clock.at += timedelta(minutes=42, seconds=30)
+    line = ("Run: World, 42 of its 60 minutes used, 18 left. Its clock stands still only while "
+            "a call of the run waits for the model and none of its calls is answered.")
+    assert await sched.clock_line(cid) == line
+    assert await sched.clock_line(sub) == line, "a sub-agent reads the run's clock"
+    assert await sched.clock_line(chat) is None, "no run, no line"
+
+
+async def test_a_run_is_told_to_wrap_up_once_before_its_limit(store, cfg):
+    """Bug 112: ten minutes before a 60-minute limit, one notice lands in the run's
+    conversation; the limit itself still stops it."""
+    from celine.schedules.runs import RunClock
+    cfg.schedules = {"world": _s("world")}
+    clock = Clock(datetime(2026, 10, 10, 2, tzinfo=UTC))
+    app = _app(store, cfg, FakeBackend(echo=True))
+    sent: list[tuple[str, str, str]] = []
+
+    async def send(frm, to, text, **kw):
+        sent.append((frm, to, text))
+
+    async def cancel_scheduled(cid):
+        pass
+    app.intercom = SimpleNamespace(send=send, cancel_scheduled=cancel_scheduled)
+    sched = Scheduler(app, clock)
+    cid = await conversations.for_trigger(store, "run:r1", "World news")
+    await store.write(lambda c: add_run(c, "r1", "world", slot=iso(clock.at),
+                                        night="2026-10-10", state="running", conversation_id=cid))
+    sched.current = "r1"
+    sched._clock = RunClock(timedelta(minutes=60), clock, lambda: None)
+    sched._over = "Stopped at its time limit of 60 minutes."
+    clock.at += timedelta(minutes=49)
+    await sched._watch()
+    assert sent == [], "eleven minutes left: not yet"
+    clock.at += timedelta(minutes=2)
+    await sched._watch()
+    await sched._watch()
+    assert sent == [("system:app", f"agent:{cid}", runs_mod.WRAP_UP_TEXT.format(n=9))], "once"
+    clock.at += timedelta(minutes=10)
+    await sched._watch()
+    [row] = await _runs(store)
+    assert row["state"] == "failed" and row["error"] == "Stopped at its time limit of 60 minutes."
+
+
+async def test_the_next_run_hears_that_its_routines_last_run_did_not_finish(store, cfg):
+    """Bug 112: the next shift reads its note, which the stop never reached; its prompt
+    says how the last run ended. A slot that never began does not count, a done run says
+    nothing."""
+    cfg.schedules = {"world": _s("world")}
+    cut = "Stopped at its time limit of 60 minutes, with 1 sub-agent still working: v1."
+
+    def rows(c):
+        add_run(c, "r1", "world", slot="2026-10-09T02:00:00.000+00:00", state="failed",
+                error=cut, started_at="2026-10-09T02:05:00.000+00:00")
+        add_run(c, "r2", "world", slot="2026-10-09T14:00:00.000+00:00", state="skipped",
+                reason="The app was in use")
+        add_run(c, "r3", "world", slot="2026-10-10T02:00:00.000+00:00", state="running",
+                started_at="2026-10-10T02:00:00.000+00:00")
+    await store.write(rows)
+    last = await store.read(lambda c: runs_mod.cut_short(c, cfg, "world", "r3"))
+    assert last == {"at": "Fri 9 Oct 02:00", "why": cut}
+    await store.write(lambda c: c.execute("UPDATE runs SET state = 'done', error = NULL "
+                                          "WHERE id = 'r1'"))
+    assert await store.read(lambda c: runs_mod.cut_short(c, cfg, "world", "r3")) is None
+
+
 def test_two_overlapping_waits_move_a_run_clock_by_their_union():
     from celine.backends.llm import HeldClock, paused
     now = [0.0]
