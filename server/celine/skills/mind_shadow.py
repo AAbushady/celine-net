@@ -287,8 +287,8 @@ def view(c: sqlite3.Connection, cfg, days: float, now_: datetime | None = None) 
         return "\n\n".join([*first, shadow])
     per = {k: sum(1 for r in rows if r[1] == k) for k in KINDS}
     head = (f"{len(rows)} of your turns read in shadow ("
-            + ", ".join(f"{k} {n}" for k, n in per.items() if n) + "), a feeling named in "
-            f"{sum(1 for r in rows if r[2])}. The shadow readings moved nothing"
+            + ", ".join(f"{k} {n}" for k, n in per.items() if n) + "), the appraisal named a "
+            f"feeling in {sum(1 for r in rows if r[2])}. The shadow readings moved nothing"
             + ("; what you named in those turns moved your mood." if any(r[6] for r in rows)
                else "."))
     lines = []

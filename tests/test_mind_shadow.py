@@ -92,9 +92,9 @@ async def test_its_own_time_is_read_from_its_words_and_the_apps_rows_and_kept_ap
     assert await store.read(lambda c: c.execute("SELECT count(*) FROM needs").fetchone()[0]) \
         == 0, "nothing moved"
     text = await store.read(lambda c: mind_shadow.view(c, cfg, 1, T0 + timedelta(hours=1)))
-    assert text.startswith("1 of your turns read in shadow (own time 1), a feeling named "
-                           "in 1. The shadow readings moved nothing; what you named in those "
-                           "turns moved your mood."), text
+    assert text.startswith("1 of your turns read in shadow (own time 1), the appraisal named "
+                           "a feeling in 1. The shadow readings moved nothing; what you named "
+                           "in those turns moved your mood."), text
     assert "relieved 0.5 (it built); needs: competence met 0.4. You named: proud 0.6: " \
            "it built." in text
 
@@ -190,8 +190,9 @@ async def test_the_list_shows_what_moved_its_mood_then_what_it_overruled_then_th
     assert ("chat: annoyed 0.5 (reads the joke as a jab); needs: connection met 0.3 (kept), "
             f'autonomy stirred 0.6. Overruled by your "warm, not cross" (affectionate) at '
             f"{then}; it was: fond.") in text
-    assert shadow.startswith("1 of your turns read in shadow (own time 1), a feeling named in "
-                             "1. The shadow readings moved nothing; what you named in those "
+    assert shadow.startswith("1 of your turns read in shadow (own time 1), the appraisal named "
+                             "a feeling in 1. The shadow readings moved nothing; what you "
+                             "named in those "
                              "turns moved your mood."), shadow
 
 
