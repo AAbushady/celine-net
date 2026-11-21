@@ -78,3 +78,68 @@ def test_more_than_it_shows_is_truncated_and_no_repo_is_said(d, tmp_path, monkey
         d.outgoing_call({"command": "cd plain && git push"})
     with pytest.raises(d.Problem, match="is not a folder"):
         d.outgoing_call({"command": "cd nowhere && git push"})
+
+
+# ---- the push's credential: granted to one terminal, served to what runs under it -------
+
+TOKEN = {"forge.example": {"username": "someone", "password": "tok-" + "x" * 20}}
+
+
+def test_a_grant_is_checked_kept_by_terminal_and_revoked(d, monkeypatch):
+    import os
+    d.grants.clear()
+    for bad in ({"terminal": "work", "hosts": {}, "seconds": 60},
+                {"terminal": "work", "hosts": {"forge.example": {"username": "u"}}, "seconds": 60},
+                {"terminal": "work", "hosts": TOKEN, "seconds": 0},
+                {"terminal": "Bad Name", "hosts": TOKEN, "seconds": 60}):
+        with pytest.raises(d.Problem):
+            d.grant_call(bad)
+    got = d.grant_call({"terminal": "work", "hosts": TOKEN, "seconds": 60})
+    assert got == {"ok": True, "terminal": "work", "hosts": ["forge.example"]}
+    assert "tok-" not in str(got), "the answer never holds the token"
+    # what runs under that terminal's shell gets it; anything else gets nothing
+    monkeypatch.setattr(d, "pane", lambda name: {"pid": os.getpid() if name == "work" else 1})
+    assert d.credential_for(os.getpid(), "forge.example") == TOKEN["forge.example"]
+    assert d.credential_for(os.getpid(), "other.example") is None
+    monkeypatch.setattr(d, "pane", lambda name: {"pid": 999999})
+    assert d.credential_for(os.getpid(), "forge.example") is None, "another terminal's shell"
+    assert d.revoke_call({"terminal": "work"}) == {"ok": True, "terminal": "work", "revoked": True}
+    monkeypatch.setattr(d, "pane", lambda name: {"pid": os.getpid()})
+    assert d.credential_for(os.getpid(), "forge.example") is None
+    # a grant past its time is gone
+    d.grant_call({"terminal": "work", "hosts": TOKEN, "seconds": 60})
+    d.grants["work"]["until"] = 0
+    assert d.credential_for(os.getpid(), "forge.example") is None and d.grants == {}
+
+
+def test_gits_helper_gets_the_token_only_under_the_granted_terminal(d, tmp_path, monkeypatch):
+    """The helper script as git runs it, against the socket served from a thread."""
+    import os
+    import sys
+    import threading
+    from test_shellbox_net_tag import ROOT
+    sock = tmp_path / "credential.sock"
+    monkeypatch.setattr(d, "CREDENTIAL_SOCK", sock)
+    threading.Thread(target=d.serve_credentials, daemon=True).start()
+    helper = tmp_path / "git-credential-box"
+    helper.write_text((ROOT / "shellbox" / "etc" / "git-credential-box").read_text()
+                      .replace("/run/shellbox/credential.sock", str(sock)))
+    for _ in range(100):
+        if sock.exists():
+            break
+        threading.Event().wait(0.05)
+
+    def ask(action="get", host="forge.example"):
+        r = subprocess.run([sys.executable, str(helper), action],
+                           input=f"protocol=https\nhost={host}\n", capture_output=True,
+                           text=True, timeout=10)
+        return r.stdout
+    d.grants.clear()
+    monkeypatch.setattr(d, "pane", lambda name: {"pid": os.getpid()})   # the helper's parent
+    assert ask() == "", "no grant"
+    d.grant_call({"terminal": "work", "hosts": TOKEN, "seconds": 60})
+    assert ask() == "username=someone\npassword=tok-" + "x" * 20 + "\n\n"
+    assert ask(host="other.example") == "" and ask("store") == ""
+    monkeypatch.setattr(d, "pane", lambda name: {"pid": 999999})
+    assert ask() == "", "not under the granted terminal"
+    d.grants.clear()

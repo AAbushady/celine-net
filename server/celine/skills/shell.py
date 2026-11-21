@@ -47,6 +47,7 @@ WAIT_DEFAULT = 120     # seconds a run or a wait in the turn waits without a tim
 WAIT_MAX = 600         # seconds a run or a wait in the turn waits at most; in the
                        # background one waits up to RUN_MAX
 SELF_END = 3500        # the app ends a run the shellbox has not answered by then
+GRANT_MARGIN = 30      # seconds a push's grant outlasts its run's wait, in case no revoke comes
 TURN_MARGIN = 3        # seconds a run's wait ends before its turn's time: the answer
                        # comes back as "still running", not as the turn's "time is up"
 HEAD, TAIL = 2000, 6000    # characters of a long output kept: its start and its end
@@ -491,7 +492,43 @@ class Shell:
                 f"waits; then run there, or stop and tell {self.cfg.user} what wedged.", name)
         body = {"terminal": name, "command": command, "timeout": seconds,
                 "chars": self._chars(ctx, HEAD + TAIL)}
-        return await self._watch(ctx, "/run", body, name, command)
+        granted = await self._grant(name, command, seconds)
+        try:
+            return await self._watch(ctx, "/run", body, name, command)
+        finally:
+            if granted:
+                with anyio.CancelScope(shield=True):
+                    await self._revoke(name)
+
+    async def _grant(self, name: str, command: str, seconds: float) -> bool:
+        """A push (guard/push.py; Bastet read it before this runs): the vault's access
+        tokens for this terminal while it runs (shellboxd /grant), so git there gets the
+        one for its site and nothing else in the box gets any. -> whether it granted. No
+        vault or no token: none, and git says it has no credentials."""
+        from ..guard.push import pushes
+        vault = getattr(self.app, "vault", None)
+        if vault is None or not pushes({"name": "shell__run", "args": {"command": command}}):
+            return False
+        from ..vault import VaultError
+        try:
+            hosts = await vault.tokens()
+        except VaultError:
+            return False
+        if not hosts:
+            return False
+        try:
+            await self._post("/grant", {"terminal": name, "hosts": hosts,
+                                        "seconds": seconds + GRANT_MARGIN}, 30.0)
+        except (ToolRefused, httpx.HTTPError):
+            log.warning("push grant failed", extra={"event": "shell.grant_failed"})
+            return False
+        return True
+
+    async def _revoke(self, name: str) -> None:
+        try:
+            await self._post("/revoke", {"terminal": name}, 30.0)
+        except (ToolRefused, httpx.HTTPError):
+            log.warning("push grant not revoked", extra={"event": "shell.revoke_failed"})
 
     @tool(mode="detach", read_only=True, open_world=True,
           background="background", timeout=SELF_END,

@@ -27,6 +27,7 @@
 #   embedder/       the embedder's model (only with the profile "embedder")
 #   reranker/       the reranker's model (only with the profile "reranker")
 #   shellbox/       Celine's home, in its shellbox and its browser
+#   browser/        its browser's profile (logins, cookies), only in the browser
 # The app makes the folders and sees the whole volume; every other service sees only its
 # own folder, and the browser shares the shellbox's.
 
@@ -187,8 +188,8 @@ services:
 
   # Celine's browser: one Brave on a screen of its own (Xvnc), driven by
   # browser/browserd.py. Everything in it runs as celine with its home mounted, so its
-  # profile (~/.browser) and downloads (~/Downloads) are its own, and the morning reset of
-  # its shellbox leaves it running. It sits behind browser-net: the app reaches it, nothing
+  # downloads (~/Downloads) are its own, and the morning reset of its shellbox leaves it
+  # running. Its profile (~/.browser) is a folder of its own the shellbox never sees. It sits behind browser-net: the app reaches it, nothing
   # else does; it reaches the public internet, and the LAN and the host are dropped.
   browser-net:
     <<: *egress
@@ -224,6 +225,13 @@ services:
         target: /home/celine
         volume:
           subpath: shellbox
+      # its profile (logins, cookies) in a folder of its own, over the shared home: the
+      # shellbox never mounts it, so nothing that runs there reads its sessions
+      - type: volume
+        source: data
+        target: /home/celine/.browser
+        volume:
+          subpath: browser
       # only the key's sha256, as in the shellbox
       - type: volume
         source: data

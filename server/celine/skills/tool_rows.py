@@ -639,6 +639,8 @@ VAULT: dict[str, Sentence] = {
         f"Changed the password of {_str(a.get('name')) or 'a vault entry'}",
     "set_code": lambda a, d, r:
         f"Kept the 2FA key of {_str(a.get('name')) or 'a vault entry'}",
+    "set_token": lambda a, d, r:
+        f"Kept the access token of {_str(a.get('name')) or 'a vault entry'}",
 }
 
 

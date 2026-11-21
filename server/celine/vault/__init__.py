@@ -15,7 +15,9 @@ An entry is typed only on its own sites: origins() reads them from the entry's U
 and the browser refuses every other page (browser/browserd.py, secret steps).
 
 An entry's 2FA key (its login's totp, as Vaultwarden keeps it) gives the current code
-(totp), typed the same way as its password; its recovery codes are a hidden field.
+(totp), typed the same way as its password; its recovery codes are a hidden field. So is
+a site's access token (TOKEN): it never goes into the shellbox's files, a push the agent
+runs there gets it for that run only (tokens(), skills/shell.py, shellboxd /grant).
 
 Every password the vault holds, and every old one, is in the redaction set
 (errors.set_secrets) from the unlock on, and each new one from the moment it is made;
@@ -87,6 +89,7 @@ def missing(name: str) -> str:
 
 
 RECOVERY = "recovery codes"     # the hidden field of an entry's 2FA recovery codes
+TOKEN = "access token"          # the hidden field of a site's access token (set_token)
 KEY_BYTES = 10                  # 80 bits, the shortest setup key a site gives (16 letters)
 _HASHES = {"SHA1": hashlib.sha1, "SHA256": hashlib.sha256, "SHA512": hashlib.sha512}
 
@@ -243,6 +246,8 @@ class Vault:
             for f in it.get("fields") or ():
                 if f.get("name") == RECOVERY:
                     self.known.update(str(f.get("value") or "").split())
+                elif f.get("name") == TOKEN:
+                    self.known.add(str(f.get("value") or ""))
         self.known.discard("")
         errors.set_secrets(sorted(self.known), "vault")
 
@@ -458,6 +463,33 @@ class Vault:
                     "login": {"username": username or None, "password": pw, "totp": None,
                               "uris": [{"match": None, "uri": url}] if url else []}}
             return json.loads(await self._bw("create", "item", stdin=self._stdin(item)))
+        return await self._run(fn)
+
+    async def tokens(self) -> dict[str, dict[str, str]]:
+        """{host: {username, password}} of every entry with an access token, for each of
+        its sites: what a push to that host gets through the box (skills/shell.py)."""
+        out: dict[str, dict[str, str]] = {}
+        for it in await self.items():
+            token = next((str(f.get("value") or "") for f in it.get("fields") or ()
+                          if f.get("name") == TOKEN), "")
+            if not token:
+                continue
+            user = (it.get("login") or {}).get("username") or "x-access-token"
+            for o in origins(it):
+                out[urlsplit(o).hostname or ""] = {"username": user, "password": token}
+        out.pop("", None)
+        return out
+
+    async def keep_token(self, entry: dict, token: str) -> dict:
+        """The entry's access token, a hidden field, replacing the one it had. -> the
+        entry."""
+        async def fn():
+            item = json.loads(await self._bw("get", "item", entry["id"]))
+            item["fields"] = [f for f in item.get("fields") or () if f.get("name") != TOKEN] \
+                + [{"name": TOKEN, "value": token, "type": 1}]
+            self._learn([item])
+            return json.loads(await self._bw("edit", "item", item["id"],
+                                             stdin=self._stdin(item)))
         return await self._run(fn)
 
     async def keep_code(self, entry: dict, key: str, recovery: str) -> dict:

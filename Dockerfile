@@ -63,9 +63,15 @@ COPY --link --chmod=755 <<'SH' /usr/local/bin/docker-entrypoint
 #!/bin/sh
 set -eu
 as_celine="setpriv --reuid=celine --regid=celine --init-groups env HOME=/home/celine"
-$as_celine mkdir -p /data/app /data/shellbox /data/discord-link /data/wa-link /data/embedder /data/reranker
+$as_celine mkdir -p /data/app /data/shellbox /data/browser /data/discord-link /data/wa-link /data/embedder /data/reranker
 uid=${AGENT_UID:-1000}   # docker-compose.yml names it (x-agent-uid)
-chown "$uid:$uid" /data/shellbox
+chown "$uid:$uid" /data/shellbox /data/browser
+# the browser's profile, once in its home where the shellbox reads it too: moved to the
+# browser's own folder, its logins with it; what was left at the old place goes
+if [ -d /data/shellbox/.browser ] && [ ! -e /data/browser/Default ]; then
+  find /data/shellbox/.browser -mindepth 1 -maxdepth 1 -exec mv -t /data/browser/ {} +
+fi
+if [ -e /data/browser/Default ]; then rm -rf /data/shellbox/.browser; fi
 exec $as_celine "$@"
 SH
 ENTRYPOINT ["docker-entrypoint"]

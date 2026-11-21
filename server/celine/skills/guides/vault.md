@@ -18,6 +18,10 @@ in a note, a script, a message or a reply. A note keeps the vault name, never th
 - Turning on 2FA (a code app): `vault__set_code(name, key, recovery_codes)` keeps the
   setup key the site shows beside its QR code, and the recovery codes it gives. A code
   field then gets vault:<name>/code, the code of that moment, typed like a password.
+- A site's access token (a GitHub personal access token, shown once when you make it):
+  `vault__set_token(name, token)`. Your shellbox holds no token: a git push you run with
+  shell__run to that site gets it for that run only, after Bastet read the push. A push
+  from anywhere else in your box (a coding agent, a script) gets none.
 - An entry is typed only on its own site, the address it has in the vault; any other
   page gets nothing and {{username}} hears about it. Give `vault__set` the site's url.
 - Two things are high risk and wait for {{username}}'s tap in the chat (in a routine or

@@ -316,8 +316,11 @@ box holds only its sha256, `/etc/browser/key.hash`.
 Calls: `POST /do` (one action in a named tab, or a restart), `POST /control` (Take control, Return control, restart), `GET /status`, `GET /health` (no key).
 
 - Everything runs as celine (`x-agent-uid`, as in the shellbox) with the agent's home, the
-  volume's `shellbox/` folder: the profile is `~/.browser`, downloads land in `~/Downloads`, where the shellbox sees
-  them. With `SHELLBOX_HOME` (see Shellbox), mount that folder here too.
+  volume's `shellbox/` folder: downloads land in `~/Downloads`, where the shellbox sees
+  them. With `SHELLBOX_HOME` (see Shellbox), mount that folder here too. The profile,
+  `~/.browser` (logins, cookies), is the volume's `browser/` folder, mounted over it here
+  only: nothing in the shellbox reads the agent's sessions. The app's start moves a profile
+  left in the home there once.
 - The agent's extensions: every folder in `~/.browser-extensions` with a `manifest.json`; each
   start loads them. A broken one hangs Brave's start, so the second launch goes without
   them, and the agent's next result says so.

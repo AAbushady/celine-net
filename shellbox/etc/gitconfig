@@ -1,0 +1,4 @@
+# The shellbox's git: a push gets a site's token from shellboxd, only when the app runs
+# that push with a grant (git-credential-box). No token is kept in the home.
+[credential]
+	helper = box

@@ -103,6 +103,9 @@ COPY --link --chmod=755 shellbox/etc/net-wrap /usr/local/bin/curl
 COPY --link --chmod=755 shellbox/etc/net-wrap /usr/local/bin/wget
 COPY --link --chmod=755 shellbox/etc/net-wrap /usr/local/bin/git
 COPY --link --chmod=755 shellbox/agent.py /usr/local/bin/agent
+# a push's token comes from shellboxd, for a push the app runs and its guard read
+COPY --link shellbox/etc/gitconfig /etc/gitconfig
+COPY --link --chmod=755 shellbox/etc/git-credential-box /usr/local/bin/git-credential-box
 COPY --link shellbox/agents/ /usr/local/lib/shellbox/agents/
 COPY --link shellbox/shellboxd.py /usr/local/bin/shellboxd
 COPY --link --from=version /version /etc/shellbox/version

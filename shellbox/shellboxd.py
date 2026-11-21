@@ -34,6 +34,11 @@ facts; the app (server/celine/skills/shell.py) words them.
                    carry, from the repo of the folder it runs in: {"repo", "text" (branch
                    and tag names, every commit no remote has: author, message, changes),
                    "truncated"}; the app's guard reads it before the push runs
+    POST /grant {"terminal", "hosts": {host: {"username", "password"}}, "seconds"}
+                                                 -> a site's token for the push the app
+                   runs in that terminal, served to git there only (credential_for);
+                   {"ok", "terminal", "hosts"}
+    POST /revoke {"terminal"}                    -> the grant gone; {"ok", "revoked"}
     GET  /status                                -> how this start went; also the
                    app's probe of the key
     GET  /view?terminal=main                     -> the terminal's bytes, live, read-only
@@ -218,6 +223,8 @@ ENV = {
     "HOME": str(HOME), "USER": USER, "LOGNAME": USER,
     "PATH": f"{HOME}/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
     "LANG": "C.UTF-8", "TZ": os.environ.get("TZ", "UTC"),
+    # a push with no grant fails at once instead of asking for a password nobody types
+    "GIT_TERMINAL_PROMPT": "0",
 }
 # its models, through the app's model proxy (server/celine/api/llm_proxy.py): the key is
 # the proxy's own, never a provider's, so it may sit in its environment
@@ -1711,6 +1718,118 @@ def outgoing_call(body: dict) -> dict:
     return {"repo": repo, "text": refs + "\n" + log, "truncated": more or more_log}
 
 
+# ---- credentials for a push the guard read (POST /grant, /revoke) ----------------------
+# No token of its lives in its home. The app grants a site's token to one terminal for the
+# push it runs there (skills/shell.py) and revokes it after; git asks for it through its
+# helper (/usr/local/bin/git-credential-box, /etc/gitconfig), and this answers only a
+# process whose parents lead to that terminal's shell. Its coding agent, a CLI agent's
+# own push in another terminal, a script left running: none of them gets one.
+
+CREDENTIAL_SOCK = Path("/run/shellbox/credential.sock")
+GRANT_MAX = 3600            # seconds a grant may last; the app revokes it sooner
+grants: dict[str, dict] = {}    # terminal -> {"hosts": {host: {username, password}}, "until"}
+GRANTS_LOCK = threading.Lock()
+
+
+def grant_call(body: dict) -> dict:
+    """A site's username and token for the terminal's next push, until `seconds` or a
+    /revoke. -> {"ok", "terminal", "hosts"} (the hosts, never what they hold)."""
+    name = check_name(body.get("terminal"))
+    hosts = body.get("hosts")
+    if not isinstance(hosts, dict) or not hosts or not all(
+            isinstance(h, str) and isinstance(c, dict) and isinstance(c.get("username"), str)
+            and isinstance(c.get("password"), str) and c["password"] for h, c in hosts.items()):
+        raise Problem("hosts is {host: {username, password}}.")
+    seconds = body.get("seconds")
+    if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or seconds <= 0:
+        raise Problem("seconds is how long the grant lasts, a number.")
+    with GRANTS_LOCK:
+        grants[name] = {"hosts": {h.lower(): {"username": c["username"], "password": c["password"]}
+                                  for h, c in hosts.items()},
+                        "until": time.monotonic() + min(float(seconds), GRANT_MAX)}
+    return {"ok": True, "terminal": name, "hosts": sorted(h.lower() for h in hosts)}
+
+
+def revoke_call(body: dict) -> dict:
+    name = check_name(body.get("terminal"))
+    with GRANTS_LOCK:
+        had = grants.pop(name, None) is not None
+    return {"ok": True, "terminal": name, "revoked": had}
+
+
+def parents(pid: int) -> list[int]:
+    """`pid` and every parent above it, from /proc."""
+    out = []
+    while pid > 1 and pid not in out and len(out) < 64:
+        out.append(pid)
+        try:
+            status = Path(f"/proc/{pid}/status").read_text(errors="replace")
+        except OSError:
+            break
+        m = re.search(r"^PPid:\s*(\d+)", status, re.M)
+        pid = int(m[1]) if m else 0
+    return out
+
+
+def credential_for(pid: int, host: str) -> dict | None:
+    """The grant's credential for `host` when process `pid` runs under the shell of a
+    terminal that holds one, else None. Expired grants go."""
+    now = time.monotonic()
+    with GRANTS_LOCK:
+        for name in [n for n, g in grants.items() if g["until"] <= now]:
+            del grants[name]
+        live = {n: g["hosts"][host] for n, g in grants.items() if host in g["hosts"]}
+    if not live:
+        return None
+    chain = set(parents(pid))
+    for name, cred in live.items():
+        try:
+            shell = pane(name)["pid"]
+        except Problem:
+            continue
+        if shell in chain:
+            return cred
+    return None
+
+
+def answer_credential(conn: socket.socket) -> None:
+    """One git credential request on the socket: a `get` for https and a host, answered
+    when its process may have the grant (credential_for), else nothing (git then fails)."""
+    conn.settimeout(5)
+    pid = struct.unpack("3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED,
+                                              struct.calcsize("3i")))[0]
+    raw = b""
+    while b"\n\n" not in raw and len(raw) < 8192:
+        chunk = conn.recv(4096)
+        if not chunk:
+            break
+        raw += chunk
+    req = dict(ln.split("=", 1) for ln in raw.decode(errors="replace").splitlines() if "=" in ln)
+    host = req.get("host", "").lower()
+    if req.get("protocol") == "https" and host and (cred := credential_for(pid, host)):
+        conn.sendall(f"username={cred['username']}\npassword={cred['password']}\n\n".encode())
+
+
+def serve_credentials() -> None:
+    """The socket git's helper asks, open to every process of the box: who asks is read
+    from the socket (SO_PEERCRED), not from what it says."""
+    CREDENTIAL_SOCK.parent.mkdir(parents=True, exist_ok=True)
+    CREDENTIAL_SOCK.parent.chmod(0o755)
+    CREDENTIAL_SOCK.unlink(missing_ok=True)
+    srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    srv.bind(str(CREDENTIAL_SOCK))
+    CREDENTIAL_SOCK.chmod(0o666)
+    srv.listen(8)
+    while True:
+        conn, _ = srv.accept()
+        try:
+            answer_credential(conn)
+        except (OSError, ValueError, struct.error):
+            pass
+        finally:
+            conn.close()
+
+
 def note(t: Terminal, name: str, code: str) -> None:
     """What the user did to one of its terminals, for its next call on it."""
     if t.owner == "celine":
@@ -1948,6 +2067,7 @@ def start() -> None:
     STATUS["boot"] = {"state": "running", "exit": None, "seconds": None, "error": None}
     threading.Thread(target=boot, daemon=True).start()
     threading.Thread(target=measure_home, daemon=True).start()
+    threading.Thread(target=serve_credentials, daemon=True).start()
 
 
 def load_agent(name: str):
@@ -2260,7 +2380,8 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             return self.send_json({"error": "The body is a JSON object."}, 400)
         calls = {"/type": type_call, "/stop": stop_call, "/read": read_call,
-                 "/control": control_call, "/keys": keys_call, "/outgoing": outgoing_call}
+                 "/control": control_call, "/keys": keys_call, "/outgoing": outgoing_call,
+                 "/grant": grant_call, "/revoke": revoke_call}
         try:
             if self.path == "/run":
                 return self.run(body, run_call)

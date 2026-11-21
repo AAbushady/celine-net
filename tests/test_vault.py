@@ -439,3 +439,27 @@ async def test_a_kept_2fa_key_is_typed_as_its_code_and_its_recovery_codes_stay_h
     from celine.vault import EntryError
     with pytest.raises(EntryError, match="no-code has no 2FA key"):
         await vault_app.vault.secret("no-code", "code")
+
+
+async def test_an_access_token_is_kept_hidden_and_given_by_its_sites_host(vault_app, store):
+    from celine.vault import TOKEN
+    skill, bw = vault_app.skill, vault_app.bw
+    ctx = ctx_for(store)
+    await skill.set(ctx, name="example-forge", username="someone", url="https://forge.example")
+    out = await skill.set_token(ctx, name="example-forge", token="short")
+    assert out.is_error and out.content.startswith("That is not an access token")
+    token = "forge_pat_" + "a1" * 20
+    out = await skill.set_token(ctx, name="example-forge", token=f" {token} ")
+    assert out.content == ("example-forge keeps its access token. A push to "
+                           "https://forge.example:443 from shell__run gets it, never a file.")
+    assert token not in out.content and redact(token) == "****"
+    [item] = bw.state()["items"]
+    assert item["fields"] == [{"name": TOKEN, "value": token, "type": 1}]
+    assert await vault_app.vault.tokens() == {
+        "forge.example": {"username": "someone", "password": token}}
+    # a new one replaces it; an entry with none gives none
+    await skill.set_token(ctx, name="example-forge", token=token + "b")
+    [item] = bw.state()["items"]
+    assert [f["value"] for f in item["fields"]] == [token + "b"]
+    await skill.set(ctx, name="plain", url="https://plain.example")
+    assert list(await vault_app.vault.tokens()) == ["forge.example"]

@@ -216,6 +216,34 @@ class VaultSkill:
             *_twins(it, others),
             f"Into a 2FA code field: {step(name, 'code')}"]), display={"entry": name})
 
+    @tool(read_only=False, destructive=False, open_world=True)
+    async def set_token(
+        self,
+        ctx: ToolContext,
+        name: Annotated[str, "The entry of the account the token is for, its site the one "
+                             "you push to (github)."],
+        token: Annotated[str, "The access token the site showed you once."],
+    ) -> ToolResult:
+        """Keep a site's access token (a GitHub personal access token) in a vault entry.
+        It never goes into your shellbox's files: a git push you run with shell__run to
+        that entry's site gets it for that one run, once Bastet read the push.
+        Example: vault__set_token(name="example-forge", token="...")."""
+        token = token.strip()
+        if len(token) < 20 or any(c.isspace() for c in token):
+            return self._bad("That is not an access token: one piece of 20 characters or "
+                             "more, as the site showed it.")
+        try:
+            it, others = await self.app.vault.entry(name)
+            if it is None:
+                return self._bad(missing(name))
+            await self.app.vault.keep_token(it, token)
+        except VaultError as e:
+            return self._refused(e)
+        sites = ", ".join(vault.origins(it)) or "no site yet"
+        return ToolResult(content="\n".join([
+            f"{it['name']} keeps its access token. A push to {sites} from shell__run gets "
+            f"it, never a file.", *_twins(it, others)]), display={"entry": it["name"]})
+
     @tool(read_only=False, destructive=True, open_world=True)
     async def rotate(
         self,

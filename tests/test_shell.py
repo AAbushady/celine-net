@@ -407,3 +407,41 @@ async def test_at_the_cap_the_agent_hears_which_terminal_made_room_or_why_none_d
                         "error": said})
     out = await shell.run(ctx(), command="ls", terminal="new")
     assert out.is_error and out.content == said
+
+
+class Tokens:
+    """The vault as a push reads it: its access tokens by host, or locked."""
+
+    def __init__(self, hosts=None, locked=False):
+        self.hosts, self.locked = hosts or {}, locked
+
+    async def tokens(self):
+        if self.locked:
+            from celine.vault import LOCKED, VaultError
+            raise VaultError(LOCKED)
+        return self.hosts
+
+
+async def test_a_push_gets_the_vaults_tokens_for_its_run_and_nothing_else_does(shell, box):
+    from types import SimpleNamespace
+    forge = {"forge.example": {"username": "someone", "password": "tok-" + "x" * 20}}
+    shell.app = SimpleNamespace(vault=Tokens(forge))
+    await shell.run(ctx(), terminal="main", command="cd repo && git push origin main")
+    assert [p for p, _, _ in box.sent] == ["/grant", "/run", "/revoke"]
+    grant = box.bodies[0]
+    assert grant["terminal"] == "main" and grant["hosts"] == forge
+    assert grant["seconds"] == shell_mod.WAIT_DEFAULT + shell_mod.GRANT_MARGIN
+    assert box.bodies[2] == {"terminal": "main"}
+    # no push, a locked vault or no token: no grant, the run alone
+    for vault, command in ((Tokens(forge), "git status"), (Tokens(locked=True), "git push"),
+                           (Tokens(), "git push")):
+        box.sent.clear()
+        shell.app = SimpleNamespace(vault=vault)
+        await shell.run(ctx(), terminal="main", command=command)
+        assert [p for p, _, _ in box.sent] == ["/run"], command
+    # the revoke comes even when the run fails
+    box.sent.clear()
+    shell.app = SimpleNamespace(vault=Tokens(forge))
+    box.answers = [{"ok": True}, httpx.ConnectError("gone"), {"ok": True}]
+    out = await shell.run(ctx(), terminal="main", command="git push")
+    assert out.is_error and [p for p, _, _ in box.sent] == ["/grant", "/run", "/revoke"]

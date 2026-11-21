@@ -48,6 +48,14 @@ REA (`rea --help`) takes apart apps and binaries you have no source for; opencod
 it through the CLI (its MCP tools are denied unless you allow some by name in
 opencode.jsonc), and native binaries need an engine you install (Ghidra, JADX).
 
+## Pushing
+
+No token lives in your home, and none belongs there. A `git push` you run with
+shell__run gets the token of its site from your vault (`vault__set_token`) for that run
+only, after Bastet read what it carries; git asks for it through /etc/gitconfig's helper.
+A push from anywhere else (a coding agent, a script you left running, a terminal of your
+own) gets nothing and fails. Issues and pull requests go through your browser.
+
 ## Skills
 
 /opt/skills holds skills that come with the box. /opt/skills/anatomy makes isometric
