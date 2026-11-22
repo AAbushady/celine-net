@@ -205,6 +205,11 @@ BACKGROUND_AFTER = 5  # seconds a call it asked into the background runs before 
                       # directly. Nothing detaches unasked: a call runs in its turn to
                       # its end or its time.
 TIME_UP = "Not run: the time for this turn is up."
+# a call whose arguments hold a secret the app knows (runner: `held`), to a tool that does
+# not take one: it never runs with the secret, nor with the mask in its place
+HELD = ("Not run: its arguments hold a secret your vault keeps, which you read as ****. A "
+        "call with one runs only on the vault's own tools; a form gets one through a "
+        "vault: step.")
 
 
 # Every path returns a result: an unanswered tool_call makes the conversation
@@ -226,6 +231,10 @@ async def _resolve(turn, call, store, cfg, registry, overrides, token, jobs):
     if (no := _not_offered(offered, turn, call["name"], spec, registry, overrides,
                            cfg)) is not None:
         return no
+    if call.get("held") is not None:          # a known secret was in what it wrote
+        if not spec.secrets:
+            return "error", ToolResult(content=HELD, is_error=True), None
+        call = {**call, "args": parsed(call["held"])}     # the vault takes it as written
     args = _lenient(call["args"], spec.schema)
     if (wrong := _invalid(args, call["arguments"], spec, cfg)) is not None:
         # a tool sent by name: what it takes, in one line, with the error

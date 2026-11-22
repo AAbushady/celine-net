@@ -254,7 +254,8 @@ async def test_a_bw_answer_with_no_sentence_of_its_own_is_said_plainly_and_logge
 async def test_what_the_agent_reads_from_the_file_is_stored_nowhere(vault_app, store):
     """`cat ~/.vault/example-shop/password` in its shell, then the value in its arguments and in
     its reply, streamed in two pieces: no stored message, tool row, raw answer or event
-    holds it. A token the user handed it is not a known secret: it reaches the tool."""
+    holds it. A call that holds it never runs; a token the user handed it is not a known
+    secret: it reaches the tool."""
     await vault_app.skill.set(ctx_for(store), name="example-shop")
     pw = vault_app.bw.state()["items"][0]["login"]["password"]
 
@@ -283,6 +284,7 @@ async def test_what_the_agent_reads_from_the_file_is_stored_nowhere(vault_app, s
          Done(reason="tool_calls")],
         [ToolCallDelta(index=0, id="r2", name="t__say",
                        arguments=json.dumps({"text": f"{pw} {token}"})),
+         ToolCallDelta(index=1, id="r3", name="t__say", arguments=json.dumps({"text": token})),
          Done(reason="tool_calls")],
         [TextDelta(f"It is {pw[:12]}"), TextDelta(f"{pw[12:]}, friend."),
          Done(reason="stop", raw={"text": f"It is {pw}"})]])
@@ -299,7 +301,7 @@ async def test_what_the_agent_reads_from_the_file_is_stored_nowhere(vault_app, s
         *(r[0] for r in c.execute("SELECT data FROM events"))])
     assert "It is ****, friend." in rows
     assert not [r for r in rows if r and (pw[:12] in r or pw[12:] in r)]
-    assert heard == [f"**** {token}"]
+    assert heard == [token], "the call holding it did not run, not even with **** in it"
     assert "****" in backend.calls[1][-1]["content"], "it reads the result redacted too"
 
 
@@ -485,3 +487,48 @@ async def test_recovery_codes_go_in_a_call_of_their_own_once_the_key_is_hidden(v
         [item] = bw.state()["items"]
         assert item["login"]["totp"] == "JBSWY3DPEHPK3PXP"
         assert item["fields"] == [{"name": RECOVERY, "value": "bbbb-2222 cccc-3333", "type": 1}]
+
+
+async def test_a_call_holding_a_known_secret_runs_only_on_a_tool_that_takes_one(vault_app, store):
+    """The app masks a known secret in what the model wrote. A tool that takes one (the
+    vault's set_code, set_token) gets it as written; any other call is refused with why,
+    never run with **** in its place (bug 115). The stored call keeps the mask."""
+    from celine import errors
+    from celine.turns.tools import HELD
+    secret = "a-known-secret-" + "z" * 12
+    errors.set_secrets([secret], "vault")
+    got: dict[str, list] = {}
+
+    class T:
+        name, description = "t", "test"
+
+        @tool(read_only=False)
+        async def say(self, ctx, text: str) -> ToolResult:
+            """say"""
+            got.setdefault("say", []).append(text)
+            return ToolResult(content="said")
+
+        @tool(read_only=False, secrets=True)
+        async def keep(self, ctx, text: str) -> ToolResult:
+            """keep"""
+            got.setdefault("keep", []).append(text)
+            return ToolResult(content="kept")
+
+    reg = Registry(app=vault_app.app.state.services)
+    reg.add(T())
+    backend = Script([
+        [ToolCallDelta(index=0, id="r1", name="t__say", arguments=json.dumps({"text": f"grep {secret}"})),
+         ToolCallDelta(index=1, id="r2", name="t__keep", arguments=json.dumps({"text": secret})),
+         Done(reason="tool_calls")],
+        [TextDelta("done"), Done(reason="stop")]])
+    cid = await conversations.create(store)
+    await user_says(store, cid, "check")
+    turn = await turns.claim(store, "w")
+    await run_turn(turn, store, vault_app.cfg, backend, EventBus(), Token(turn["id"]), reg)
+    assert got == {"keep": [secret]}
+    rows = await store.read(lambda c: [tuple(r) for r in c.execute(
+        "SELECT tc.name, tc.state, tc.arguments, m.content FROM tool_calls tc "
+        "JOIN messages m ON m.id = tc.result_message_id ORDER BY tc.rowid")])
+    assert [(n, st, out) for n, st, _, out in rows] == [("t__say", "error", HELD),
+                                                       ("t__keep", "ok", "kept")]
+    assert not [a for _, _, a, _ in rows if secret in a], "the stored calls keep the mask"

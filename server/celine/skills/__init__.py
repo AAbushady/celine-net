@@ -115,6 +115,9 @@ class ToolSpec:
     # with `detached_display` on its row
     detached: str | None = None
     detached_display: dict[str, Any] | None = None
+    # a vault tool that takes a secret: a known one in its arguments reaches it as
+    # written (turns/tools.py); every other call holding one is refused
+    secrets: bool = False
 
     @property
     def runs(self) -> str:
@@ -165,17 +168,19 @@ Mode = Literal["blocking", "detach"]
 def tool(*, mode: "Mode" = "blocking", read_only: bool = True,
          destructive: bool | None = None, open_world: bool = False, background: str | None = None,
          timeout: float | None = None,
-         detached: str | None = None, detached_display: dict[str, Any] | None = None):
+         detached: str | None = None, detached_display: dict[str, Any] | None = None,
+         secrets: bool = False):
     """Marks a coroutine as a tool. The docstring is the model-facing description:
     what it does, when to use it and when not, an example call, what comes back.
     A tool that changes anything says `read_only=False`. `background` names a bool
     parameter of a detach tool: true hands the call to a background job after
     BACKGROUND_AFTER seconds instead of the detach window (turns/tools.py). `timeout`
-    replaces tool_timeout_seconds for a tool that is slow by nature. The rest: ToolSpec."""
+    replaces tool_timeout_seconds for a tool that is slow by nature. `secrets`: a vault
+    tool that takes a secret the app knows. The rest: ToolSpec."""
     def deco(fn):
         fn.__celine_tool__ = {"mode": mode, "background": background, "timeout": timeout,
                               "detached": detached,
-                              "detached_display": detached_display,
+                              "detached_display": detached_display, "secrets": secrets,
                               "annotations": Annotations.of(
             read_only=read_only, destructive=destructive, open_world=open_world)}
         return fn

@@ -295,8 +295,11 @@ async def _run_turn(turn: dict, store: Store, cfg, backend, bus,
             return
         was_said, said = said, said or bool(text.strip())
         # a known secret in its arguments (a key, a vault password) is masked before the
-        # call is stored or read (errors.mask)
+        # call is stored or read (errors.mask); what it wrote stays in memory as `held`,
+        # for a vault tool that takes it (turns/tools.py refuses the call anywhere else)
+        written = {c["id"]: c["arguments"] for c in calls}
         calls = [{**c, "arguments": mask(c["arguments"])} for c in calls]
+        held = {c["id"]: written[c["id"]] for c in calls if c["arguments"] != written[c["id"]]}
         parent = mid
         await _record_usage(store, cid, tid, iteration, backend, counter, estimate, done,
                             mid)
@@ -351,7 +354,9 @@ async def _run_turn(turn: dict, store: Store, cfg, backend, bus,
                                        hidden)
         # `request`: what was just sent, the guard's view of the outside text in it
         await run_tool_calls({**tool_turn, "root_message_id": mid, "request": step},
-                             [{**c, "message_id": mid} for c in calls],
+                             [{**c, "message_id": mid,
+                               **({"held": held[c["id"]]} if c["id"] in held else {})}
+                              for c in calls],
                              store, cfg, registry, overrides, token, jobs)
         if token.cancelled:
             await _stopped(store, tid, cid, token)
