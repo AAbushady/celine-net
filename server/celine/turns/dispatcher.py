@@ -25,6 +25,7 @@ log = logging.getLogger("celine.dispatcher")
 
 READY_SECONDS = 15.0              # the most the first turn waits for `ready`
 HOLD_RECHECK = 5.0                # a held worker looks again at least this often
+KEPT_FOR_USER = 1                 # workers past the cap that take only the user's own turns
 
 
 class Dispatcher:
@@ -112,21 +113,23 @@ class Dispatcher:
         tg.start_soon(self.replay_ended)
 
     def resize(self) -> None:
-        """Workers up to `_cap` (reload.py calls it on a change of Settings, and every
-        change of the asks calls it, __main__). A worker past the number claims nothing
-        until it is raised again."""
+        """Workers up to `_cap` and KEPT_FOR_USER more (reload.py calls it on a change of
+        Settings, and every change of the asks calls it, __main__). A worker past the
+        number claims nothing until it is raised again."""
         if self._tg is None:                # not started
             return
-        for _ in range(self._cap() - len(self._workers)):
+        for _ in range(self._cap() + KEPT_FOR_USER - len(self._workers)):
             wid = new_id()[:8]
             self._workers.append(wid)
             self._tg.start_soon(self._worker, wid)
         self.notify()
 
     def _cap(self) -> int:
-        """max_concurrent_turns (Settings, Advanced), plus one for each turn that waits
-        for the user's answer to a request (approvals.py): a waiting turn takes no slot,
-        so the user's own turn starts beside it."""
+        """The workers that take any turn: max_concurrent_turns (Settings, Advanced), plus
+        one for each turn that waits for the user's answer to a request (approvals.py): a
+        waiting turn takes no slot, so the user's own turn starts beside it. KEPT_FOR_USER
+        more take only the user's own turns, so a message never waits behind sub-agents
+        and routines that hold every other worker."""
         waits = self.approvals.in_turns() if self.approvals is not None else 0
         return max(1, int(self.cfg.r("max_concurrent_turns"))) + waits
 
@@ -359,13 +362,15 @@ class Dispatcher:
         if hold == "frozen":            # the unfreeze wakes them (notify)
             await self._wait_for_work()
             return True
-        if self._workers.index(worker_id) >= self._cap():
+        place, cap = self._workers.index(worker_id), self._cap()
+        if place >= cap + KEPT_FOR_USER:
             await self._wait_for_work()
             return True
         # paused: its own turns wait for a host of its own; a sub-agent or drone whose own
         # model answers goes on
         turn = await turns.claim(self.store, worker_id,
-                                 None if hold is None else self.llm.router.answering())
+                                 None if hold is None else self.llm.router.answering(),
+                                 users_only=place >= cap)
         if turn is None:
             if hold is None:
                 await self._wait_for_work()

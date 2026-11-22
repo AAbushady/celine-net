@@ -110,24 +110,25 @@ async def test_a_reload_keeps_what_the_shell_told_the_agent_and_moves_the_clock(
 
 
 async def test_turns_at_once_follows_a_save(store):
-    """Settings, Advanced: more workers when it is raised; lowered, the extra ones stay
-    and claim nothing (the worker loop checks its place against the number)."""
+    """Settings, Advanced: more workers when it is raised, always one more kept for the
+    user's own turns; lowered, the extra ones stay and claim nothing (the worker loop checks
+    its place against the number)."""
     import anyio
     from celine.core.bus import EventBus
     from celine.skills import Registry
-    from celine.turns.dispatcher import Dispatcher
+    from celine.turns.dispatcher import KEPT_FOR_USER, Dispatcher
     cfg = load()
     cfg.settings.general["max_concurrent_turns"] = 1
     d = Dispatcher(store, cfg, EventBus(), lambda: None, Registry())
     async with anyio.create_task_group() as tg:
         await d.start(tg)
-        assert len(d._workers) == 1
+        assert len(d._workers) == 1 + KEPT_FOR_USER
         cfg.settings.general["max_concurrent_turns"] = 3
         d.resize()
-        assert len(d._workers) == 3
+        assert len(d._workers) == 3 + KEPT_FOR_USER
         cfg.settings.general["max_concurrent_turns"] = 2
         d.resize()
-        assert len(d._workers) == 3 and d._cap() == 2
+        assert len(d._workers) == 3 + KEPT_FOR_USER and d._cap() == 2
         tg.cancel_scope.cancel()
 
 

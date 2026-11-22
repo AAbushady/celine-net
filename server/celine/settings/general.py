@@ -85,7 +85,8 @@ FIELDS: list[dict[str, Any]] = [
     # Advanced, one group after another: read where they are used (turns, jobs, uploads,
     # backups, schedules, missions, answers)
     _number("Turns", "max_concurrent_turns", "Turns at once", None, 1, 64, 6,
-            "How many chats, routines and missions may generate at the same time."),
+            "How many chats, routines and missions may generate at the same time. One more "
+            "is kept for your own messages."),
     _number("Turns", "max_tool_iterations", "Tool rounds per turn", None, 0, 100_000, 100,
             "0 means no limit, so only the turn time limit applies. At either limit one more "
             "step, in which no tool runs, says where the work stands.", zero="No limit"),

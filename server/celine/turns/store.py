@@ -150,8 +150,11 @@ def _reply_notice(c: sqlite3.Connection, store, cid: str, turn_id: str) -> None:
         notice(store, c, "reply", NAMES["agent"], r[0], homes.of(c, cid)["link"], f"reply:{cid}")
 
 
-async def claim(store, worker_id: str, models: set[str] | None = None) -> dict | None:
-    """Take the next queued turn whose conversation is not already busy, in QUEUE_ORDER. A turn queued without a root answers the active leaf of now, so
+async def claim(store, worker_id: str, models: set[str] | None = None,
+                users_only: bool = False) -> dict | None:
+    """Take the next queued turn whose conversation is not already busy, in QUEUE_ORDER;
+    with `users_only` only a turn the user started (a worker kept for them, dispatcher.py
+    KEPT_FOR_USER). A turn queued without a root answers the active leaf of now, so
     turns queued together answer one after the other on one path. A turn of
     a locked conversation (conversations/store.locked) ends aborted with the reason:
     nothing of its own starts or goes on there; a turn the user started still runs.
@@ -167,7 +170,8 @@ async def claim(store, worker_id: str, models: set[str] | None = None) -> dict |
             "  AND t.conversation_id NOT IN (SELECT conversation_id FROM turns "
             f"    WHERE state IN {CLAIMED_TURNS_SQL}) "
             f"  AND NOT {held_sql(frozenset(models) if models is not None else None)} "
-            f"ORDER BY {QUEUE_ORDER}").fetchall()
+            + ("  AND t.origin = 'user' " if users_only else "")
+            + f"ORDER BY {QUEUE_ORDER}").fetchall()
         tid = None
         for r in queued:
             if r["origin"] != "user" and (why := locked(c, r["conversation_id"])):

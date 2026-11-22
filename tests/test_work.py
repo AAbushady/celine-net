@@ -366,22 +366,35 @@ async def test_a_describe_run_with_no_model_leaves_one_waiting_item(store):
                      "not_before": iso(T0 + s(work.DEFER_SECONDS))}]
 
 
-async def test_a_turn_waiting_for_an_answer_takes_no_turn_slot(store):
-    """One turn at once, and that turn waits for the user's answer to a request: the
-    user's own turn in another chat starts beside it."""
-    cfg = load()
-    cfg.settings.general["max_concurrent_turns"] = 1
-    go = anyio.Event()
-
+def _blocks_on(go: anyio.Event):
+    """A fake model that holds every request whose last message says "wait" until `go`."""
     class Blocks(FakeBackend):
         async def stream(self, messages, tools, body=None, model=None):
             if "wait" in str(messages[-1].get("content")):
                 await go.wait()
             async for ev in super().stream(messages, tools, body):
                 yield ev
+    return Blocks
+
+
+async def _turn_state(store, cid) -> str | None:
+    row = await store.read(lambda c: c.execute(
+        "SELECT state FROM turns WHERE conversation_id=? ORDER BY rowid DESC LIMIT 1",
+        (cid,)).fetchone())
+    return row[0] if row else None
+
+
+async def test_a_turn_waiting_for_an_answer_takes_no_turn_slot(store):
+    """One turn at once, and that turn waits for the user's answer to a request: a
+    routine's turn in another chat starts beside it (the worker kept for the user takes
+    only the user's own)."""
+    from celine.intercom import send
+    cfg = load()
+    cfg.settings.general["max_concurrent_turns"] = 1
+    go = anyio.Event()
     waits: list[str] = []          # the turns that wait for the user's answer
     asks = SimpleNamespace(in_turns=lambda: len(waits))
-    d = dispatcher_mod.Dispatcher(store, cfg, EventBus(), Blocks, None)
+    d = dispatcher_mod.Dispatcher(store, cfg, EventBus(), _blocks_on(go), None)
     d.approvals = asks
     first, second = await conversations.create(store), await conversations.create(store)
     async with anyio.create_task_group() as tg:
@@ -391,11 +404,42 @@ async def test_a_turn_waiting_for_an_answer_takes_no_turn_slot(store):
         await until(lambda: len(d._active) == 1)
         waits.append("a")              # its tool asks the user
         d.resize()
-        await user_says(store, second, "hello")
+        await send(store, "system:schedule", f"agent:{second}", "scheduled check",
+                   kind="trigger")
         d.notify()
         await until(lambda: _done(store, second))
         assert not await _done(store, first), "still waiting for the answer"
         go.set()
         await until(lambda: _done(store, first))
+        await d.stop()
+        tg.cancel_scope.cancel()
+
+
+async def test_a_worker_is_kept_for_the_users_own_turns(store):
+    """Every worker held by a routine's or sub-agent's turn: the user's message starts at
+    once in the worker kept for them, and another routine's turn still waits its turn."""
+    from celine.intercom import send
+    cfg = load()
+    cfg.settings.general["max_concurrent_turns"] = 1
+    go = anyio.Event()
+    d = dispatcher_mod.Dispatcher(store, cfg, EventBus(), _blocks_on(go), None)
+    busy, waiting, chat = [await conversations.create(store) for _ in range(3)]
+    async with anyio.create_task_group() as tg:
+        await d.start(tg)
+        assert len(d._workers) == 2, "the cap and the one kept for the user"
+        await send(store, "system:schedule", f"agent:{busy}", "wait for the check",
+                   kind="trigger")
+        d.notify()
+        await until(lambda: len(d._active) == 1)
+        await send(store, "system:schedule", f"agent:{waiting}", "a later check",
+                   kind="trigger")
+        await user_says(store, chat, "hello")
+        d.notify()
+        await until(lambda: _done(store, chat))
+        assert await _turn_state(store, waiting) == "queued", "no worker of its own is free"
+        assert not await _done(store, busy)
+        go.set()
+        await until(lambda: _done(store, busy))
+        await until(lambda: _done(store, waiting))
         await d.stop()
         tg.cancel_scope.cancel()

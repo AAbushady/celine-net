@@ -102,7 +102,7 @@ a save applies at once. They are listed here in the page's sections (`general.GR
 
 | Key | Label | Default | Meaning |
 |---|---|---|---|
-| `max_concurrent_turns` | Turns at once | 6 | conversations generating at once (the dispatcher's workers follow it, plus one for each turn that waits for your answer) |
+| `max_concurrent_turns` | Turns at once | 6 | conversations generating at once (the dispatcher's workers follow it, plus one for each turn that waits for your answer, plus one kept for your own turns) |
 | `max_tool_iterations` | Tool rounds per turn | 100 | model/tool round trips per turn; 0 means no cap, the wall clock is the limit |
 | `turn_wall_clock_seconds` | Turn time limit | 14400 | its work time in one turn, tools and the model's writing included |
 | `last_step_seconds` | Last answer time | 180 | after the work time: the step under way may still finish |
@@ -361,7 +361,8 @@ model continues a reply in place (`tree.prefills`, set at start to
 `conversations/api.prefills`); the transcript then shows Continue beside Regenerate.
 
 Workers (`max_concurrent_turns` of them, plus one for each turn that waits for your
-answer to a request: a waiting turn takes no slot) lease conversations: `turns.claim` picks a
+answer to a request: a waiting turn takes no slot, plus one that takes only your own turns,
+so a message never waits behind sub-agents and routines) lease conversations: `turns.claim` picks a
 queued turn whose conversation has nothing in `preparing`, `streaming` or `tools`: the
 user's turns (`origin='user'`) first, then the oldest. A worker sleeps until `notify()`,
 which every write that queues a turn calls (no poll). When `turn_wall_clock_seconds` of
