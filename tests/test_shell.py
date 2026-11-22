@@ -437,13 +437,20 @@ async def test_a_push_gets_the_vaults_tokens_for_its_run_and_nothing_else_does(s
         box.sent.clear()
         await shell.run(ctx(), terminal="main", command=command)
         assert [p for p, _, _ in box.sent] == ["/grant", "/run", "/revoke"], command
-    # no git remote, a locked vault or no token: no grant, the run alone
-    for vault, command in ((Tokens(forge), "git status"), (Tokens(locked=True), "git push"),
-                           (Tokens(), "git push")):
+    # no git remote, a locked vault or no token: no grant, the run alone; a push or fetch
+    # that got none says why, since git says only that it has no credentials
+    for vault, command, said in (
+            (Tokens(forge), "git status", None),
+            (Tokens(locked=True), "git push",
+             "No access token went to git for this run: the vault is locked."),
+            (Tokens(), "git push",
+             "No access token went to git for this run: the vault holds no access token.")):
         box.sent.clear()
         shell.app = SimpleNamespace(vault=vault)
-        await shell.run(ctx(), terminal="main", command=command)
+        out = await shell.run(ctx(), terminal="main", command=command)
         assert [p for p, _, _ in box.sent] == ["/run"], command
+        assert (out.content.endswith("\n" + said) if said else
+                "No access token" not in out.content), command
     # the revoke comes even when the run fails
     box.sent.clear()
     shell.app = SimpleNamespace(vault=Tokens(forge))

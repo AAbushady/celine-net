@@ -48,6 +48,8 @@ WAIT_MAX = 600         # seconds a run or a wait in the turn waits at most; in t
                        # background one waits up to RUN_MAX
 SELF_END = 3500        # the app ends a run the shellbox has not answered by then
 GRANT_MARGIN = 30      # seconds a push's grant outlasts its run's wait, in case no revoke comes
+# a push or fetch that got no access token: git says only that it has no credentials
+NO_GRANT = "No access token went to git for this run: {why}."
 TURN_MARGIN = 3        # seconds a run's wait ends before its turn's time: the answer
                        # comes back as "still running", not as the turn's "time is up"
 HEAD, TAIL = 2000, 6000    # characters of a long output kept: its start and its end
@@ -492,39 +494,45 @@ class Shell:
                 f"waits; then run there, or stop and tell {self.cfg.user} what wedged.", name)
         body = {"terminal": name, "command": command, "timeout": seconds,
                 "chars": self._chars(ctx, HEAD + TAIL)}
-        granted = await self._grant(name, command, seconds)
+        granted, why = await self._grant(name, command, seconds)
         try:
-            return await self._watch(ctx, "/run", body, name, command)
+            out = await self._watch(ctx, "/run", body, name, command)
         finally:
             if granted:
                 with anyio.CancelScope(shield=True):
                     await self._revoke(name)
+        if why:
+            out.content = f"{out.content}\n{NO_GRANT.format(why=why)}"
+        return out
 
-    async def _grant(self, name: str, command: str, seconds: float) -> bool:
+    async def _grant(self, name: str, command: str, seconds: float) -> tuple[bool, str]:
         """A push (guard/push.py; Bastet read it before this runs), or a clone, fetch or
         pull, which a private repo needs it for too: the vault's access tokens for this
         terminal while it runs (shellboxd /grant), so git there gets the one for its site
-        and nothing else in the box gets any. -> whether it granted. No vault or no
-        token: none, and git says it has no credentials."""
+        and nothing else in the box gets any. -> (whether it granted, why a push or fetch
+        got none, "" otherwise): git then says only that it has no credentials, so the
+        result names the reason (NO_GRANT). No vault at all: none, and nothing said."""
         from ..guard.push import fetches, pushes
         vault = getattr(self.app, "vault", None)
         if vault is None or not (pushes({"name": "shell__run", "args": {"command": command}})
                                  or fetches(command)):
-            return False
-        from ..vault import VaultError
+            return False, ""
+        from ..vault import VaultError, reason
         try:
             hosts = await vault.tokens()
-        except VaultError:
-            return False
+        except VaultError as e:
+            log.warning("push grant: vault", extra={"event": "shell.grant_vault",
+                                                    "error": str(e)})
+            return False, reason(e)
         if not hosts:
-            return False
+            return False, "the vault holds no access token"
         try:
             await self._post("/grant", {"terminal": name, "hosts": hosts,
                                         "seconds": seconds + GRANT_MARGIN}, 30.0)
         except (ToolRefused, httpx.HTTPError):
             log.warning("push grant failed", extra={"event": "shell.grant_failed"})
-            return False
-        return True
+            return False, "the shellbox did not take it"
+        return True, ""
 
     async def _revoke(self, name: str) -> None:
         try:
