@@ -497,7 +497,8 @@ class Vault:
         replacing the ones it had). -> the entry."""
         async def fn():
             item = json.loads(await self._bw("get", "item", entry["id"]))
-            item["login"]["totp"] = key
+            if key:                                     # empty: the one it has stays
+                item["login"]["totp"] = key
             fields = [f for f in item.get("fields") or () if f.get("name") != RECOVERY]
             if recovery:
                 fields.append({"name": RECOVERY, "value": recovery, "type": 1})

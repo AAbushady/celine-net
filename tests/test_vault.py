@@ -463,3 +463,25 @@ async def test_an_access_token_is_kept_hidden_and_given_by_its_sites_host(vault_
     assert [f["value"] for f in item["fields"]] == [token + "b"]
     await skill.set(ctx, name="plain", url="https://plain.example")
     assert list(await vault_app.vault.tokens()) == ["forge.example"]
+
+
+async def test_recovery_codes_go_in_a_call_of_their_own_once_the_key_is_hidden(vault_app, store):
+    """The vault hides a kept key from the agent (it reads ****), so the codes come without
+    it, and a key it reads as **** is the one the entry has."""
+    from celine.vault import RECOVERY
+    skill, bw = vault_app.skill, vault_app.bw
+    ctx = ctx_for(store)
+    await skill.set(ctx, name="example-forge", url="https://forge.example")
+    out = await skill.set_code(ctx, name="example-forge", recovery_codes="aaaa-1111")
+    assert out.is_error and out.content == ("example-forge has no 2FA key yet: give the setup "
+                                            "key the site shows.")
+    assert (await skill.set_code(ctx, name="example-forge")).is_error
+    await skill.set_code(ctx, name="example-forge", key="JBSWY3DPEHPK3PXP")
+    for key in ("", "****"):
+        out = await skill.set_code(ctx, name="example-forge", key=key,
+                                   recovery_codes="bbbb-2222 cccc-3333")
+        assert out.content.splitlines()[0] == ("example-forge keeps its 2FA key and its "
+                                               "recovery codes."), key
+        [item] = bw.state()["items"]
+        assert item["login"]["totp"] == "JBSWY3DPEHPK3PXP"
+        assert item["fields"] == [{"name": RECOVERY, "value": "bbbb-2222 cccc-3333", "type": 1}]

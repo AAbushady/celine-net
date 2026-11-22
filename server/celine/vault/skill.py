@@ -190,23 +190,36 @@ class VaultSkill:
         ctx: ToolContext,
         name: Annotated[str, "The entry of the account that turns on 2FA."],
         key: Annotated[str, "The setup key the site shows beside its QR code (letters and "
-                            "digits, spaces are fine), or its otpauth:// address."],
+                            "digits, spaces are fine), or its otpauth:// address. Empty "
+                            "keeps the key the entry has: the vault hides it from you once "
+                            "kept, so recovery codes go in a call of their own."] = "",
         recovery_codes: Annotated[str, "The recovery codes the site gives, as it shows them. "
                                        "Empty keeps the ones the entry has."] = "",
     ) -> ToolResult:
         """Keep a site's 2FA key in a vault entry, and its recovery codes; your browser
         then types the current code like a password. Returns: the step for the code field.
-        Example: vault__set_code(name="example-shop", key="JBSW Y3DP EHPK 3PXP")."""
-        try:
-            vault.totp(key)
-        except ValueError:
-            return self._bad("That is not a 2FA setup key: the site shows it as letters A to "
-                             "Z and digits 2 to 7, or as an otpauth:// address.")
+        Example: vault__set_code(name="example-shop", key="JBSW Y3DP EHPK 3PXP"), then
+        vault__set_code(name="example-shop", recovery_codes="...")."""
+        key = key.strip()
+        if key and not key.strip("*"):
+            key = ""                # the hidden key as it reads it: the one the entry has
+        if key:
+            try:
+                vault.totp(key)
+            except ValueError:
+                return self._bad("That is not a 2FA setup key: the site shows it as letters A "
+                                 "to Z and digits 2 to 7, or as an otpauth:// address. Recovery "
+                                 "codes for an entry that has its key go without key.")
+        elif not recovery_codes.strip():
+            return self._bad("Give the setup key, the recovery codes, or both.")
         try:
             it, others = await self.app.vault.entry(name)
             if it is None:
                 return self._bad(missing(name))
-            await self.app.vault.keep_code(it, key.strip(), recovery_codes.strip())
+            if not key and not (it.get("login") or {}).get("totp"):
+                return self._bad(f"{it['name']} has no 2FA key yet: give the setup key the site "
+                                 f"shows.")
+            await self.app.vault.keep_code(it, key, recovery_codes.strip())
         except VaultError as e:
             return self._refused(e)
         name = it["name"]
