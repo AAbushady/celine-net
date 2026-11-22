@@ -320,7 +320,8 @@ Calls: `POST /do` (one action in a named tab, or a restart), `POST /control` (Ta
   them. With `SHELLBOX_HOME` (see Shellbox), mount that folder here too. The profile,
   `~/.browser` (logins, cookies), is the volume's `browser/` folder, mounted over it here
   only: nothing in the shellbox reads the agent's sessions. The app's start moves a profile
-  left in the home there once.
+  left in the home there, as its owner, while `browser/` holds none; it never deletes one.
+  To move it yourself: stop the browser first, so Brave never starts on an empty folder.
 - The agent's extensions: every folder in `~/.browser-extensions` with a `manifest.json`; each
   start loads them. A broken one hangs Brave's start, so the second launch goes without
   them, and the agent's next result says so.

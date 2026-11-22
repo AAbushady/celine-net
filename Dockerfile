@@ -66,12 +66,19 @@ as_celine="setpriv --reuid=celine --regid=celine --init-groups env HOME=/home/ce
 $as_celine mkdir -p /data/app /data/shellbox /data/browser /data/discord-link /data/wa-link /data/embedder /data/reranker
 uid=${AGENT_UID:-1000}   # docker-compose.yml names it (x-agent-uid)
 chown "$uid:$uid" /data/shellbox /data/browser
-# the browser's profile, once in its home where the shellbox reads it too: moved to the
-# browser's own folder, its logins with it; what was left at the old place goes
-if [ -d /data/shellbox/.browser ] && [ ! -e /data/browser/Default ]; then
-  find /data/shellbox/.browser -mindepth 1 -maxdepth 1 -exec mv -t /data/browser/ {} +
+# the browser's profile, once in its home where the shellbox reads it too, moves to the
+# browser's own folder, as its owner (root here may not touch its files), only while that
+# folder holds no profile. Nothing is deleted, and nothing here stops the app's start: a
+# profile in both places, or a move that fails, is left as it is and said.
+as_agent="setpriv --reuid=$uid --regid=$uid --clear-groups"
+if [ -n "$($as_agent ls -A /data/shellbox/.browser 2>/dev/null)" ]; then
+  if [ -e /data/browser/Default ]; then
+    echo "docker-entrypoint: a browser profile is in both shellbox/.browser and browser/; the browser uses browser/, the other is left as it is" >&2
+  elif ! $as_agent find /data/shellbox/.browser -mindepth 1 -maxdepth 1 \
+      -exec mv -t /data/browser/ {} +; then
+    echo "docker-entrypoint: the browser profile in shellbox/.browser did not all move to browser/; both are left as they are" >&2
+  fi
 fi
-if [ -e /data/browser/Default ]; then rm -rf /data/shellbox/.browser; fi
 exec $as_celine "$@"
 SH
 ENTRYPOINT ["docker-entrypoint"]
