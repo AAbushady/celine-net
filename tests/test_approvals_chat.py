@@ -47,7 +47,8 @@ async def _events(store, cid):
 
 def _approvals(store, monkeypatch, ask_for=5):
     monkeypatch.setattr(ap, "ASK_FOR", ask_for)
-    return ap.Approvals(SimpleNamespace(user="sam", name="Celine"), store=store)
+    return ap.Approvals(SimpleNamespace(user="sam", name="Celine"), store=store,
+                        make_chat=lambda title: conversations.create(store, title))
 
 
 async def _open(store, cid):
@@ -124,8 +125,9 @@ async def test_in_a_turn_the_user_waits_on_it_has_no_time_and_holds_the_clock(st
 
 
 async def test_a_background_turn_waits_past_ask_for_and_holds_its_clock(store, monkeypatch):
-    """ASK_FOR 0 would end a request outside a turn at once; a mission's or a routine's
-    turn waits for the user as theirs does, its wall clock held."""
+    """ASK_FOR 0 would end a request outside a turn at once; a mission's or a background
+    task's turn waits for the user as theirs does, its wall clock held (a running
+    routine's goes to its chat for asks instead)."""
     a = _approvals(store, monkeypatch, ask_for=0)
     cid, _ = await _chat(store)
     clock = anyio.CancelScope(deadline=anyio.current_time() + 600)
@@ -198,6 +200,105 @@ async def test_a_run_whose_time_ran_out_names_the_request_that_waited(store, mon
     [aid] = a.waiting
     a.decide(aid, True, OWNER)
     await task
+
+
+async def _running(store, title="Radar, Sun 22 Nov"):
+    """A running routine's conversation with a sub-agent under it that read a page and
+    made call k1 (routines__write); -> (the run's conversation, the sub-agent's)."""
+    from runs_fixtures import add_run
+    top = await conversations.for_trigger(store, "run:r1", title)
+    await store.write(lambda c: add_run(c, "r1", "radar", label="Radar", state="running",
+                                        conversation_id=top))
+    sub = await conversations.create(store, agent_of=top, agent_name="g6", kind="agent")
+
+    def fn(c):
+        m = tree.append(c, store, sub, None, "assistant", "on it", "model", None, "t1")
+        c.execute("INSERT INTO tool_calls(id, message_id, name, arguments, state) VALUES("
+                  "'k1', ?, 'routines__write', ?, 'running')",
+                  (m["id"], json.dumps({"name": "radar", "prompt": "Read the feeds."})))
+    await store.write(fn)
+    return top, sub
+
+
+def _in_turn(interactive=False):
+    clock = anyio.CancelScope(deadline=anyio.current_time() + 600)
+    return waiting.TURN.set(waiting.Turn(interactive=interactive, clock=clock,
+                                         token=Token("t1")))
+
+
+async def test_a_running_routines_request_goes_to_its_chat_for_asks_and_the_run_goes_on(
+        store, monkeypatch):
+    """A routine cannot hold its place for the answer while the user sleeps (bug 116): a
+    request from its run, or a sub-agent under it, goes to the run's chat for asks with
+    the call as it was made and the last outside read, and the run's call is told where
+    it went. One chat per run."""
+    a = _approvals(store, monkeypatch)
+    top, sub = await _running(store)
+    a.seen(sub, "web__read_page")
+    waits = _in_turn()
+    try:
+        said = await a.ask("gate", sub, "run routines__write", call="k1")
+        again = await a.ask("agent", top, "change the Persona")
+    finally:
+        waiting.TURN.reset(waits)
+    assert said == again == (
+        "Not run here: a routine does not wait for sam's answer, so this request went to "
+        "the chat \"Asks from Radar, Sun 22 Nov\". You make the call again there and sam "
+        "answers it. Nothing was done yet.")
+    assert not a.waiting
+    chat, kinds = await store.read(lambda c: (
+        c.execute("SELECT v FROM kv WHERE k='asks_chat:r1'").fetchone()[0],
+        [r[0] for r in c.execute("SELECT kind FROM conversations WHERE title=?",
+                                 ("Asks from Radar, Sun 22 Nov",))]))
+    assert kinds == ["chat"]
+    sent = await store.read(lambda c: [(r[0], r[1], r[2]) for r in c.execute(
+        "SELECT from_addr, kind, text FROM intercom WHERE to_addr=? ORDER BY id",
+        (f"agent:{chat}",))])
+    read = ap._read_label("web__read_page")
+    assert sent[0] == ("system:app", "notice", (
+        "Routine Radar asked sam for this, and a routine does not wait for an answer, so "
+        "the request comes here: Celine asks to run routines__write. Make the call below "
+        "here now, as it is, after one line on what it is for. sam answers it in this "
+        "chat.\n\nroutines__write({\"name\": \"radar\", \"prompt\": \"Read the feeds.\"})"
+        f"\n\nRead right before, in the routine: {read}"))
+    assert len(sent) == 2 and "Celine asks to change the Persona." in sent[1][2]
+
+
+async def test_in_the_chat_for_asks_the_card_names_the_routine_its_read_and_its_call(
+        store, monkeypatch):
+    a = _approvals(store, monkeypatch)
+    top, sub = await _running(store)
+    a.seen(sub, "web__read_page")
+    waits = _in_turn()
+    try:
+        await a.ask("gate", sub, "run routines__write", call="k1")
+    finally:
+        waiting.TURN.reset(waits)
+    chat = await store.read(lambda c: c.execute(
+        "SELECT v FROM kv WHERE k='asks_chat:r1'").fetchone()[0])
+
+    def calls(c):
+        m = tree.append(c, store, chat, None, "assistant", "the radar edit", "model", None,
+                        "t2")
+        for k, prompt in (("k2", "Read the feeds."), ("k3", "Read the feeds and post.")):
+            c.execute("INSERT INTO tool_calls(id, message_id, name, arguments, state) "
+                      "VALUES(?, ?, 'routines__write', ?, 'running')",
+                      (k, m["id"], json.dumps({"prompt": prompt, "name": "radar"})))
+    await store.write(calls)
+    read = ap._read_label("web__read_page")
+    for call, same in (("k2", "The same as this one"), ("k3", "Not the same as this one")):
+        waits = _in_turn(interactive=True)
+        try:
+            task = asyncio.create_task(a.ask("gate", chat, "run routines__write", call=call))
+            await until(lambda: a.waiting)
+            [ask] = a.waiting.values()
+            assert ask.facts == [("Asked first in", "Routine Radar"),
+                                 ("Read right before, in the routine", read),
+                                 ("The routine's call", same)], call
+            a.decide(ask.id, True, OWNER)
+            assert await task is None
+        finally:
+            waiting.TURN.reset(waits)
 
 
 async def test_a_gate_is_asked_on_bastets_banner_not_twice(store, monkeypatch):

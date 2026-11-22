@@ -910,8 +910,12 @@ background and only write rows; a closed gate still holds) or `on` (Enforce).
   (snapshot `approvals`, events `approval.asked`, `approval.closed`). Inside any turn the
   call waits for your answer or Stop, and the turn's wall clock and the tool's time do
   not run meanwhile: a chat or a mission waits until you answer (a mission's time limit
-  counts the wait off), a routine's run ends at its own time limit (reason
-  `ASK_LAPSED`). Only a request outside a turn waits `ASK_FOR` seconds (120), or what its
+  counts the wait off). A running routine never waits: its request, from the run or a
+  sub-agent under it, goes to the run's chat for asks ("Asks from <run>", one per run),
+  with the call as it was made and the last outside read before it; the agent makes the
+  call again there, where you answer it, and its card names the routine, that read and
+  whether the call is the one the routine made. The run's call is told where it went and
+  the run goes on. Only a request outside a turn waits `ASK_FOR` seconds (120), or what its
   caller gives: a model file (kind `model_file`, asked from the app's own background so
   the tool answers at once) waits a day and beside any other request of its chat. A
   preset the agent proposes is kind `preset`. A fact with an address opens it.

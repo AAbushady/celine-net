@@ -203,7 +203,10 @@ def build_app(cfg: config_mod.Config, dev: bool) -> FastAPI:
                 store.emit_global(event)
                 if services.dispatcher is not None:   # a waiting ask frees its turn's slot
                     services.dispatcher.resize()
-            services.approvals = Approvals(cfg, approvals_changed, store)
+            # a running routine's request goes to a chat it makes (approvals._hand_over)
+            services.approvals = Approvals(
+                cfg, approvals_changed, store,
+                make_chat=lambda title: conversations.create(store, title))
             services.vault.forget = lambda: services.approvals.forget("vault")
 
             async def vault_run() -> None:

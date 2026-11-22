@@ -228,8 +228,11 @@ async def gated(v, turn, call, store, cfg, app):
         late = no.startswith(f"{cfg.user} did not answer")
         denied = not late and " denied it" in no
         await rows.mark(store, v.ask["rid"], decision="denied" if denied else "closed")
-        text = bastet.fill(cfg, bastet.DENIED if denied else bastet.UNANSWERED,
-                           tool=call["name"]) if denied or late else \
+        # a sentence that already says the call did not run stays as it is: a running
+        # routine's request went to its chat for asks (approvals.HANDED)
+        text = no if no.startswith("Not run") else \
+            bastet.fill(cfg, bastet.DENIED if denied else bastet.UNANSWERED,
+                        tool=call["name"]) if denied or late else \
             bastet.fill(cfg, bastet.NOT_ASKED, said=no)
         return _gated(text, call["name"], rule="confirm")
     if v.freeze and app is not None:

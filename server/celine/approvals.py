@@ -56,9 +56,15 @@ such a read stands out: that is where someone else's words get in.
 Inside any turn (turns/waiting.py) the tool call waits for the user's answer or a Stop,
 and the turn's wall clock and the tool's time do not run meanwhile: a chat or a mission
 waits until they answer (a mission's time limit counts the wait off,
-missions/watch.py); a routine's run ends at its own time limit (schedules/runs.py), its
-reason ASK_LAPSED. Outside a turn it waits ASK_FOR seconds, or the `wait` its caller
-gives. The user answers from a
+missions/watch.py). A running routine never waits (`_hand_over`): its run would hold
+its place, and end at its own time limit, while the user sleeps. Its request, from the
+run's conversation or a sub-agent under it, goes to the run's chat for asks (one per
+run, made by its first), with the call as it was made and the last outside read before
+it; the agent makes the call again there and the user answers it in that chat, whose
+card names the routine, that read and whether the call is the one the routine made.
+The run's call gets HANDED and the run goes on. Outside a turn it waits ASK_FOR
+seconds, or the `wait` its caller gives; a run whose time limit ends meanwhile gets
+the reason ASK_LAPSED. The user answers from a
 logged-in session (a named token is refused). One request waits at a time in a
 conversation; a model file (APART) waits beside any other, since no turn waits for it.
 A request is in memory: a restart forgets it, and the vault is locked
@@ -73,7 +79,7 @@ import json
 import logging
 import secrets
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
 import anyio
@@ -116,6 +122,22 @@ READ_BEFORE = "Read right before"   # the fact that names the last outside read
 REASON = "Reason"
 # a run's reason when its time limit ran out while a request waited in it
 ASK_LAPSED = "The time limit ran out before your answer. {title}"
+# a running routine's request goes to its chat for asks (Approvals._hand_over): the run's
+# call gets HANDED, the chat gets HANDOVER from the app, and the card there the facts below
+ASKS_CHAT = "Asks from {run}"
+HANDED = ("Not run here: a routine does not wait for {user}'s answer, so this request "
+          "went to the chat \"{chat}\". You make the call again there and {user} answers "
+          "it. Nothing was done yet.")
+HANDOVER = ("{where} asked {user} for this, and a routine does not wait for an answer, so "
+            "the request comes here: {title} Make the call below here now, as it is, after "
+            "one line on what it is for. {user} answers it in this chat.\n\n{call}")
+HANDOVER_READ = "\n\nRead right before, in the routine: {read}"
+HANDED_FROM = "Asked first in"
+HANDED_READ = "Read right before, in the routine"
+HANDED_CALL = "The routine's call"
+SAME = {True: "The same as this one", False: "Not the same as this one"}
+CHAT_KEY = "asks_chat:"     # kv: a run's id -> its chat for asks
+HANDED_KEY = "handed:"      # kv: that chat's id -> {where, read, calls: {tool: arguments}}
 # the closing notice's body: approved, denied, no answer (a Stop, a time limit, a restart)
 CLOSED = {True: "Approved.", False: "Denied.", None: "No answer."}
 
@@ -238,12 +260,44 @@ def _read_label(tool: str) -> str:
     return TOOLS.get(tool, {}).get("label") or humanize(tool)
 
 
+def _same_args(arguments: str) -> str:
+    """A call's arguments in one spelling (keys sorted), to tell two calls apart by what
+    they do; the text as it is when it is no JSON object."""
+    try:
+        return json.dumps(json.loads(arguments), sort_keys=True, ensure_ascii=False)
+    except ValueError:
+        return arguments
+
+
+def _handed_facts(c, cid: str, call: str | None) -> list[Fact]:
+    """In a chat a routine handed requests to (Approvals._hand_over): the routine, its
+    last outside read before it asked, and whether this call is the one it made (one of
+    the same tool, by its arguments). Elsewhere none."""
+    got = c.execute("SELECT v FROM kv WHERE k=?", (HANDED_KEY + cid,)).fetchone()
+    if got is None:
+        return []
+    data = json.loads(got[0])
+    out: list[Fact] = [(HANDED_FROM, data.get("where") or "A routine")]
+    if data.get("read"):
+        out.append((HANDED_READ, data["read"]))
+    made = c.execute("SELECT name, arguments FROM tool_calls WHERE id=?",
+                     (call,)).fetchone() if call else None
+    if made is not None and made["name"] in data.get("calls", {}):
+        out.append((HANDED_CALL, SAME[_same_args(made["arguments"]) ==
+                                      data["calls"][made["name"]]]))
+    return out
+
+
 class Approvals:
-    def __init__(self, cfg, emit=None, store=None):
-        self.cfg, self.emit, self.store = cfg, emit, store
+    def __init__(self, cfg, emit=None, store=None,
+                 make_chat: Callable[[str], Awaitable[str]] | None = None):
+        """`make_chat(title)`: a new chat, its id (conversations/store.create, given by the
+        start-up); without it a running routine's request waits in its run as any other."""
+        self.cfg, self.emit, self.store, self.make_chat = cfg, emit, store, make_chat
         self.waiting: dict[str, Ask] = {}
         self.read: dict[str, str] = {}      # conversation -> last outside tool
         self.approved: dict[str, None] = {}  # calls approved on a gate ask, newest last
+        self._handing = anyio.Lock()        # one chat for asks per run, made once
 
     # ---- what the runner tells it -------------------------------------------------------
 
@@ -293,19 +347,28 @@ class Approvals:
                     f"{user} can judge (what for, which site or script).")
         where = await self.store.read(lambda c: _where(c, conversation)) \
             if self.store is not None else {}
+        from .turns.waiting import TURN
+        turn = TURN.get()
+        who = getattr(self.cfg, "name", "") or ""
+        title = f"{who} asks to {action}." if who else action[:1].upper() + action[1:] + "."
+        if turn is not None and kind not in APART and self.store is not None and \
+                self.make_chat is not None:
+            from .homes import run_of
+            run = await self.store.read(lambda c: run_of(c, conversation))
+            if run is not None and run["state"] == "running":
+                return await self._hand_over(conversation, title, where, call)
+        handed = await self.store.read(lambda c: _handed_facts(c, conversation, call)) \
+            if self.store is not None else []
         # no await from this check to the insert: two calls at once cannot both pass
         if kind not in APART and any(a.conversation == conversation and a.kind not in APART
                                      for a in self.waiting.values()):
             return f"Another request waits for {user}; ask again once it is answered."
-        from .turns.waiting import TURN
-        turn = TURN.get()
-        who = getattr(self.cfg, "name", "") or ""
         rows = [*facts, *([(REASON, why)] if why else [])]
         if (read := self.read.get(conversation)) is not None:
             rows.append((READ_BEFORE, _read_label(read)))
+        rows += handed
         ask = Ask(id=secrets.token_urlsafe(16), kind=kind,
-                  title=f"{who} asks to {action}." if who else
-                  action[:1].upper() + action[1:] + ".",
+                  title=title,
                   facts=rows, detail=detail, help=self._help(kind),
                   conversation=conversation,
                   expires=None if turn is not None else time.time() + wait,
@@ -339,6 +402,60 @@ class Approvals:
         if ok is None:
             return f"{user} did not answer in {_minutes(wait)}; nothing was done."
         return f"{user} denied it; nothing was done."
+
+    async def _hand_over(self, conversation: str, title: str, where: dict,
+                         call: str | None) -> str:
+        """A running routine's request (module docstring): to the run's chat for asks,
+        made by its first request and kept under CHAT_KEY, as HANDOVER with the call as it
+        was made and the last outside read before it; what the chat's card then shows of
+        it is kept under HANDED_KEY (`_handed_facts`). -> HANDED, the run's call's
+        result."""
+        from . import homes
+        from .intercom.service import send
+        store, user, make_chat = self.store, self.cfg.user, self.make_chat
+        assert store is not None and make_chat is not None
+        read = self.read.get(conversation)
+
+        def look(c):
+            run = homes.run_of(c, conversation)
+            top = c.execute("SELECT title FROM conversations WHERE id=(SELECT conversation_id "
+                            "FROM runs WHERE id=?)", (run["id"],)).fetchone()
+            made = c.execute("SELECT name, arguments FROM tool_calls WHERE id=?",
+                             (call,)).fetchone() if call else None
+            kept = c.execute("SELECT v FROM kv WHERE k=?", (CHAT_KEY + run["id"],)).fetchone()
+            # the run's chat while it is there and neither trashed nor archived
+            chat = kept[0] if kept and c.execute(
+                "SELECT 1 FROM conversations WHERE id=? AND trashed_at IS NULL AND "
+                "archived_at IS NULL", (kept[0],)).fetchone() else None
+            return run["id"], top["title"] or "", made, chat
+
+        async with self._handing:
+            rid, run_title, made, chat = await store.read(look)
+            if chat is None:
+                chat = await make_chat(ASKS_CHAT.format(run=run_title))
+            name = made["name"] if made else ""
+            args = made["arguments"] if made else ""
+
+            def keep(c):
+                c.execute("INSERT INTO kv(k, v) VALUES(?, ?) ON CONFLICT(k) DO UPDATE SET "
+                          "v=excluded.v", (CHAT_KEY + rid, chat))
+                got = c.execute("SELECT v FROM kv WHERE k=?", (HANDED_KEY + chat,)).fetchone()
+                data = json.loads(got[0]) if got else {"calls": {}}
+                data.update(where=where.get("where"), read=_read_label(read) if read else None)
+                if name:
+                    data["calls"][name] = _same_args(args)
+                c.execute("INSERT INTO kv(k, v) VALUES(?, ?) ON CONFLICT(k) DO UPDATE SET "
+                          "v=excluded.v", (HANDED_KEY + chat, json.dumps(data)))
+                return c.execute("SELECT title FROM conversations WHERE id=?",
+                                 (chat,)).fetchone()[0]
+            chat_title = await store.write(keep)
+        text = HANDOVER.format(where=where.get("where") or "A routine", user=user, title=title,
+                               call=f"{name}({args})" if name else title)
+        if read:
+            text += HANDOVER_READ.format(read=_read_label(read))
+        await send(store, "system:app", f"agent:{chat}", text, kind="notice")
+        log.info("approval handed over", extra={"event": "approvals.handed", "run": rid})
+        return HANDED.format(user=user, chat=chat_title)
 
     # ---- what the user answers ----------------------------------------------------------
 
