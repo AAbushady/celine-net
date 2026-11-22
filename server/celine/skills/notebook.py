@@ -381,7 +381,8 @@ class Notebook:
         ctx: ToolContext,
         path: Annotated[str, "The path of an existing note."],
         edits: Annotated[list[Edit], "The changes: replace, insert or delete, each with "
-                                     "anchors, or append at the bottom."],
+                                     "anchors, or append at the bottom. Empty, with a "
+                                     "summary, to change only the index line."],
         summary: Annotated[str, "A new index line. Leave it empty to keep the old "
                                 "one."] = "",
         felt: Annotated[str, FELT] = "",
@@ -409,7 +410,17 @@ class Notebook:
                 edits = json.loads(edits)
             except ValueError:
                 pass
-        adds_only = isinstance(edits, list) and bool(edits) and all(
+        if edits == []:
+            if not summary.strip():
+                return ToolResult(content=f"Nothing changed in {path}. `edits` needs at least "
+                                          f"one edit, or give `summary` alone to change only "
+                                          f"its index line.", is_error=True)
+            # the index line alone: the note's text stays as it is (bug 117)
+            text = p.read_text(newline="")
+            await notebook_index.upsert(ctx.store, path, summary, len(text), text)
+            return ToolResult(content=f"Saved the summary of {path}. Its text is unchanged.",
+                              display={"path": path, "bytes": len(text), "changes": 0})
+        adds_only =isinstance(edits, list) and bool(edits) and all(
             isinstance(e, dict) and e.get("op") == "append" for e in edits)
         if not adds_only and (why := _out_of_view(ctx, path)):
             return ToolResult(content=why, is_error=True)

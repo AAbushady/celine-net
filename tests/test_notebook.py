@@ -342,6 +342,25 @@ async def test_the_stamp_has_no_anchor_and_text_as_a_list_is_joined(store, cfg):
     assert "- apples\n- pears" in body and body.splitlines()[0] == STAMP
 
 
+async def test_an_edit_with_no_edits_and_a_summary_changes_only_the_index_line(store, cfg):
+    """Bug 117: a new summary for a note whose text is right was refused ("`edits` needs at
+    least one edit"), so it could change only by touching the text."""
+    nb = Notebook(cfg)
+    ctx = _ctx("c", store, cfg)
+    await _note(nb, ctx)
+    before = (cfg.agent.notebook / "opinions/food.md").read_text()
+    out = await nb.edit(ctx, "opinions/food.md", [], "what I eat and drink")
+    assert not out.is_error and out.content == \
+        "Saved the summary of opinions/food.md. Its text is unchanged."
+    assert (cfg.agent.notebook / "opinions/food.md").read_text() == before
+    assert await notebook_index.summary(store, "opinions/food.md") == "what I eat and drink"
+    out = await nb.edit(ctx, "opinions/food.md", [])
+    assert out.is_error and out.content == (
+        "Nothing changed in opinions/food.md. `edits` needs at least one edit, or give "
+        "`summary` alone to change only its index line.")
+    assert await notebook_index.summary(store, "opinions/food.md") == "what I eat and drink"
+
+
 async def test_an_edit_of_the_wrong_shape_is_told_the_right_one(store, cfg):
     """A third of the failed edits in two days: an insert with `start` was told "None is
     not an anchor", and an edit with no `op` or with "append" only the three names. Later

@@ -133,7 +133,8 @@ first blank line:
 - `notebook__edit(path, edits, summary)`: replace, insert or delete lines by their
   anchors, or append lines at the bottom with no anchor. All edits in one call refer to
   the note as you read it. A refused edit shows
-  the current lines: try again with those anchors.
+  the current lines: try again with those anchors. `edits=[]` with a `summary` changes
+  only the note's index line.
 - `notebook__write(path, content, summary, mode)`: a new note, all of a note anew
   (`replace`), or more text at its end, starting on a new line (`append`). A write that
   leaves a long note with under half its lines says so, with the version that brings it
