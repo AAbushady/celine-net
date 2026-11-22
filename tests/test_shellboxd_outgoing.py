@@ -112,6 +112,74 @@ def test_a_grant_is_checked_kept_by_terminal_and_revoked(d, monkeypatch):
     assert d.credential_for(os.getpid(), "forge.example") is None and d.grants == {}
 
 
+def test_github_read_gets_with_the_runs_read_token_and_follows_the_pages(d, tmp_path,
+                                                                       monkeypatch, capsys):
+    """The box's github-read: the read token granted to its run (read:github.com on the
+    socket), a GET with it, the next pages followed with --all; with no grant it reads
+    without a login and says so. An address off GitHub's API is refused."""
+    import importlib.machinery
+    import importlib.util
+    import os
+    import threading
+    from test_shellbox_net_tag import ROOT
+    sock = tmp_path / "credential.sock"
+    monkeypatch.setattr(d, "CREDENTIAL_SOCK", sock)
+    threading.Thread(target=d.serve_credentials, daemon=True).start()
+    loader = importlib.machinery.SourceFileLoader(
+        "github_read", str(ROOT / "shellbox" / "etc" / "github-read"))
+    g = importlib.util.module_from_spec(importlib.util.spec_from_loader("github_read", loader))
+    loader.exec_module(g)
+    monkeypatch.setattr(g, "SOCK", str(sock))
+    for _ in range(100):
+        if sock.exists():
+            break
+        threading.Event().wait(0.05)
+    d.grants.clear()
+    monkeypatch.setattr(d, "pane", lambda name: {"pid": os.getpid()})
+    assert g.token() == "", "no grant"
+    read = "rt-" + "y" * 20
+    d.grant_call({"terminal": "work", "seconds": 60, "hosts": {
+        "read:github.com": {"username": "x-access-token", "password": read}}})
+    assert g.token() == read
+    first = "https://api.github.com/repos/o/r/stargazers?per_page=100"
+    second = "https://api.github.com/repositories/9/stargazers?per_page=100&page=2"
+    pages = {first: (b"[1, 2]", f'<{second}>; rel="next"'), second: (b"[3]", "")}
+    seen = []
+
+    class Answer:
+        def __init__(self, url):
+            self.body, link = pages[url]
+            self.headers = {"Link": link, "X-RateLimit-Remaining": "4990"}
+
+        def read(self):
+            return self.body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def urlopen(req, timeout):
+        seen.append((req.get_method(), req.full_url, req.get_header("Authorization"),
+                     req.get_header("Accept")))
+        return Answer(req.full_url)
+    monkeypatch.setattr(g.urllib.request, "urlopen", urlopen)
+    assert g.main(["repos/o/r/stargazers", "--star", "--all"]) == 0
+    out = capsys.readouterr()
+    assert out.out == "[1, 2, 3]\n" and "4990 requests left" in out.err
+    assert seen == [("GET", first, f"Bearer {read}", g.STAR),
+                    ("GET", second, f"Bearer {read}", g.STAR)]
+    d.grants.clear()
+    seen.clear()
+    assert g.main([first]) == 0
+    out = capsys.readouterr()
+    assert out.out == "[1, 2]\n" and "no read token for this run" in out.err
+    assert seen[0][2] is None, "no login without a grant"
+    with pytest.raises(SystemExit):
+        g.address("https://example.org/x", False)
+
+
 def test_gits_helper_gets_the_token_only_under_the_granted_terminal(d, tmp_path, monkeypatch):
     """The helper script as git runs it, against the socket served from a thread."""
     import os

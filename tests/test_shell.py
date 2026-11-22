@@ -412,14 +412,41 @@ async def test_at_the_cap_the_agent_hears_which_terminal_made_room_or_why_none_d
 class Tokens:
     """The vault as a push reads it: its access tokens by host, or locked."""
 
-    def __init__(self, hosts=None, locked=False):
-        self.hosts, self.locked = hosts or {}, locked
+    def __init__(self, hosts=None, locked=False, reads=None):
+        self.hosts, self.locked, self.reads = hosts or {}, locked, reads or {}
 
     async def tokens(self):
         if self.locked:
             from celine.vault import LOCKED, VaultError
             raise VaultError(LOCKED)
         return self.hosts
+
+    async def read_tokens(self):
+        await self.tokens()
+        return self.reads
+
+
+async def test_a_github_read_gets_the_read_tokens_and_a_push_never_does(shell, box):
+    from types import SimpleNamespace
+    forge = {"forge.example": {"username": "someone", "password": "tok-" + "x" * 20}}
+    reads = {"github.com": "rt-" + "y" * 20}
+    shell.app = SimpleNamespace(vault=Tokens(forge, reads=reads))
+    read = {"read:github.com": {"username": "x-access-token", "password": reads["github.com"]}}
+    for command, hosts in (("github-read repos/o/r/stargazers --all > s.json", read),
+                           ("cd x && github-read users/o", read),
+                           ("git push", forge),
+                           ("git push && github-read users/o", {**forge, **read})):
+        box.sent.clear()
+        await shell.run(ctx(), terminal="main", command=command)
+        assert [p for p, _, _ in box.sent] == ["/grant", "/run", "/revoke"], command
+        assert box.bodies[0]["hosts"] == hosts, command
+    # a word that only contains it, or no read token: no grant, and nothing said
+    for vault, command in ((Tokens(forge, reads=reads), "echo my-github-reader"),
+                           (Tokens(forge), "github-read users/o")):
+        box.sent.clear()
+        shell.app = SimpleNamespace(vault=vault)
+        out = await shell.run(ctx(), terminal="main", command=command)
+        assert [p for p, _, _ in box.sent] == ["/run"] and "token" not in out.content, command
 
 
 async def test_a_push_gets_the_vaults_tokens_for_its_run_and_nothing_else_does(shell, box):

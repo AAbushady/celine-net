@@ -90,6 +90,7 @@ def missing(name: str) -> str:
 
 RECOVERY = "recovery codes"     # the hidden field of an entry's 2FA recovery codes
 TOKEN = "access token"          # the hidden field of a site's access token (set_token)
+READ_TOKEN = "read token"       # the hidden field of a site's read token (set_token read)
 KEY_BYTES = 10                  # 80 bits, the shortest setup key a site gives (16 letters)
 _HASHES = {"SHA1": hashlib.sha1, "SHA256": hashlib.sha256, "SHA512": hashlib.sha512}
 
@@ -246,7 +247,7 @@ class Vault:
             for f in it.get("fields") or ():
                 if f.get("name") == RECOVERY:
                     self.known.update(str(f.get("value") or "").split())
-                elif f.get("name") == TOKEN:
+                elif f.get("name") in (TOKEN, READ_TOKEN):
                     self.known.add(str(f.get("value") or ""))
         self.known.discard("")
         errors.set_secrets(sorted(self.known), "vault")
@@ -480,13 +481,25 @@ class Vault:
         out.pop("", None)
         return out
 
-    async def keep_token(self, entry: dict, token: str) -> dict:
-        """The entry's access token, a hidden field, replacing the one it had. -> the
-        entry."""
+    async def read_tokens(self) -> dict[str, str]:
+        """{host: read token} of every entry with one, for each of its sites: what a
+        github-read gets through the box (skills/shell.py)."""
+        out: dict[str, str] = {}
+        for it in await self.items():
+            token = next((str(f.get("value") or "") for f in it.get("fields") or ()
+                          if f.get("name") == READ_TOKEN), "")
+            for o in origins(it) if token else ():
+                out[urlsplit(o).hostname or ""] = token
+        out.pop("", None)
+        return out
+
+    async def keep_token(self, entry: dict, token: str, field: str = TOKEN) -> dict:
+        """The entry's access token (`field` TOKEN) or read token (READ_TOKEN), a hidden
+        field, replacing the one it had. -> the entry."""
         async def fn():
             item = json.loads(await self._bw("get", "item", entry["id"]))
-            item["fields"] = [f for f in item.get("fields") or () if f.get("name") != TOKEN] \
-                + [{"name": TOKEN, "value": token, "type": 1}]
+            item["fields"] = [f for f in item.get("fields") or () if f.get("name") != field] \
+                + [{"name": field, "value": token, "type": 1}]
             self._learn([item])
             return json.loads(await self._bw("edit", "item", item["id"],
                                              stdin=self._stdin(item)))

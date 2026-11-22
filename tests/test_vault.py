@@ -467,6 +467,38 @@ async def test_an_access_token_is_kept_hidden_and_given_by_its_sites_host(vault_
     assert list(await vault_app.vault.tokens()) == ["forge.example"]
 
 
+async def test_a_read_token_waits_for_the_users_tap_and_is_kept_apart_from_a_pushs(
+        vault_app, store):
+    """A read-only token for github-read: kept in its own hidden field once the user
+    approves, given by its site's host to a github-read and never to a push. Replacing it
+    asks again."""
+    from celine.vault import READ_TOKEN, TOKEN
+    skill, bw = vault_app.skill, vault_app.bw
+    ctx = ctx_for(store)
+    await skill.set(ctx, name="example-forge", username="someone", url="https://forge.example")
+    push, read = "forge_pat_" + "a1" * 20, "forge_pat_" + "b2" * 20
+    await skill.set_token(ctx, name="example-forge", token=push)
+    assert vault_app.taps == [], "a push's token does not ask"
+    out = await skill.set_token(ctx, name="example-forge", token=read, read=True,
+                                why="star counts for the radar's ring check")
+    assert out.content == ("example-forge keeps its read token. A github-read you run with "
+                           "shell__run gets it for that run, never a file.")
+    assert vault_app.taps == [("let github-read use the read token of example-forge",
+                               [("Entry", "example-forge"),
+                                ("Sites", "https://forge.example:443")])]
+    assert read not in out.content and redact(read) == "****"
+    [item] = bw.state()["items"]
+    assert item["fields"] == [{"name": TOKEN, "value": push, "type": 1},
+                              {"name": READ_TOKEN, "value": read, "type": 1}]
+    assert await vault_app.vault.read_tokens() == {"forge.example": read}
+    assert await vault_app.vault.tokens() == {
+        "forge.example": {"username": "someone", "password": push}}
+    await skill.set_token(ctx, name="example-forge", token=read + "c", read=True,
+                          why="star counts for the radar's ring check")
+    assert len(vault_app.taps) == 2
+    assert await vault_app.vault.read_tokens() == {"forge.example": read + "c"}
+
+
 async def test_recovery_codes_go_in_a_call_of_their_own_once_the_key_is_hidden(vault_app, store):
     """The vault hides a kept key from the agent (it reads ****), so the codes come without
     it, and a key it reads as **** is the one the entry has."""

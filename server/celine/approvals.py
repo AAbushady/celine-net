@@ -3,8 +3,10 @@
 
 - `vault`, the vault's taps. Only the high-risk actions ask: the password into its
   shellbox (vault__get with shell), where everything in the box and the internet can
-  read it, and a new password for an entry (vault__rotate), which changes a live
-  account. Each needs the agent's reason (`why`), shown as its Reason fact. Nothing else asks:
+  read it, a new password for an entry (vault__rotate), which changes a live
+  account, and a read token (vault__set_token read), which github-read in the box then
+  uses as that account. Each needs the agent's reason (`why`), shown as its Reason fact.
+  Nothing else asks:
   a new entry, a list of names, a placeholder, typing into its browser (only on the
   entry's own sites, browserd checks that every time), a lock.
 - `gate`, Bastet's confirm rule (guard/rules.py): a tool the user listed waits for their
@@ -96,9 +98,10 @@ APPROVED_KEPT = 64  # tool calls approved on Bastet's ask, kept so the tool asks
 
 # why each kind is asked and where that changes; {{name}}: the agent's name
 HELP = {
-    "vault": ("A password in a file of the shellbox can be read by everything there, "
-              "and a new password changes a live account. These two vault steps always "
-              "wait for you."),
+    "vault": ("A password in a file of the shellbox can be read by everything there, a "
+              "new password changes a live account, and a read token lets {{name}}'s "
+              "commands read a site as that account. These vault steps always wait for "
+              "you."),
     "gate": ("You put this tool or site on Ask you first in Settings, Guard. Take it off "
              "that list to let it run without asking."),
     "agent": ("{{name}}'s persona, example lines and banned words go into every chat, so "
@@ -118,6 +121,7 @@ HELP = {
 
 SHELL = "put the password of {entry} into a file in the shellbox"
 ROTATE = "change the password of {entry}"
+READ = "let github-read use the read token of {entry}"
 READ_BEFORE = "Read right before"   # the fact that names the last outside read
 REASON = "Reason"
 # a run's reason when its time limit ran out while a request waited in it

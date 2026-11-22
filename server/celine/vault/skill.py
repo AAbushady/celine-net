@@ -4,9 +4,9 @@ vault:<name>/password, which its browser fills in (skills/browser.py), and a scr
 ~/.vault/<name>/password, a file in its home written through the shellbox's PUT /file
 (box_files.py). A 2FA code field gets vault:<name>/code the same way.
 
-The file for a script and a new password are high-risk: they wait for the user's tap
-(celine/approvals.py) and need its reason (`why`). A new entry, the list and the
-placeholder do not ask.
+The file for a script, a new password and a read token are high-risk: they wait for the
+user's tap (celine/approvals.py) and need its reason (`why`). A new entry, the list, the
+placeholder and a push's access token do not ask.
 
 get and rotate take any name an entry has, as the user named it by hand too (vault.pick);
 set makes simple lowercase names (NAME).
@@ -234,12 +234,19 @@ class VaultSkill:
         self,
         ctx: ToolContext,
         name: Annotated[str, "The entry of the account the token is for, its site the one "
-                             "you push to (github)."],
+                             "you push to or read (github)."],
         token: Annotated[str, "The access token the site showed you once."],
+        read: Annotated[bool, "A read-only token for github-read (GitHub's API), kept "
+                              "apart from the one a push gets. Waits for {{username}}'s "
+                              "tap and needs `why`."] = False,
+        why: Annotated[str, "With read: what you read with it, one real sentence "
+                            "{{username}} can judge."] = "",
     ) -> ToolResult:
         """Keep a site's access token (a GitHub personal access token) in a vault entry.
         It never goes into your shellbox's files: a git push you run with shell__run to
-        that entry's site gets it for that one run, once Bastet read the push.
+        that entry's site gets it for that one run, once Bastet read the push. With
+        read=true it is a read-only token for github-read instead: once {{username}}
+        approves, a github-read you run with shell__run gets it for that one run.
         Example: vault__set_token(name="example-forge", token="...")."""
         token = token.strip()
         if len(token) < 20 or any(c.isspace() for c in token):
@@ -249,13 +256,21 @@ class VaultSkill:
             it, others = await self.app.vault.entry(name)
             if it is None:
                 return self._bad(missing(name))
-            await self.app.vault.keep_token(it, token)
+            sites = ", ".join(vault.origins(it)) or "no site yet"
+            if read:
+                asked = await self._ask(ctx, approvals.READ.format(entry=it["name"]),
+                                        [("Entry", it["name"]), ("Sites", sites)], why)
+                if asked is not None:
+                    return asked
+            await self.app.vault.keep_token(it, token, vault.READ_TOKEN if read else vault.TOKEN)
         except VaultError as e:
             return self._refused(e)
-        sites = ", ".join(vault.origins(it)) or "no site yet"
-        return ToolResult(content="\n".join([
-            f"{it['name']} keeps its access token. A push to {sites} from shell__run gets "
-            f"it, never a file.", *_twins(it, others)]), display={"entry": it["name"]})
+        said = (f"{it['name']} keeps its read token. A github-read you run with shell__run "
+                f"gets it for that run, never a file." if read else
+                f"{it['name']} keeps its access token. A push to {sites} from shell__run gets "
+                f"it, never a file.")
+        return ToolResult(content="\n".join([said, *_twins(it, others)]),
+                          display={"entry": it["name"]})
 
     @tool(read_only=False, destructive=True, open_world=True)
     async def rotate(

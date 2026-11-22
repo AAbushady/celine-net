@@ -50,6 +50,10 @@ SELF_END = 3500        # the app ends a run the shellbox has not answered by the
 GRANT_MARGIN = 30      # seconds a push's grant outlasts its run's wait, in case no revoke comes
 # a push or fetch that got no access token: git says only that it has no credentials
 NO_GRANT = "No access token went to git for this run: {why}."
+# the box's github-read (shellbox/etc/github-read), run as a command: it gets the vault's
+# read tokens for that run, each under READ_HOST and its host
+READS = re.compile(r"(?:^|[\s;&|(`])github-read(?=\s|$|[;&|)`])")
+READ_HOST = "read:"
 TURN_MARGIN = 3        # seconds a run's wait ends before its turn's time: the answer
                        # comes back as "still running", not as the turn's "time is up"
 HEAD, TAIL = 2000, 6000    # characters of a long output kept: its start and its end
@@ -509,23 +513,31 @@ class Shell:
         """A push (guard/push.py; Bastet read it before this runs), or a clone, fetch or
         pull, which a private repo needs it for too: the vault's access tokens for this
         terminal while it runs (shellboxd /grant), so git there gets the one for its site
-        and nothing else in the box gets any. -> (whether it granted, why a push or fetch
-        got none, "" otherwise): git then says only that it has no credentials, so the
-        result names the reason (NO_GRANT). No vault at all: none, and nothing said."""
+        and nothing else in the box gets any. A github-read (READS): the vault's read
+        tokens the same way, each under READ_HOST and its host, which the box's
+        github-read asks for. -> (whether it granted, why a push or fetch got none, ""
+        otherwise): git then says only that it has no credentials, so the result names
+        the reason (NO_GRANT). No vault at all: none, and nothing said. A github-read with
+        no read token says so itself."""
         from ..guard.push import fetches, pushes
         vault = getattr(self.app, "vault", None)
-        if vault is None or not (pushes({"name": "shell__run", "args": {"command": command}})
-                                 or fetches(command)):
+        push = pushes({"name": "shell__run", "args": {"command": command}}) or fetches(command)
+        read = bool(READS.search(command))
+        if vault is None or not (push or read):
             return False, ""
         from ..vault import VaultError, reason
         try:
-            hosts = await vault.tokens()
+            hosts = await vault.tokens() if push else {}
+            if read:
+                hosts.update({READ_HOST + host: {"username": "x-access-token",
+                                                 "password": token}
+                              for host, token in (await vault.read_tokens()).items()})
         except VaultError as e:
             log.warning("push grant: vault", extra={"event": "shell.grant_vault",
                                                     "error": str(e)})
-            return False, reason(e)
+            return False, reason(e) if push else ""
         if not hosts:
-            return False, "the vault holds no access token"
+            return False, "the vault holds no access token" if push else ""
         try:
             await self._post("/grant", {"terminal": name, "hosts": hosts,
                                         "seconds": seconds + GRANT_MARGIN}, 30.0)
