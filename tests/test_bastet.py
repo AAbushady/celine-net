@@ -775,6 +775,41 @@ async def test_a_stop_while_the_owner_is_asked_closes_the_row_and_the_ask(store)
     assert row["decision"] == "closed"
 
 
+async def test_a_call_whose_run_ran_out_while_the_owner_was_asked_says_so(store, monkeypatch):
+    """Bug 116: the run's time limit ended the turn while its owner was asked, and the call's
+    result was a bare "cancelled", read as an ask still waiting. It says what stopped it and
+    that nothing waits."""
+    from celine.guard import calls
+    cfg = _cfg(confirm={"tools": ["notebook"]})
+    changed = anyio.Event()
+    approvals = Approvals(cfg, emit=lambda ev: changed.set())
+    app = Services(cfg=cfg, store=store, approvals=approvals)
+    call = {"id": "k1", "name": "notebook__write", "message_id": None, "read_only": False,
+            "args": {"path": "a.md", "text": "x"}}
+    v = await guard.check(TURN, call, [], mode="on", judge=_never, store=store,
+                          ask=FakeAsk(), cfg=cfg)
+
+    async def on_call(*args, **kw):
+        return v
+    monkeypatch.setattr(calls, "on_call", on_call)
+    token, out = Token("t1"), []
+    async with anyio.create_task_group() as tg:
+        async def ask():
+            out.append(await calls._ask(TURN, call, store, cfg, SimpleNamespace(app=app),
+                                        token, None))
+        tg.start_soon(ask)
+        await changed.wait()
+        token.cancel("limit")
+    [(state, result)] = out
+    assert state == "cancelled" and result.content == cfg.substitute(
+        "Not run: the run's time limit ran out while {{user}} was asked. Nothing was done, "
+        "and nothing waits for an answer.")
+    assert approvals.view() == []
+    assert calls.stopped_words(cfg, None, False) == \
+        "Not run: the turn was stopped while Bastet checked it. Nothing was done."
+    assert calls.stopped_words(cfg, "frozen", True) == cfg.substitute(calls.FROZEN)
+
+
 async def _rows(store, n: int) -> bool:
     return len(await decisions.listing(store)) >= n
 

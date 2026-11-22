@@ -799,11 +799,13 @@ class Scheduler:
         return self.current if self._clock is not None and self._clock.held else None
 
     async def end(self, rid: str, state: str, why: str,
-                  from_states: tuple[str, ...] = ("waiting", "running")) -> dict | None:
+                  from_states: tuple[str, ...] = ("waiting", "running"),
+                  stop: str | None = None) -> dict | None:
         """Run `rid`, while in one of `from_states`, ends as `state` with `why` (its
         reason; failed goes through `_fail`, its time limit, never run again); a running
-        one's work is cancelled and its turns aborted as a chat's Stop does. None: no
-        such run, or it is in no such state."""
+        one's work is cancelled and its turns aborted as a chat's Stop does, with `stop`
+        as their tokens' reason ("limit": its time limit). None: no such run, or it is in
+        no such state."""
         store, cfg = self.app.store, self.app.cfg
         if rid == self.current and self._scope is not None:
             self._scope.cancel()
@@ -819,7 +821,7 @@ class Scheduler:
         out, cid, running = await store.write(fn)
         abort = getattr(self.app.dispatcher, "abort_conversation", None)
         if cid and running and abort is not None:
-            await abort(cid)
+            await abort(cid, stop)
         if out is not None and state in DROPS:
             await self._drop_timers(cid)
         log.info("run ended", extra={"event": "schedules.ended", "run": rid,
@@ -965,7 +967,8 @@ class Scheduler:
         cid = row[0] if row else None
         if left < timedelta(0):
             why = approvals.lapsed(cid) if approvals is not None and cid else None
-            await self.end(rid, "failed", why or await self._cut_off(cid), ("running",))
+            await self.end(rid, "failed", why or await self._cut_off(cid), ("running",),
+                           stop="limit")
             return
         self._warned = True
         intercom = getattr(self.app, "intercom", None)
@@ -999,7 +1002,7 @@ class Scheduler:
             elif left is not None and left < timedelta(0):
                 del self._woken[rid]
                 if abort is not None:
-                    await abort(cid)
+                    await abort(cid, "limit")
                 await self._drop_timers(cid)
                 if intercom is not None:
                     await intercom.send("system:app", f"agent:{cid}", WOKEN_OVER.format(

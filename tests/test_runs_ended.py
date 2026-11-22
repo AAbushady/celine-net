@@ -24,7 +24,7 @@ async def _setup(store, cfg, state: str, **schedule):
     app = _app(store, cfg)
     aborted: list[str] = []
 
-    async def abort(cid: str) -> None:
+    async def abort(cid: str, reason: str | None = None) -> None:
         aborted.append(cid)
     app.dispatcher = SimpleNamespace(abort_conversation=abort, backend_factory=None)
     clock = Clock(T0)

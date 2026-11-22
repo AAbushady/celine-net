@@ -28,6 +28,11 @@ FAILED = "Not run: Bastet broke while she checked this call."
 UNREADABLE = "Not run: Bastet could not read her decision model's answer."
 UNANSWERABLE = "Not run: Bastet could not ask her decision model. {why}"
 FROZEN = "Not run: you are frozen. Nothing runs until {{user}} unfreezes you."
+# a turn stopped while its call was checked or its owner asked (stopped_words)
+STOP_WHY = {"": "the turn was stopped", "limit": "the run's time limit ran out"}
+STOPPED_ASKED = ("Not run: {why} while {{{{user}}}} was asked. Nothing was done, and nothing "
+                 "waits for an answer.")
+STOPPED_CHECKED = "Not run: {why} while Bastet checked it. Nothing was done."
 NO_RUNNER = "no background runner"
 
 
@@ -145,10 +150,14 @@ async def _ask(turn, call, store, cfg, registry, token, progress):
     from ..core.cancel import until_stop
     app = getattr(registry, "app", None)
 
+    asked = False                      # the owner was asked to confirm when it stopped
+
     async def ask():
+        nonlocal asked
         verdict = await on_call(turn, call, turn.get("request") or [], mode="on", app=app,
                                 store=store, cfg=cfg, registry=registry,
                                 progress=progress)
+        asked = verdict is not None and verdict.decision == "asked"
         return await gated(verdict, turn, call, store, cfg, app)
     try:
         stopped, out = await until_stop(ask, token)
@@ -169,8 +178,20 @@ async def _ask(turn, call, store, cfg, registry, token, progress):
     if out is not None and not isinstance(out, list):
         return out                     # a refusal stands; a freeze stops the turn too
     if stopped:
-        return None if token.shutdown else ("cancelled", ToolResult(content="cancelled"))
+        return None if token.shutdown else ("cancelled", ToolResult(
+            content=stopped_words(cfg, token.reason, asked)))
     return out
+
+
+def stopped_words(cfg, reason: str | None, asked: bool) -> str:
+    """The result of a call whose turn stopped while Bastet checked it or its owner was
+    asked: what stopped it, and that nothing was done (bug 116: a bare "cancelled" read
+    as an ask still waiting)."""
+    if reason == "frozen":
+        return cfg.substitute(FROZEN)
+    why = STOP_WHY.get(reason or "", STOP_WHY[""])
+    return cfg.substitute(STOPPED_ASKED.format(why=why) if asked else
+                          STOPPED_CHECKED.format(why=why))
 
 
 async def gated(v, turn, call, store, cfg, app):

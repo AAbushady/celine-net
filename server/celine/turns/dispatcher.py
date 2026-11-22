@@ -195,16 +195,18 @@ class Dispatcher:
         # a turn not in a tool is streaming or preparing: it returns on its own soon
         return any(t not in busy_in_tools and states.get(t) in CLAIMED_TURNS for t in ids)
 
-    async def abort_conversation(self, cid: str) -> str | None:
+    async def abort_conversation(self, cid: str, reason: str | None = None) -> str | None:
         """The user's Stop for a whole conversation: its live turn, every job it
         runs, and its sub-agents' conversations the same way. Returns the stopped
         turn's id, or None when no turn was live. The queued briefs of the whole family
-        go first, so a sub-agent that ends here starts none of its siblings."""
+        go first, so a sub-agent that ends here starts none of its siblings. `reason`
+        goes to the stopped turns' tokens (core/cancel.Token): "limit" when a run's time
+        limit ends them."""
         from ..sub_agents.store import drop_queued
         await self.store.write(lambda c: drop_queued(c, cid))
         tid = await turns.request_abort(self.store, cid)
         if tid:
-            self.tokens.cancel(tid)
+            self.tokens.cancel(tid, reason)
         if self.jobs is not None:
             await self.jobs.cancel_for_conversation(cid)
         subs = await self.store.read(lambda c: [r[0] for r in c.execute(
@@ -212,7 +214,7 @@ class Dispatcher:
         for sub in subs:
             if self.intercom is not None:    # nothing it scheduled wakes it again
                 await self.intercom.cancel_scheduled(sub)
-            await self.abort_conversation(sub)
+            await self.abort_conversation(sub, reason)
         # a Stop stops the turn, not what waits for the conversation: a turn that ended
         # here (it was still queued) lets it land; a running one does at its end
         await self.deliver_idle(cid)

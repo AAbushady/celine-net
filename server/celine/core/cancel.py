@@ -11,8 +11,9 @@ class Token:
     turn_id: str
     _cancelled: bool = False
     _event: anyio.Event = field(default_factory=anyio.Event)
-    # why: None (the user's Stop, or the wall clock) or "shutdown" (the server is
-    # restarting: the turn is put back in the queue, not ended)
+    # why: None (the user's Stop, or the wall clock), "shutdown" (the server is
+    # restarting: the turn is put back in the queue, not ended), "frozen" (guard/freeze.py)
+    # or "limit" (its run's time limit ended it, schedules/runs.py)
     reason: str | None = None
     # set when a message from the user waits for this turn's next step; a new one
     # before each step takes the messages (runner). A call that only waits ends then
@@ -53,12 +54,12 @@ class Registry:
     def close(self, turn_id: str) -> None:
         self._tokens.pop(turn_id, None)
 
-    def cancel(self, turn_id: str) -> bool:
+    def cancel(self, turn_id: str, reason: str | None = None) -> bool:
         """Whether a live turn was carrying this token."""
         token = self._tokens.get(turn_id)
         if token is None:
             return False
-        token.cancel()
+        token.cancel(reason)
         return True
 
     def live(self) -> list[Token]:
