@@ -432,7 +432,12 @@ async def test_a_push_gets_the_vaults_tokens_for_its_run_and_nothing_else_does(s
     assert grant["terminal"] == "main" and grant["hosts"] == forge
     assert grant["seconds"] == shell_mod.WAIT_DEFAULT + shell_mod.GRANT_MARGIN
     assert box.bodies[2] == {"terminal": "main"}
-    # no push, a locked vault or no token: no grant, the run alone
+    # a clone or a pull of a private repo needs it as well
+    for command in ("git clone https://forge.example/me/r", "cd r && git pull"):
+        box.sent.clear()
+        await shell.run(ctx(), terminal="main", command=command)
+        assert [p for p, _, _ in box.sent] == ["/grant", "/run", "/revoke"], command
+    # no git remote, a locked vault or no token: no grant, the run alone
     for vault, command in ((Tokens(forge), "git status"), (Tokens(locked=True), "git push"),
                            (Tokens(), "git push")):
         box.sent.clear()

@@ -501,13 +501,15 @@ class Shell:
                     await self._revoke(name)
 
     async def _grant(self, name: str, command: str, seconds: float) -> bool:
-        """A push (guard/push.py; Bastet read it before this runs): the vault's access
-        tokens for this terminal while it runs (shellboxd /grant), so git there gets the
-        one for its site and nothing else in the box gets any. -> whether it granted. No
-        vault or no token: none, and git says it has no credentials."""
-        from ..guard.push import pushes
+        """A push (guard/push.py; Bastet read it before this runs), or a clone, fetch or
+        pull, which a private repo needs it for too: the vault's access tokens for this
+        terminal while it runs (shellboxd /grant), so git there gets the one for its site
+        and nothing else in the box gets any. -> whether it granted. No vault or no
+        token: none, and git says it has no credentials."""
+        from ..guard.push import fetches, pushes
         vault = getattr(self.app, "vault", None)
-        if vault is None or not pushes({"name": "shell__run", "args": {"command": command}}):
+        if vault is None or not (pushes({"name": "shell__run", "args": {"command": command}})
+                                 or fetches(command)):
             return False
         from ..vault import VaultError
         try:

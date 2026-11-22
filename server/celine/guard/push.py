@@ -16,9 +16,16 @@ from .. import shellbox
 from ..errors import ToolRefused
 from .trigger import texts
 
-# a command that pushes: git push (a -C or -c before it too), gh repo create --push
-PUSHES = re.compile(r"\bgit\b[^|;&\n]*\bpush\b|\bgh\s+repo\s+create\b[^|;&\n]*\s--push\b",
-                    re.I)
+# where a command starts: a line's start, after ; & | ( ` or $(, past sudo and VAR=value
+_START = r"(?:^|[;&|(`]|\$\()\s*(?:sudo\s+|env\s+|\w+=\S*\s+)*"
+# git and its options before the subcommand: -C <dir>, -c <key=value>, --flag[=value]
+_GIT = r"git(?:\s+(?:-[cC]\s+\S+|--?[\w-]+(?:=\S+)?))*\s+"
+# a command that pushes: git's subcommand push, or gh repo create --push. The word push
+# elsewhere (a hook named pre-push, a comment, a quote) is no push
+PUSHES = re.compile(rf"{_START}{_GIT}push\b|{_START}gh\s+repo\s+create\b[^|;&\n]*\s--push\b",
+                    re.I | re.M)
+# a command that reads a remote: what a private repo needs the token for too
+FETCHES = re.compile(rf"{_START}{_GIT}(?:clone|fetch|pull|ls-remote|submodule)\b", re.I | re.M)
 READ = 40.0             # seconds the box may take: git's own wait and the answer
 NO_ENDPOINT = "No such endpoint."
 
@@ -26,6 +33,11 @@ NO_ENDPOINT = "No such endpoint."
 def pushes(call: dict) -> bool:
     return call["name"] in ("shell__run", "shell__type") and \
         bool(PUSHES.search(" ".join(texts(call.get("args") or {}))))
+
+
+def fetches(command: str) -> bool:
+    """A git command that reads a remote (clone, fetch, pull, ls-remote, submodule)."""
+    return bool(FETCHES.search(command))
 
 
 async def outgoing(cfg, call: dict) -> tuple[str, str]:

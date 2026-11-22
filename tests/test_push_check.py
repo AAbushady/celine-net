@@ -66,9 +66,20 @@ def test_what_pushes():
     for cmd in ("git push origin main", "cd work/repo && git -C sub push",
                 "git -c user.name=x push --tags", "gh repo create me/x --source . --push"):
         assert push.pushes(_shell(cmd)), cmd
-    for cmd in ("git pull", "git status", "gh repo create me/x --source .", "echo push"):
+    for cmd in ("git pull", "git status", "gh repo create me/x --source .", "echo push",
+                # the word push that is no push: a hook named pre-push, a quote, a comment
+                "cd repo && cat > .git/hooks/pre-push <<'H'\n#!/bin/sh\n"
+                "top=$(git rev-parse --show-toplevel)\npython3 check.py\nH",
+                "echo 'then git push it'", "git log --grep push", "# git push later"):
         assert not push.pushes(_shell(cmd)), cmd
+    for cmd in ("sudo git push", "x=1 git push", "(cd r && git --no-pager push)",
+                "a; git -c x=y push", "git push --tags"):
+        assert push.pushes(_shell(cmd)), cmd
     assert not push.pushes({"name": "web__search", "args": {"query": "git push"}})
+    for cmd in ("git clone https://forge.example/me/r", "cd r && git pull", "git -C r fetch",
+                "git ls-remote origin"):
+        assert push.fetches(cmd), cmd
+    assert not push.fetches("git status") and not push.fetches("echo git clone")
 
 
 async def test_the_box_says_what_a_push_carries_or_why_it_cannot(monkeypatch):
