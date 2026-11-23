@@ -457,7 +457,8 @@ async def _verdict(v: Verdict, answers: list[Ruling], rules, mode, store, turn, 
         return v
     if top.act == "ask":
         v.decision = "asked"
-        # the card (approvals.py): the call's arguments whole under Details
+        # the card (approvals.py): the call's arguments whole under Details, unless its
+        # tool shows the call itself (calls._card: a routine's change)
         v.ask = {"action": bastet.ASK.format(tool=call["name"]), "rid": top.rid,
                  "detail": ("Arguments", json.dumps(call.get("args") or {}, indent=2,
                                                     ensure_ascii=False))}

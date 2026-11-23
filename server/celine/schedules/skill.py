@@ -5,6 +5,7 @@ recorded as its own (its texts' History by it); a run it starts is `started_by` 
 from __future__ import annotations
 
 import datetime as dt
+import difflib
 import json
 from typing import Annotated
 
@@ -19,10 +20,67 @@ from .runs import ROW, view as run_view
 RUNS_SHOWN = 5
 RUNS_MAX = 50       # runs one routines__list(runs=) gives at most
 RESULT_LINE = 160   # characters of a run's result's last line
+# what routines__write changes when it is given, besides its time or cron
+FIELDS = ("label", "prompt", "role", "on", "note", "after", "wall_minutes", "tool_rounds",
+          "daytime")
+AROUND = 2          # unchanged lines kept around each change on its card
 
 
 def _when(s) -> str:
     return f"every day at {s.time}" if s.time else f"cron {s.cron}"
+
+
+def changed(old, given: dict) -> dict:
+    """The routine's fields once routines__write with the arguments `given` is saved:
+    `old` (its Schedule, None for a new one) with what `given` holds in place of its own,
+    a time or cron given replacing the cron it had."""
+    body = old.raw() if old else {}
+    if old and old.reviewer_prompt:
+        body["reviewer_prompt"] = old.reviewer_prompt
+    body.update({k: given[k] for k in FIELDS if given.get(k) is not None})
+    time, cron = (str(given.get(k) or "").strip() or None for k in ("time", "cron"))
+    if time or cron:                     # the new when replaces the old one
+        body.pop("cron", None)
+        body.update({k: v for k, v in (("time", time), ("cron", cron)) if v})
+    return body
+
+
+def _typed(key: str, v):
+    """A routines__write argument as the tool takes it: a model may send "true" or "180"."""
+    if isinstance(v, str) and key in ("on", "daytime") and v.strip().lower() in ("true",
+                                                                                 "false"):
+        return v.strip().lower() == "true"
+    if isinstance(v, str) and key in ("wall_minutes", "tool_rounds") and v.strip().isdigit():
+        return int(v)
+    return v
+
+
+def _value(v) -> str:
+    """A field's value on a card."""
+    if v is None or v == [] or v == "":
+        return "none"
+    if isinstance(v, list):
+        return ", ".join(str(x) for x in v)
+    return json.dumps(v) if isinstance(v, bool) else str(v)
+
+
+def _lines(before: str, after: str) -> tuple[str, int, int]:
+    """The lines of `after` that differ from `before`, with AROUND lines kept around
+    each change, "- " before a line taken out and "+ " before one put in, each part
+    under the line of `after` it starts at. -> (that text, lines put in, lines taken out)."""
+    a, b = before.splitlines(), after.splitlines()
+    out: list[str] = []
+    put = took = 0
+    for group in difflib.SequenceMatcher(None, a, b, autojunk=False).get_grouped_opcodes(AROUND):
+        out.append(f"Line {group[0][3] + 1}:")
+        for tag, i1, i2, j1, j2 in group:
+            if tag == "equal":
+                out += [f"  {x}" for x in a[i1:i2]]
+                continue
+            out += [f"- {x}" for x in a[i1:i2]] + [f"+ {x}" for x in b[j1:j2]]
+            took, put = took + i2 - i1, put + j2 - j1
+        out.append("")
+    return "\n".join(out).rstrip(), put, took
 
 
 def _run_line(r: dict, tz, label: bool = False) -> str:
@@ -196,17 +254,10 @@ class Routines:
                 return ToolResult(content=f"Not saved: there is no routine {name!r} yet "
                                           f"(routines__list), and a new one needs "
                                           f"{', '.join(missing)}.", is_error=True)
-        body = old.raw() if old else {}
-        if old and old.reviewer_prompt:
-            body["reviewer_prompt"] = old.reviewer_prompt
-        body.update({k: v for k, v in (("label", label), ("prompt", prompt), ("role", role),
-                                       ("on", on), ("note", note), ("after", after),
-                                       ("wall_minutes", wall_minutes),
-                                       ("tool_rounds", tool_rounds),
-                                       ("daytime", daytime)) if v is not None})
-        if time or cron:                     # the new when replaces the old one
-            body.pop("cron", None)
-            body.update({k: v for k, v in (("time", time), ("cron", cron)) if v})
+        body = changed(old, {"label": label, "prompt": prompt, "role": role, "on": on,
+                             "note": note, "after": after, "wall_minutes": wall_minutes,
+                             "tool_rounds": tool_rounds, "daytime": daytime, "time": time,
+                             "cron": cron})
         try:
             s, applied = await save(self.app, name, body, "agent")
         except Invalid as e:
@@ -227,6 +278,31 @@ class Routines:
         return ToolResult(content=f"Saved {shown(s)} ({s.name}), {_when(s)}, "
                                   f"{'on' if s.on else 'off'}.",
                           display={"routine": s.name, "new": old is None})
+
+    async def ask_card(self, args: dict) -> tuple[list[tuple[str, str]], tuple[str, str] | None]:
+        """Bastet's card for a routines__write with `args` (guard/calls.py), against the
+        routine as it is: each field it changes before and after, its prompt's changed
+        lines under Details; a new routine's fields, its whole prompt there. -> (facts,
+        detail)."""
+        name = str(args.get("name") or "").strip()
+        old = self._every().get(name)
+        before = changed(old, {}) if old else {}
+        after = changed(old, {k: _typed(k, v) for k, v in args.items()})
+        facts = [("Routine", f"{shown(old)} ({name})") if old else
+                 ("New routine", f"{args.get('label') or name} ({name})")]
+        for k in dict.fromkeys([*before, *after]):
+            if k != "prompt" and before.get(k) != after.get(k):
+                facts.append((k, f"{_value(before.get(k))} → {_value(after.get(k))}"
+                              if old else _value(after.get(k))))
+        was, now = str(before.get("prompt") or ""), str(after.get("prompt") or "")
+        if old is None:
+            return facts, (("Prompt", now) if now else None)
+        if was == now:
+            return (facts if len(facts) > 1 else [*facts, ("Changes", "none")]), None
+        text, put, took = _lines(was, now)
+        facts.append(("prompt", f"{put} line{'' if put == 1 else 's'} added and {took} "
+                                f"removed, shown under Details"))
+        return facts, ("Prompt changes", text)
 
     @tool(read_only=False, destructive=False)
     async def run(

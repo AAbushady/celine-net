@@ -229,6 +229,41 @@ async def test_the_agents_routine_change_keeps_what_it_left_out_and_names_a_bad_
             f"{args}: nothing half-saved"
 
 
+async def test_a_routine_change_shows_on_its_card_as_what_changes(tmp_path, monkeypatch,
+                                                                  store):
+    """Bastet's card for a routines__write (ask_card) shows the change against the routine
+    as it is: each field before and after (a "false" the model sent as the false it
+    saves), its prompt's changed lines under Details with two around each change; a new
+    routine its whole prompt."""
+    from celine.schedules.runs import Scheduler
+    from celine.schedules.skill import Routines
+    from settings_fixtures import make_app, scratch
+    scratch(tmp_path, monkeypatch)
+    app = make_app(boot.load(), store)
+    services = app.state.services
+    services.schedules = Scheduler(services)
+    skill = Routines(services.cfg)
+    skill.app = services
+    ctx = ToolContext(await conversations.create(store), "t", "k", store, services.cfg, None)
+    prompt = "\n".join(f"Step {i}." for i in range(1, 21))
+    out = await skill.write(ctx, name="evening", label="Evening", prompt=prompt, time="21:00",
+                            on=True)
+    assert not out.is_error, out.content
+    new = prompt.replace("Step 10.", "Step ten, read the note first.") + "\nStep 21."
+    facts, detail = await skill.ask_card({"name": "evening", "prompt": new, "on": "false"})
+    assert facts == [("Routine", "Evening (evening)"), ("on", "true → false"),
+                     ("prompt", "2 lines added and 1 removed, shown under Details")]
+    assert detail == ("Prompt changes", "\n".join([
+        "Line 8:", "  Step 8.", "  Step 9.", "- Step 10.", "+ Step ten, read the note first.",
+        "  Step 11.", "  Step 12.", "", "Line 19:", "  Step 19.", "  Step 20.", "+ Step 21."]))
+    assert await skill.ask_card({"name": "evening", "prompt": prompt}) == (
+        [("Routine", "Evening (evening)"), ("Changes", "none")], None)
+    facts, detail = await skill.ask_card({"name": "dawn", "label": "Dawn", "prompt": "Wake.",
+                                          "time": "06:00"})
+    assert facts[0] == ("New routine", "Dawn (dawn)") and ("time", "06:00") in facts
+    assert detail == ("Prompt", "Wake.")
+
+
 async def test_the_agents_answer_finishes_only_the_last_step(store):
     cfg = load()
     cid = await conversations.create(store)

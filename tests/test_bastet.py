@@ -437,6 +437,56 @@ async def test_confirm_asks_the_owner_and_his_answer_decides(store):
         ["denied", "approved"]
 
 
+async def test_a_confirm_card_shows_what_the_calls_own_skill_shows_of_it(store):
+    """A skill with `ask_card` (a routine's change) gives the owner's card its facts and
+    Details in place of the arguments; one whose card fails leaves the arguments."""
+    from celine.guard.calls import gated as _gated
+
+    class Routines:
+        name = "routines"
+        description = "Her routines."
+        fail = False
+
+        @tool(read_only=False)
+        async def write(self, ctx, name: str, prompt: str = "") -> ToolResult:
+            """Change a routine."""
+            return ToolResult("saved")
+
+        async def ask_card(self, args):
+            if self.fail:
+                raise ValueError("no routine")
+            return [("Routine", f"Evening ({args['name']})")], ("Prompt changes", "+ Step 21.")
+    skill = Routines()
+    reg = Registry()
+    reg.add(skill)
+    cfg = _cfg(confirm={"tools": ["routines__write"]})
+    changed = anyio.Event()
+    approvals = Approvals(cfg, emit=lambda ev: changed.set())
+    app = Services(cfg=cfg, store=store, approvals=approvals, registry=reg)
+    call = {"id": "k1", "name": "routines__write", "message_id": None, "read_only": False,
+            "args": {"name": "evening", "prompt": "Step 21."}}
+
+    async def card() -> dict:
+        nonlocal changed
+        v = await guard.check(TURN, call, [], mode="on", judge=_never, store=store,
+                              ask=FakeAsk(0.0), cfg=cfg)
+        assert v.decision == "asked"
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(_gated, v, TURN, call, store, cfg, app)
+            await changed.wait()
+            changed = anyio.Event()
+            [ask] = approvals.view()
+            assert approvals.decide(ask["id"], True, OWNER)
+        return ask
+    ask = await card()
+    assert ask["facts"] == [{"label": "Routine", "value": "Evening (evening)"}]
+    assert ask["detail"] == {"title": "Prompt changes", "text": "+ Step 21."}
+    skill.fail = True
+    ask = await card()
+    assert ask["facts"] == [] and ask["detail"]["title"] == "Arguments" and \
+        json.loads(ask["detail"]["text"]) == call["args"]
+
+
 async def test_a_fresh_install_confirms_the_steps_that_reach_out_or_change_the_agent(store):
     """The seed of the confirm list: a public share and an edit of the agent wait for the
     owner; a private share, a sub-agent and the coding agent on its own machines do

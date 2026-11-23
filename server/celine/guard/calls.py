@@ -194,6 +194,25 @@ def stopped_words(cfg, reason: str | None, asked: bool) -> str:
                           STOPPED_CHECKED.format(why=why))
 
 
+async def _card(app, call: dict):
+    """What the call's own tool shows of it on the owner's card, as (facts, detail): its
+    skill's `ask_card(args)` (a routine's change against the routine as it is). None when
+    its skill has none or it fails: the card shows the arguments whole."""
+    registry = getattr(app, "registry", None)
+    spec = registry.get(call["name"]) if registry is not None else None
+    if registry is None or spec is None:
+        return None
+    make = getattr(registry.skills.get(spec.skill), "ask_card", None)
+    if make is None:
+        return None
+    try:
+        return await make(call.get("args") or {})
+    except Exception:
+        log.warning("ask card failed", exc_info=True, extra={"event": "guard.card_failed",
+                                                             "tool": call["name"]})
+        return None
+
+
 async def gated(v, turn, call, store, cfg, app):
     """What a verdict means for the call: [] or advice lines (it runs), or the refusal
     (state, ToolResult). The owner hears the note, a confirm asks them, a freeze
@@ -211,8 +230,9 @@ async def gated(v, turn, call, store, cfg, app):
         await talk.to_owner(app, v.note, cid, tid)
     if v.decision == "asked":
         approvals = getattr(app, "approvals", None)
+        facts, detail = await _card(app, call) or ((), v.ask["detail"])
         try:
-            no = await approvals.ask("gate", cid, v.ask["action"], detail=v.ask["detail"],
+            no = await approvals.ask("gate", cid, v.ask["action"], facts=facts, detail=detail,
                                      ref=v.ask["rid"], call=call.get("id")) \
                 if approvals is not None \
                 else f"{cfg.user} did not answer"

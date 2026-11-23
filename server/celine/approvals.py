@@ -11,7 +11,9 @@
   entry's own sites, browserd checks that every time), a lock.
 - `gate`, Bastet's confirm rule (guard/rules.py): a tool the user listed waits for their
   answer every time. Its `ref` is Bastet's row, so her banner in the chat answers it too
-  (guard/banners.py).
+  (guard/banners.py). Its card holds the call's arguments under Details, or what the
+  call's skill shows of it (`ask_card`, guard/calls.py: a routine's change, field by
+  field, its prompt's changed lines under Details).
 - `agent`, an edit of the agent itself (me__edit, skills/me.py): its persona, talk and slop list
   are in every chat, so every edit waits for the user, guard or no guard. A call the
   user already approved on Bastet's ask (`call`, its tool call id) is not asked again.
