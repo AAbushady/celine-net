@@ -185,6 +185,12 @@ browser__look changes nothing. Which one:
 - what="html": the page's HTML as it is now, shadow roots included, in parts.
 - what="source": the document as the server sent it, before any script ran, in parts:
   a JSON answer reads byte for byte.
+- save="reddit/front.json" with page, html or source: the whole of it goes into that
+  file under ~/Downloads instead of into your result, which only says where and how many
+  bytes. It is read with your logins, so a JSON answer that needs them (a subreddit's
+  `.json`, an API page) comes as you would see it; your scripts in the shellbox then
+  read, diff and jq it for no tokens. The same name replaces the file; the logins
+  themselves never leave the browser.
 - what="screen": the screen itself. When your model sees images, you get the picture
   and read it yourself; with answer_as="id" the ids are drawn on it. Otherwise a
   model that sees the screen answers your question, one plain thing at a time:

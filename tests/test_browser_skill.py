@@ -99,6 +99,33 @@ async def test_a_long_page_reads_in_parts_that_join_to_the_page(monkeypatch):
     assert '"nowhere" is not on this page.' in missing.content
 
 
+async def test_a_look_with_save_says_where_and_not_what(monkeypatch):
+    """save sends the file name with the look and the result is one line of where and
+    how many bytes, none of the text; save on a view or a screen is refused here."""
+    sent = []
+
+    async def post(cfg, body):
+        sent.append(body)
+        if body["save"] == "taken/x.json":
+            raise BrowserRefused(409, {"error": "save_blocked", "path": "~/Downloads/taken"})
+        return {"tab": body["tab"], "url": "https://old.reddit.com/r/books/.json",
+                "title": "", "saved": "~/Downloads/reddit/books.json", "bytes": 48213,
+                "notes": []}
+    monkeypatch.setattr(sync, "post", post)
+    b = Browser(SimpleNamespace(user="Joe", settings=None))
+    ctx = SimpleNamespace(max_output_tokens=None)
+    out = await b.look(ctx, what="source", tab="reddit", save="reddit/books.json")
+    assert not out.is_error and sent[-1]["save"] == "reddit/books.json"
+    assert out.content.splitlines()[-1] == ("Saved its source, 48,213 bytes, to "
+                                            "~/Downloads/reddit/books.json.")
+    out = await b.look(ctx, what="source", tab="reddit", save="taken/x.json")
+    assert out.is_error and "~/Downloads/taken is a link or a file" in out.content
+    n = len(sent)
+    out = await b.look(ctx, what="view", tab="reddit", save="x.json")
+    assert out.is_error and out.content.startswith("save is for page, html and source.")
+    assert len(sent) == n, "refused here, not sent"
+
+
 async def test_an_answer_with_no_code_says_the_boxs_words(monkeypatch):
     def client(cfg, read=sync.READ):
         return httpx.AsyncClient(transport=httpx.MockTransport(

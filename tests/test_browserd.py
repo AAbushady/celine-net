@@ -106,6 +106,40 @@ def test_select_on_a_combobox_and_px_in_a_scroll_area(box):
     assert wheel["deltaY"] == 300, "pixels are pixels, also inside a scroll area"
 
 
+def test_a_look_saves_its_source_under_downloads_and_never_through_a_link(box, tmp_path,
+                                                                          monkeypatch):
+    """save: the source as the server sent it goes into ~/Downloads/<save>, its folders
+    made, instead of into the answer; a bad name is refused before anything is read; a
+    link or a file in the way (the box shares this home) is never written through."""
+    home = tmp_path / "home"
+    (home / "Downloads").mkdir(parents=True)
+    monkeypatch.setattr(browserd, "HOME", home)
+    monkeypatch.setattr(browserd, "DOWNLOADS", home / "Downloads")
+    box.answers["Target.getTargetInfo"] = lambda p: {"targetInfo": {
+        "url": "https://old.reddit.com/r/books/.json", "title": ""}}
+    box.answers["Page.getResourceContent"] = lambda p: {"base64Encoded": False,
+                                                        "content": '{"kind": "Listing"}'}
+    got = browserd.run(box.tab, {"what": "source", "save": "reddit/books.json"})
+    assert got["saved"] == "~/Downloads/reddit/books.json" and got["bytes"] == 19
+    assert "source" not in got
+    assert (home / "Downloads" / "reddit" / "books.json").read_text() == '{"kind": "Listing"}'
+    for bad in ("../x.json", ".hidden", "a/b/c/d/e.json", "reddit//x.json", "two words.json"):
+        box.sent.clear()
+        with pytest.raises(browserd.Problem) as e:
+            browserd.run(box.tab, {"what": "source", "save": bad})
+        assert e.value.code == "bad", bad
+        assert not any(m == "Page.getResourceContent" for m, _ in box.sent), bad
+    (home / "elsewhere").mkdir()
+    (home / "Downloads" / "out").symlink_to(home / "elsewhere")
+    (home / "Downloads" / "f.json").symlink_to(home / "elsewhere" / "f.json")
+    (home / "Downloads" / "plain").write_text("a file")
+    for name in ("out/x.json", "f.json", "plain/x.json"):
+        with pytest.raises(browserd.Problem) as e:
+            browserd.run(box.tab, {"what": "source", "save": name})
+        assert e.value.code == "save_blocked", name
+    assert list((home / "elsewhere").iterdir()) == []
+
+
 def test_a_look_that_reads_the_page_under_a_dialog_is_refused(box):
     box.tab.dialog = {"type": "alert", "message": "hi"}
     for body in ({"what": "page"}, {"what": "view", "find": "x"}, {"what": "shot"}):

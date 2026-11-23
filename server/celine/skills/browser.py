@@ -629,11 +629,18 @@ class Browser:
         answer_as: Annotated[Literal["text", "id"],
                              "screen, with a question: text, a few sentences; id, the id "
                              "of the element asked about."] = "text",
+        save: Annotated[str, "page, html and source: a file to write it to under "
+                             "~/Downloads instead of reading it here, like "
+                             "reddit/front.json; it replaces a file of that name, and your "
+                             "scripts in the shellbox read it there."] = "",
     ) -> ToolResult:
         """Read a browser tab without changing it: the view again, the whole page as
         clean text (a thread with its comments, an article, a README), its HTML, or the
         screen, for what the text does not tell: pictures, a canvas, where something is.
-        Returns: the tab, address and title, then what was asked for."""
+        With save, page, html or source goes into a file instead, with your logins'
+        view of it (a JSON answer that needs them, like a subreddit's .json), for a
+        script to read. Returns: the tab, address and title, then what was asked for, or
+        where it was saved."""
         try:
             name = tab_name(tab)
         except ToolRefused as e:
@@ -641,6 +648,10 @@ class Browser:
         body: dict = {"tab": name, "do": "look", "what": what}
         if wait.strip():
             body["wait"] = wait.strip()
+        if save.strip() and what not in ("page", "html", "source"):
+            return self._error("save is for page, html and source.", tab)
+        if save.strip():
+            body["save"] = save.strip()
         if what == "screen":
             return await self._screen(ctx, name, question.strip(), answer_as, part,
                                       wait.strip())
@@ -667,6 +678,13 @@ class Browser:
                                                  f"{res['binary']} bytes. Its address "
                                                  f"downloads it."] + self._notes(res)),
                               display=self._display(res))
+        if "saved" in res:
+            kind = {"page": "text", "html": "HTML", "source": "source"}[what]
+            return ToolResult(content="\n".join([self._head(res), f"Saved its {kind}, "
+                                                 f"{res['bytes']:,} bytes, to {res['saved']}."]
+                                                + self._notes(res)),
+                              display={**self._display(res), "what": what,
+                                       "saved": res["saved"]})
         text = res.get({"page": "markdown", "html": "html", "source": "source"}[what]) or ""
         head = [self._head(res), {"page": "text", "html": "HTML", "source": "source"}[what]]
         shape = {"head": head, "call": f"browser__look(what=\"{what}\", tab=\"{name}\"",
@@ -1115,6 +1133,14 @@ class Browser:
         if code == "no_source":
             return self._error(f"Tab {tab} has no source to show: the page is not loaded "
                                f"from an address.", tab)
+        if code == "bad" and f.get("what") == "save":
+            return self._error("Nothing was read or saved: save is a file name under "
+                               "~/Downloads, up to three folders deep, like reddit/front.json "
+                               "(letters, digits, . _ -; no part starts with a dot).", tab)
+        if code == "save_blocked":
+            return self._error(f"Nothing was saved: {f.get('path')} is a link or a file where "
+                               f"a folder goes, and the browser writes through neither. Pick "
+                               f"another name.", tab)
         if code == "bad" and f.get("what") == "screen":
             return self._error(f"The page has {f.get('screens')} screens; part is 1 to "
                                f"{f.get('screens')}.", tab)

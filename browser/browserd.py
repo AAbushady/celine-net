@@ -45,9 +45,12 @@ returns facts; the app (server/celine/skills/browser.py) words them.
     POST /do {"tab", "do": "look", "what": view, page, html, source or shot, "target"?:
         an id (view: that element's subtree, whole), "find"?: words or /a regex/ (view:
         the matching lines of the whole page with a line around each), "wait"?: words to
-        wait for first, "shot"?: plain or marks, "screen"?: n}
+        wait for first, "shot"?: plain or marks, "screen"?: n, "save"?: a path under
+        ~/Downloads for page, html or source (save_path)}
         -> view: the page as above, nothing done; page: {"markdown"}; html: {"html"};
            source: {"source": the document as the server sent it} or {"binary": bytes};
+           with "save" that text is written there instead: {"saved": "~/Downloads/...",
+           "bytes"} (409 save_blocked: a link or a file in its way);
            shot: {"shot": a WxH PNG of the view in base64} with the page (marks: every
            id in view drawn on its element; screen: scrolled to screen n first, n - 1 view
            heights down)
@@ -121,6 +124,7 @@ import math
 import os
 import queue
 import re
+import stat
 import subprocess
 import sys
 import threading
@@ -1059,15 +1063,21 @@ def run(tab: Tab, body: dict) -> dict:
         return {**facts(tab), "lines": got.lines, "notes": take_notes() + here}
     if what == "view":                      # asked for: the outline, even if unchanged
         return result(tab, here, body.get("show", "all"), compare=False)
-    if what == "page":
-        top, view = trees(tab)
-        return {**facts(tab), "markdown": snapshot.page(top, view), "notes": take_notes() + here}
-    if what == "html":
-        root = cdp("DOM.getDocument", {"depth": 0}, s)["root"]["nodeId"]
-        html = cdp("DOM.getOuterHTML", {"nodeId": root, "includeShadowDOM": True}, s)["outerHTML"]
-        return {**facts(tab), "html": html, "notes": take_notes() + here}
-    if what == "source":
-        return {**facts(tab), **source(tab), "notes": take_notes() + here}
+    if what in ("page", "html", "source"):
+        to = save_path(body["save"]) if body.get("save") else None    # refused before a read
+        if what == "page":
+            top, view = trees(tab)
+            got = {"markdown": snapshot.page(top, view)}
+        elif what == "html":
+            root = cdp("DOM.getDocument", {"depth": 0}, s)["root"]["nodeId"]
+            got = {"html": cdp("DOM.getOuterHTML", {"nodeId": root, "includeShadowDOM": True},
+                               s)["outerHTML"]}
+        else:
+            got = source(tab)
+        if to is not None and "binary" not in got:
+            n = write_saved(to, next(iter(got.values())))
+            got = {"saved": "~/" + str(to.relative_to(HOME)), "bytes": n}
+        return {**facts(tab), **got, "notes": take_notes() + here}
     if what == "shot":
         if body.get("screen") is not None:
             to_screen(tab, body["screen"])
@@ -1090,6 +1100,41 @@ def source(tab: Tab) -> dict:
         return {"source": raw.decode("utf-8")}
     except UnicodeDecodeError:
         return {"binary": len(raw)}
+
+
+SAVE_PART = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
+
+
+def save_path(name) -> Path:
+    """Where a look's `save` writes: ~/Downloads and at most three folders under it, each
+    part letters, digits, . _ - and none starting with a dot. 400 bad (save) else."""
+    parts = str(name or "").strip().strip("/").split("/")
+    if len(parts) > 4 or not all(SAVE_PART.fullmatch(p) for p in parts):
+        raise Problem(400, "bad", what="save")
+    return DOWNLOADS.joinpath(*parts)
+
+
+def write_saved(path: Path, text: str) -> int:
+    """`text` into `path` (save_path), its folders made, a file there replaced. Nothing on
+    the way may be a link: the box shares this home and could point one at the profile.
+    409 save_blocked (a link, or a file where a folder goes). -> the bytes written."""
+    data = text.encode()
+    parts = path.relative_to(DOWNLOADS).parts
+    for d in [DOWNLOADS] + [DOWNLOADS.joinpath(*parts[:i]) for i in range(1, len(parts))]:
+        try:
+            st = os.lstat(d)
+        except FileNotFoundError:
+            os.mkdir(d)
+            continue
+        if not stat.S_ISDIR(st.st_mode):
+            raise Problem(409, "save_blocked", path="~/" + str(d.relative_to(HOME)))
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o644)
+    except OSError:                        # a link there (ELOOP), or a folder
+        raise Problem(409, "save_blocked", path="~/" + str(path.relative_to(HOME))) from None
+    with os.fdopen(fd, "wb") as f:
+        f.write(data)
+    return len(data)
 
 
 def to_screen(tab: Tab, n) -> None:
