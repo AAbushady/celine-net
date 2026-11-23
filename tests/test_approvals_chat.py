@@ -47,7 +47,8 @@ async def _events(store, cid):
 
 def _approvals(store, monkeypatch, ask_for=5):
     monkeypatch.setattr(ap, "ASK_FOR", ask_for)
-    return ap.Approvals(SimpleNamespace(user="sam", name="Celine"), store=store,
+    return ap.Approvals(SimpleNamespace(user="sam", name="Celine", timezone="America/New_York"),
+                        store=store,
                         make_chat=lambda title: conversations.create(store, title))
 
 
@@ -190,14 +191,19 @@ async def test_a_stop_closes_the_notice_with_no_answer(store, monkeypatch):
 
 
 async def test_a_run_whose_time_ran_out_names_the_request_that_waited(store, monkeypatch):
+    """Bug 119: the agent reads the line too, so it names the user, what was asked and
+    when, in the app's zone, and that nothing waits any more."""
+    from datetime import datetime, timezone
     a = _approvals(store, monkeypatch)
     top = await conversations.for_trigger(store, "run:r1", "Radar")
     task = asyncio.create_task(a.ask("agent", top, "change the Persona"))
     await until(lambda: a.waiting)
-    assert a.lapsed(top) == ("The time limit ran out before your answer. "
-                             "Celine asks to change the Persona.")
-    assert a.lapsed("other") is None
     [aid] = a.waiting
+    a.waiting[aid].asked = datetime(2026, 11, 22, 10, 22, tzinfo=timezone.utc).timestamp()
+    assert a.lapsed(top) == ("The time limit ran out before sam answered whether Celine may "
+                             "change the Persona, asked at 05:22. Nothing was done, and "
+                             "nothing waits for an answer.")
+    assert a.lapsed("other") is None
     a.decide(aid, True, OWNER)
     await task
 

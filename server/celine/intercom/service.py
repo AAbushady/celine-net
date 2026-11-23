@@ -164,6 +164,23 @@ class Intercom:
             (cid, f"agent:{cid}"))])
         return [iid for iid in ids if await self.cancel(iid)]
 
+    async def drop_notices(self, cid: str) -> list[int]:
+        """The app's notices to conversation `cid` that wait for its turn to end: cancelled,
+        listed as such. An ended run's wrap-up notice must not land after the end (bug
+        119: a turn that waited on its call past the limit got it then). -> their ids."""
+        def fn(c: sqlite3.Connection) -> list[int]:
+            ids = [r[0] for r in c.execute(
+                "SELECT i.id FROM intercom i JOIN intercom_deliveries d ON d.intercom_id = "
+                "i.id WHERE d.conversation_id=? AND d.state='pending' AND i.cancelled_at IS "
+                "NULL AND i.from_addr='system:app' AND i.kind='notice'", (cid,))]
+            for iid in ids:
+                c.execute("UPDATE intercom SET cancelled_at=? WHERE id=?", (now(), iid))
+                c.execute("UPDATE intercom_deliveries SET state='cancelled' WHERE "
+                          "intercom_id=? AND state='pending'", (iid,))
+                _changed(c, self.store, iid, [cid])
+            return ids
+        return await self.store.write(fn)
+
     async def run(self, tg: anyio.abc.TaskGroup) -> None:
         tg.start_soon(self._timer)
 

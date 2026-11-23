@@ -83,9 +83,11 @@ import secrets
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from datetime import datetime
 
 import anyio
 
+from .clock import zone
 from .core.event_types import APPROVAL_ASKED, APPROVAL_CLOSED, APPROVALS_CHANGED
 from .guard.sources import from_outside   # tools whose results others wrote: one list
 
@@ -124,8 +126,10 @@ ROTATE = "change the password of {entry}"
 READ = "let github-read use the read token of {entry}"
 READ_BEFORE = "Read right before"   # the fact that names the last outside read
 REASON = "Reason"
-# a run's reason when its time limit ran out while a request waited in it
-ASK_LAPSED = "The time limit ran out before your answer. {title}"
+# a run's reason when its time limit ran out while a request waited in it: the user by name,
+# since the agent reads it too (routines__read) and took "your answer" for its own (bug 119)
+ASK_LAPSED = ("The time limit ran out before {user} answered whether {who} may {action}, "
+              "asked at {at}. Nothing was done, and nothing waits for an answer.")
 # a running routine's request goes to its chat for asks (Approvals._hand_over): the run's
 # call gets HANDED, the chat gets HANDOVER from the app, and the card there the facts below
 ASKS_CHAT = "Asks from {run}"
@@ -176,6 +180,8 @@ class Ask:
     link: str | None = None
     root: str | None = None  # the top of its agent_of chain (homes.root): a mission, a run
     where: str | None = None  # the root by its name: "Mission Night"
+    action: str = ""        # what the title says it asks to do
+    asked: float = 0.0      # time.time() when it was asked
 
     def card(self, message_id: str | None = None) -> dict:
         """What every place draws of it: the chat after the message `message_id`, the
@@ -378,7 +384,7 @@ class Approvals:
                   expires=None if turn is not None else time.time() + wait,
                   answer=asyncio.get_running_loop().create_future(), ref=ref, call=call,
                   home=where.get("home"), link=where.get("link"), root=where.get("root"),
-                  where=where.get("where"))
+                  where=where.get("where"), action=action, asked=time.time())
         self.waiting[ask.id] = ask
         log.info("approval asked", extra={"event": "approvals.asked", "kind": kind,
                                           "action": action.split(" ")[0]})
@@ -524,11 +530,15 @@ class Approvals:
                          if a.root and a.expires is None)
 
     def lapsed(self, root: str) -> str | None:
-        """ASK_LAPSED with the title of the request that waits under `root` (a run's
-        conversation), None when none does: a run's reason when its time limit ends it
-        meanwhile (schedules/runs.py)."""
+        """ASK_LAPSED for the request that waits under `root` (a run's conversation), with
+        the time it was asked in the app's zone; None when none does: a run's reason when
+        its time limit ends it meanwhile (schedules/runs.py)."""
         a = next((a for a in self.waiting.values() if a.root == root), None)
-        return ASK_LAPSED.format(title=a.title) if a is not None else None
+        if a is None:
+            return None
+        at = datetime.fromtimestamp(a.asked, zone(self.cfg))
+        return ASK_LAPSED.format(user=self.cfg.user, who=getattr(self.cfg, "name", "") or
+                                 "the agent", action=a.action, at=f"{at:%H:%M}")
 
     def _changed(self) -> None:
         if self.emit is not None:

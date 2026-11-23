@@ -819,11 +819,12 @@ class Scheduler:
                 _set(c, store, cfg, rid, state=state, finished_at=now(), reason=why)
             return out, r["conversation_id"], r["state"] == "running"
         out, cid, running = await store.write(fn)
+        # before the abort: what waits for the turn lands as it ends
+        if out is not None and state in DROPS:
+            await self._drop_timers(cid)
         abort = getattr(self.app.dispatcher, "abort_conversation", None)
         if cid and running and abort is not None:
             await abort(cid, stop)
-        if out is not None and state in DROPS:
-            await self._drop_timers(cid)
         log.info("run ended", extra={"event": "schedules.ended", "run": rid,
                                      "state": state, "why": why})
         self.wake()
@@ -930,12 +931,14 @@ class Scheduler:
         """What conversation `cid` and its sub-agents, at any depth, still had scheduled
         is cancelled: nothing a stopped, skipped or failed run set wakes its conversation
         again (a reminder a stopped Reflection set ran it for four hours the next
-        morning)."""
+        morning). So are the app's notices that have not landed in them yet (its
+        WRAP_UP notice)."""
         intercom = getattr(self.app, "intercom", None)
         if not cid or intercom is None:
             return
         for x in await self.app.store.read(lambda c: conversations.family(c, cid)):
             await intercom.cancel_scheduled(x)
+            await intercom.drop_notices(x)
 
     def _tell(self, rid: str) -> None:
         """The running run's work started or stopped waiting for a model: its `run.state`

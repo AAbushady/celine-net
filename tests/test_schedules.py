@@ -571,14 +571,15 @@ async def test_a_run_whose_limit_ends_while_a_request_waits_names_the_request(st
     await store.write(lambda c: add_run(c, "r1", "world", label="World news", slot=iso(clock.at),
                                         night="2026-10-09", state="running", conversation_id=cid))
     app.approvals = SimpleNamespace(lapsed=lambda root: ap.ASK_LAPSED.format(
-        title="Tink asks to open the vault.") if root == cid else None)
+        user="Sam", who="Tink", action="open the vault", at="01:40") if root == cid else None)
     sched.current = "r1"
     sched._clock, sched._over = HeldClock(timedelta(minutes=30), clock), "Ran over 30 minutes"
     clock.at += timedelta(minutes=31)
     await sched._watch()
     [row] = await _runs(store)
-    assert row["state"] == "failed" and row["error"] == \
-        "The time limit ran out before your answer. Tink asks to open the vault."
+    assert row["state"] == "failed" and row["error"] == (
+        "The time limit ran out before Sam answered whether Tink may open the vault, asked "
+        "at 01:40. Nothing was done, and nothing waits for an answer.")
 
 
 async def test_a_run_stopped_at_its_limit_names_the_sub_agents_it_cut_off(store, cfg):
@@ -641,7 +642,8 @@ async def test_a_run_is_told_to_wrap_up_once_before_its_limit(store, cfg):
 
     async def cancel_scheduled(cid):
         pass
-    app.intercom = SimpleNamespace(send=send, cancel_scheduled=cancel_scheduled)
+    app.intercom = SimpleNamespace(send=send, cancel_scheduled=cancel_scheduled,
+                                   drop_notices=cancel_scheduled)
     sched = Scheduler(app, clock)
     cid = await conversations.for_trigger(store, "run:r1", "World news")
     await store.write(lambda c: add_run(c, "r1", "world", slot=iso(clock.at),
@@ -660,6 +662,46 @@ async def test_a_run_is_told_to_wrap_up_once_before_its_limit(store, cfg):
     await sched._watch()
     [row] = await _runs(store)
     assert row["state"] == "failed" and row["error"] == "Stopped at its time limit of 60 minutes."
+
+
+async def test_a_wrap_up_still_waiting_for_the_turn_at_the_limit_never_lands(store, cfg):
+    """Bug 119: the run's turn sat in one call past its wrap-up notice and its limit. The
+    end cancels the notice before it stops the turn, whose end lets what waited land: no
+    turn after the run is told its limit is still ahead. Another's message still lands."""
+    from celine.intercom import deliver
+    from celine.schedules.runs import RunClock
+    cfg.schedules = {"world": _s("world")}
+    clock = Clock(datetime(2026, 10, 10, 2, tzinfo=UTC))
+    app = _app(store, cfg, FakeBackend(echo=True))
+
+    async def abort(cid, reason=None):      # its turn ends at the stop
+        await store.write(lambda c: c.execute("UPDATE turns SET state='aborted' WHERE id='t1'"))
+        await deliver.deliver_idle(store, cid)
+    app.dispatcher = SimpleNamespace(backend_factory=None, abort_conversation=abort)
+    sched = Scheduler(app, clock)
+    cid = await conversations.for_trigger(store, "run:r1", "World news")
+    await store.write(lambda c: add_run(c, "r1", "world", slot=iso(clock.at),
+                                        night="2026-10-10", state="running", conversation_id=cid))
+    await store.write(lambda c: c.execute(
+        "INSERT INTO turns(id, conversation_id, state, created_at) VALUES('t1', ?, 'tools', ?)",
+        (cid, iso(clock.at))))
+    sched.current = "r1"
+    sched._clock = RunClock(timedelta(minutes=60), clock, lambda: None)
+    sched._over = "Stopped at its time limit of 60 minutes."
+    clock.at += timedelta(minutes=51)
+    await sched._watch()
+    await app.intercom.send("user", f"agent:{cid}", "and the harbour?")
+    clock.at += timedelta(minutes=10)
+    await sched._watch()
+    [row] = await _runs(store)
+    assert row["state"] == "failed"
+    got = await store.read(lambda c: [tuple(r) for r in c.execute(
+        "SELECT i.from_addr, d.state, i.cancelled_at IS NOT NULL FROM intercom i "
+        "JOIN intercom_deliveries d ON d.intercom_id = i.id ORDER BY i.id")])
+    assert got == [("system:app", "cancelled", 1), ("user", "delivered", 0)]
+    said = await store.read(lambda c: [r[0] for r in c.execute(
+        "SELECT content FROM messages WHERE conversation_id=?", (cid,))])
+    assert said == ["and the harbour?"]
 
 
 async def test_the_next_run_hears_that_its_routines_last_run_did_not_finish(store, cfg):
