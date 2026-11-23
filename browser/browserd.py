@@ -48,7 +48,8 @@ returns facts; the app (server/celine/skills/browser.py) words them.
         wait for first, "shot"?: plain or marks, "screen"?: n, "save"?: a path under
         ~/Downloads for page, html or source (save_path)}
         -> view: the page as above, nothing done; page: {"markdown"}; html: {"html"};
-           source: {"source": the document as the server sent it} or {"binary": bytes};
+           source: {"source": the document as the server sent it, from the copy kept
+           for the page the tab has open (SOURCE_KEPT)} or {"binary": bytes};
            with "save" that text is written there instead: {"saved": "~/Downloads/...",
            "bytes"} (409 save_blocked: a link or a file in its way);
            shot: {"shot": a WxH PNG of the view in base64} with the page (marks: every
@@ -78,9 +79,10 @@ a field in a frame of another site, or a page still loading; nothing of it was t
 401 key; 404 no_tab (tabs); 409 busy, tabs_full
 (tabs), dialog (dialog: a step, or a look other than the view), id_gone (the page now),
 disabled, moving (the target did not hold still), covered (by: {"role", "name", "id"?}
-on top of the target), no_source, profile (the tab's own), taken (since: the user has
-the browser); 503 starting or down (reason), gone (the browser went away during the
-call); 504 no_answer (url, title: a command got no answer in COMMAND_WAIT seconds).
+on top of the target), no_source (no copy of the document as sent: a page not loaded
+since browserd attached, over SOURCE_KEPT, or not from the network), profile (the tab's
+own), taken (since: the user has the browser); 503 starting or down (reason), gone (the
+browser went away during the call); 504 no_answer (url, title: a command got no answer in COMMAND_WAIT seconds).
 
 Ids: e<n> names an element of the page, the same number for the same element as long
 as the page lives (snapshot.Ids). A navigation starts the numbering again.
@@ -168,6 +170,10 @@ LAUNCH_WAIT = 10                    # seconds for Brave's first CDP answer, twic
 COMMAND_WAIT = 10                   # seconds for one CDP command
 LOAD_WAIT = 10                      # seconds a navigation is waited for; then what is there.
                                     # With COMMAND_WAIT, a hung page still answers in 20 s
+# what the network keeps of each response on a tab, for a look at the source: Brave drops
+# it at the tab's next navigation, so this holds the open page's loads only
+SOURCE_KEPT = 16 << 20              # bytes of one response, the document's too
+SOURCE_KEPT_ALL = 32 << 20          # bytes of all of them; the oldest go first
 EFFECT_WAIT = 2                     # seconds a step waits at most for its effect
 POLL = 0.25                         # seconds between two looks for that effect
 SCROLLED = 0.5                      # seconds a scroll takes to land
@@ -253,6 +259,9 @@ class Tab:
         self.status: int | None = None      # the page's HTTP status
         self.error: str | None = None       # why the page did not load
         self.document: str | None = None    # the request id of the main frame's document
+        # the main frame's document now: its loader id, the request id its source is kept
+        # under (a page restored from the history has its old one, whose copy is dropped)
+        self.loader: str | None = None
         self.used = time.monotonic()        # its last call on it
         self.drafts: list[dict] = []        # {"url", "field", "text"}: what it typed
         self.last: tuple | None = None      # (url, lines) of its last outline here
@@ -313,7 +322,8 @@ def cdp(method: str, params: dict | None = None, session: str | None = None,
 def attach(target: str) -> str:
     session = cdp("Target.attachToTarget", {"targetId": target, "flatten": True})["sessionId"]
     cdp("Page.enable", session=session)
-    cdp("Network.enable", {"maxResourceBufferSize": 0, "maxTotalBufferSize": 0}, session)
+    cdp("Network.enable", {"maxResourceBufferSize": SOURCE_KEPT,
+                           "maxTotalBufferSize": SOURCE_KEPT_ALL}, session)
     # frames of other sites run in other processes: their pages come as targets of their own
     cdp("Target.setAutoAttach", {"autoAttach": True, "waitForDebuggerOnStart": False,
                                  "flatten": True, "filter": [{"type": "iframe", "exclude": False},
@@ -405,6 +415,7 @@ def on_event(method: str, p: dict, session: str | None) -> None:
             tab.ids.reset()                  # a new document: its elements, numbered anew
             tab.nodes = {}
             tab.navs += 1
+            tab.loader = p["frame"].get("loaderId")
         elif method == "Page.navigatedWithinDocument" and p["frameId"] == tab.target:
             tab.navs += 1
         elif method == "Network.requestWillBeSent" and p.get("type") == "Document" \
@@ -1086,16 +1097,18 @@ def run(tab: Tab, body: dict) -> dict:
 
 
 def source(tab: Tab) -> dict:
-    """The page's document as the server sent it: {"source": its text}, or {"binary":
-    its size in bytes} when it is not text."""
-    url = cdp("Target.getTargetInfo", {"targetId": tab.target})["targetInfo"]["url"]
+    """The page's document as the server sent it, from the network's copy (SOURCE_KEPT),
+    which a page the browser caches nowhere has too: {"source": its text}, or {"binary":
+    its size in bytes} when it is not text. 409 no_source: no copy of it."""
+    if tab.loader is None:
+        raise Problem(409, "no_source")
     try:
-        got = cdp("Page.getResourceContent", {"frameId": tab.target, "url": url}, tab.session)
+        got = cdp("Network.getResponseBody", {"requestId": tab.loader}, tab.session)
     except CdpError:
         raise Problem(409, "no_source") from None
     if not got["base64Encoded"]:
-        return {"source": got["content"]}
-    raw = base64.b64decode(got["content"])
+        return {"source": got["body"]}
+    raw = base64.b64decode(got["body"])
     try:
         return {"source": raw.decode("utf-8")}
     except UnicodeDecodeError:

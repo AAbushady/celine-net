@@ -1131,8 +1131,10 @@ class Browser:
                 "disabled": f"{target} is disabled: nothing was done.",
                 "moving": f"{target} kept moving for a second: nothing was done."}[code], tab)
         if code == "no_source":
-            return self._error(f"Tab {tab} has no source to show: the page is not loaded "
-                               f"from an address.", tab)
+            return self._error(f"Tab {tab} holds no copy of this page as the server sent it; "
+                               f"nothing was read or saved. The browser keeps one for the page "
+                               f"a tab loads, up to 16 MB, until the tab moves on: open the "
+                               f"address again with browser__open, then look.", tab)
         if code == "bad" and f.get("what") == "save":
             return self._error("Nothing was read or saved: save is a file name under "
                                "~/Downloads, up to three folders deep, like reddit/front.json "

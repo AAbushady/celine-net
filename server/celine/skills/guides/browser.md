@@ -184,7 +184,10 @@ browser__look changes nothing. Which one:
   read the part before and after; find="..." gives the part that has those words.
 - what="html": the page's HTML as it is now, shadow roots included, in parts.
 - what="source": the document as the server sent it, before any script ran, in parts:
-  a JSON answer reads byte for byte.
+  a JSON answer reads byte for byte. The browser keeps it for the page a tab loaded, up
+  to 16 MB; after the browser restarts, or after going back in the history, open the
+  address again first. page and html are the page as drawn, so a JSON answer comes there
+  wrapped at the window's width (page) or HTML-escaped (html); source gives its bytes.
 - save="reddit/front.json" with page, html or source: the whole of it goes into that
   file under ~/Downloads instead of into your result, which only says where and how many
   bytes. It is read with your logins, so a JSON answer that needs them (a subreddit's

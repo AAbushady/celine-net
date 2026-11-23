@@ -117,8 +117,9 @@ def test_a_look_saves_its_source_under_downloads_and_never_through_a_link(box, t
     monkeypatch.setattr(browserd, "DOWNLOADS", home / "Downloads")
     box.answers["Target.getTargetInfo"] = lambda p: {"targetInfo": {
         "url": "https://old.reddit.com/r/books/.json", "title": ""}}
-    box.answers["Page.getResourceContent"] = lambda p: {"base64Encoded": False,
-                                                        "content": '{"kind": "Listing"}'}
+    browserd.on_event("Page.frameNavigated", {"frame": {"id": "t1", "loaderId": "L1"}}, "s1")
+    box.answers["Network.getResponseBody"] = lambda p: {"base64Encoded": False,
+                                                        "body": '{"kind": "Listing"}'}
     got = browserd.run(box.tab, {"what": "source", "save": "reddit/books.json"})
     assert got["saved"] == "~/Downloads/reddit/books.json" and got["bytes"] == 19
     assert "source" not in got
@@ -128,7 +129,7 @@ def test_a_look_saves_its_source_under_downloads_and_never_through_a_link(box, t
         with pytest.raises(browserd.Problem) as e:
             browserd.run(box.tab, {"what": "source", "save": bad})
         assert e.value.code == "bad", bad
-        assert not any(m == "Page.getResourceContent" for m, _ in box.sent), bad
+        assert not any(m == "Network.getResponseBody" for m, _ in box.sent), bad
     (home / "elsewhere").mkdir()
     (home / "Downloads" / "out").symlink_to(home / "elsewhere")
     (home / "Downloads" / "f.json").symlink_to(home / "elsewhere" / "f.json")
@@ -138,6 +139,34 @@ def test_a_look_saves_its_source_under_downloads_and_never_through_a_link(box, t
             browserd.run(box.tab, {"what": "source", "save": name})
         assert e.value.code == "save_blocked", name
     assert list((home / "elsewhere").iterdir()) == []
+
+
+def test_the_source_is_the_networks_copy_of_the_document_the_tab_has_now(box):
+    """A tab keeps the network's copies (a page sent private or no-store is in no cache),
+    and its source is the copy under the main frame's loader id, the document now: none
+    before a navigation, and none when that copy is gone (a page back from the history)."""
+    [kept] = [p for m, p in box.sent if m == "Network.enable"]
+    assert kept["maxResourceBufferSize"] == browserd.SOURCE_KEPT > 0
+    box.answers["Target.getTargetInfo"] = lambda p: {"targetInfo": {
+        "url": "https://old.reddit.com/r/books/.json", "title": ""}}
+    with pytest.raises(browserd.Problem) as e:
+        browserd.run(box.tab, {"what": "source"})
+    assert e.value.code == "no_source"
+    assert not any(m == "Network.getResponseBody" for m, _ in box.sent)
+    on = browserd.on_event
+    on("Page.frameNavigated", {"frame": {"id": "other", "loaderId": "F1"}}, "s1")
+    on("Page.frameNavigated", {"frame": {"id": "t1", "loaderId": "L2"}}, "s1")
+    box.answers["Network.getResponseBody"] = lambda p: {
+        "base64Encoded": False, "body": f'{{"kind": "Listing", "under": "{p["requestId"]}"}}'}
+    got = browserd.run(box.tab, {"what": "source"})
+    assert got["source"] == '{"kind": "Listing", "under": "L2"}', "the main frame's, not a frame's"
+
+    def gone(p):
+        raise browserd.CdpError("No resource with given identifier found")
+    box.answers["Network.getResponseBody"] = gone
+    with pytest.raises(browserd.Problem) as e:
+        browserd.run(box.tab, {"what": "source", "save": "x.json"})
+    assert e.value.code == "no_source"
 
 
 def test_a_look_that_reads_the_page_under_a_dialog_is_refused(box):
