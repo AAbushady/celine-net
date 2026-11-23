@@ -181,6 +181,56 @@ async def test_a_load_counts_everything_it_holds_against_one_result(store, tmp_p
     assert "file" not in out.content
 
 
+class Tv:
+    """A skill with one small tool and a long guide."""
+    name = "tv"
+    description = "The TV."
+    guide = Guide("tv", description="The TV.", body="Pause before you look away. " * 200)
+
+    @tool()
+    async def watch(self, ctx, id: str) -> ToolResult:
+        """Watch a film by its id."""
+        return ToolResult("watched")
+
+
+async def test_a_skill_over_one_result_alone_leaves_out_its_notes_then_its_guide(store,
+                                                                                tmp_path):
+    """Bug 120: a skill named alone whose notes or guide do not fit one result still loads
+    its tools' parameters: without the notes, then without the guide too, each named with
+    the call that reads it. It is never told to load on its own what it loaded alone."""
+    from celine.backends import tokens
+    cfg = notes_cfg(tmp_path)
+    reg = Registry(cfg)
+    for s in (Notebook(), Tv()):
+        reg.add(s)
+    reg.add(Skills(reg, cfg))
+    (cfg.agent.notebook / "skills").mkdir(parents=True)
+    (cfg.agent.notebook / "skills" / "tv.md").write_text("A film I liked. " * 600)
+    meta = reg.skills["skills"]
+    cid = await conversations.create(store)
+    params = json.dumps(reg.tools["tv__watch"].as_wire()["function"], ensure_ascii=False)
+
+    async def load(room):
+        out = await meta.load(_ctx(store, cfg, cid, room=room), names=["tv"])
+        assert not out.is_error and out.display == {"skills": ["tv"], "tools": []}
+        assert out.content.endswith(params) and "on its own" not in out.content
+        assert room is None or tokens.estimate(out.content, "tool") <= room
+        return out.content
+    whole = await load(None)
+    assert "Pause before you look away." in whole and "A film I liked." in whole
+
+    noted = 'notebook__read(path="skills/tv.md") reads them.'
+    out = await load(tokens.estimate(whole, "tool") - 100)
+    assert "Pause before you look away." in out and "A film I liked." not in out
+    assert "Your notes about tv (skills/tv.md, about " in out and noted in out
+
+    out = await load(tokens.estimate("Pause before you look away. " * 200, "tool") // 2)
+    assert "Pause before you look away." not in out and "A film I liked." not in out
+    assert out.startswith("# tv\n\nIts guide (about ") and \
+        'did not fit in this result: skills__read_guide(name="tv") reads it.' in out
+    assert noted in out
+
+
 def _guided(cfg) -> Registry:
     reg = _registry(cfg)
     reg.skills["mac"].guide = Guide("mac", description="Her Mac.",

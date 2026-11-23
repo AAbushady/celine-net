@@ -1074,8 +1074,10 @@ the parameters of the tools named, or of every tool of a skill named, with that 
 guide, its fragment (a core skill's is in the system prompt already) and its note
 (`skills/<name>.md`), as its result: the system prompt and the tools stay the same bytes,
 so the model server's prompt cache holds, and the result ages like any other. A skill
-whose parameters take more than one result holds says so and names a tool to load by
-name. A skill loads when it calls `skills__load`, or with a call of one of its tools
+over one result even alone loads without its note, then without its guide too, each named
+with the call that reads it (`notebook__read`, `skills__read_guide`); one whose
+parameters take more than one result holds says so and names a tool to load by name.
+A skill loads when it calls `skills__load`, or with a call of one of its tools
 while its guide is not in what it reads (`meta.had`: no `skills__read_guide`, load or
 such call on the active path after the newest summary and the aging mark, read once per
 turn): that call's result brings the same load after it, under `[loaded with this

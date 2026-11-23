@@ -48,6 +48,13 @@ def read_skill_note(cfg, skill_name: str) -> str | None:
 
 LINE = 60          # tokens kept in a load for each name after the one it answers
 CALL_HEAD = "[loaded with this call]"   # over a load that came with a call (with_call)
+# what a skill's load says in place of a piece that did not fit one result (bug 120)
+NOTE_LEFT = ("Your notes about {skill} (skills/{skill}.md, about {n:,} tokens) did not fit "
+             "in this result: notebook__read(path=\"skills/{skill}.md\") reads them.")
+GUIDE_LEFT = ("Its guide (about {n:,} tokens) did not fit in this result: "
+              "skills__read_guide(name=\"{skill}\") reads it.")
+BY_NAME = ("The parameters of its tools take about {n:,} tokens, more than one result "
+           "holds ({room:,}): load the tools you need by name, such as {tool}.")
 
 
 def had(c, cid: str) -> set[str]:
@@ -150,8 +157,11 @@ class Skills:
         anything loaded). What it holds is counted as it goes, fragments, notes and
         parameters alike, against what one result holds (`ctx.max_output_tokens`, the
         estimate turns/tools._capped cuts by, so a load is never cut): a skill or a tool
-        past that room says so instead, and loads on its own; a skill over the room even
-        alone gives its part of the prompt and names a tool to load by name."""
+        past that room says so instead, and loads on its own. A skill over the room even
+        alone loads the first of these that fits: without its notes, then without its
+        guide too, each named with the call that reads it; then, when its tools'
+        parameters are what does not fit, the same without them, naming a tool to load
+        by name."""
         from ..backends import tokens
         from .gating import down_why, is_enabled, overrides_for, reason
         here = await self._here(ctx)
@@ -201,21 +211,27 @@ class Skills:
                 else:
                     line = full(name, cost(block))
             else:
-                part = await self._part(ctx, skill)
-                block = f"# {skill}\n\n{part}Its tools, with their parameters:\n{_schemas(on)}"
-                head = f"# {skill}\n\n{part}"
-                short = (f"{head}The parameters of its tools take about "
-                         f"{cost(_schemas(on)):,} tokens, more than one result holds "
-                         f"({room:,}): load the tools you need by name, such as "
-                         f"{on[0].wire_name}.")
+                guide, part, note = await self._pieces(ctx, skill)
+                params = _schemas(on)
+                no_note = NOTE_LEFT.format(skill=skill, n=cost(note)) + "\n\n" if note else ""
+                prose = [guide + part + note]
+                if note:
+                    prose.append(guide + part + no_note)
+                if guide:
+                    prose.append(GUIDE_LEFT.format(skill=skill, n=cost(guide)) + "\n\n" +
+                                 part + no_note)
+                ends = (f"Its tools, with their parameters:\n{params}",
+                        BY_NAME.format(n=cost(params), room=room, tool=on[0].wire_name))
+                block, *lesser = [f"# {skill}\n\n{p}{end}" for end in ends for p in prose]
+                fitting = next((x for x in lesser if fits(x)), None)
                 if fits(block):
                     skills.append(skill)
                     line = block
-                elif cost(block) <= room or not fits(short):
+                elif cost(block) <= room or fitting is None:
                     line = full(skill, cost(block))
                 else:
                     skills.append(skill)
-                    line = short
+                    line = fitting
             out.append(line)
             used += cost(line) + 1
             later -= 1
@@ -258,17 +274,16 @@ class Skills:
         text, skills, _, _ = await self.loaded(ctx, [skill])
         return head + text if skills else None
 
-    async def _part(self, ctx: ToolContext, skill: str) -> str:
+    async def _pieces(self, ctx: ToolContext, skill: str) -> tuple[str, str, str]:
         """A skill's guide, its own part of the prompt (a core skill's is in the system
-        prompt already) and its note, each followed by a blank line; empty without
-        any."""
-        out = [g] if (g := self._guide(skill)) else []
-        if skill not in CORE:
-            out += await self.registry.prompt_fragments(ctx, {skill})
-        if note := read_skill_note(self.cfg, skill):
-            out.append(f"Your notes about {skill} (from your notebook, "
-                       f"skills/{skill}.md):\n\n{note.strip()}")
-        return "".join(f"{x}\n\n" for x in out)
+        prompt already) and its note, as its load shows them, each followed by a blank
+        line; empty without one."""
+        guide = f"{g}\n\n" if (g := self._guide(skill)) else ""
+        part = "".join(f"{x}\n\n" for x in await self.registry.prompt_fragments(
+            ctx, {skill})) if skill not in CORE else ""
+        note = read_skill_note(self.cfg, skill)
+        return guide, part, (f"Your notes about {skill} (from your notebook, "
+                             f"skills/{skill}.md):\n\n{note.strip()}\n\n" if note else "")
 
 
 def _schemas(specs) -> str:
