@@ -179,7 +179,8 @@ async def test_a_job_whose_finish_raises_still_ends(store, cfg, monkeypatch):
         assert job["state"] == "failed" and "the page check broke" in job["result"], \
             "never an undead running row"
         [posted] = await _job_messages(store, cid)
-        assert "the page check broke" in posted["content"]
+        assert "The app failed with an error of its own on this call: RuntimeError: " \
+               "the page check broke" in posted["content"], "the app's error, not the call's"
         tg.cancel_scope.cancel()
 
 

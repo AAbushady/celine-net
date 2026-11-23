@@ -19,6 +19,7 @@ from ..intercom import deliver
 from ..plans import flow as plan_flow
 from . import context, loads, message_context, prompt, reply, waiting
 from ..backends import tokens
+from ..backends.llm import deadline_of, extend
 from . import store as turns
 from .compact import SummaryFailed, closing, stoppable
 from .tools import run_tool_calls
@@ -72,8 +73,9 @@ async def _run_turn(turn: dict, store: Store, cfg, backend, bus,
     last_step = float(cfg.r("last_step_seconds"))
 
     def time_left() -> float:
-        """Seconds of work left in this turn; the last step's room is not counted."""
-        return clock.deadline - last_step - anyio.current_time()
+        """Seconds of work left in this turn; the last step's room is not counted. While
+        a wait for a model stands its clock still, the seconds left when it began."""
+        return deadline_of(clock) - last_step - anyio.current_time()
 
     if turn.get("abort_requested"):
         token.cancel()
@@ -203,7 +205,7 @@ async def _run_turn(turn: dict, store: Store, cfg, backend, bus,
             elif time_left() <= 0:
                 wrap = ("wall_clock", _work_time(float(cfg.r("turn_wall_clock_seconds"))))
                 # that step gets the room of a last step, from now
-                clock.deadline = max(clock.deadline, anyio.current_time() + last_step)
+                extend(clock, anyio.current_time() + last_step)
             if wrap and reopen:              # a reply continued in place ends as it is
                 await turns.transition(store, tid, cid, "capped", reason=wrap[0],
                                        reason_code=wrap[0])

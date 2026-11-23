@@ -747,6 +747,28 @@ async def test_a_wait_for_a_model_stops_the_turns_clock_and_the_tools_limits():
     assert 100.0 <= turn.deadline < 101.0 and 50.0 <= tool.deadline < 51.0
 
 
+async def test_waits_that_end_out_of_order_stand_a_turns_clock_still_once(monkeypatch):
+    import math
+    from celine.backends import llm as llm_mod
+    now = [0.0]
+    monkeypatch.setattr(llm_mod, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    turn = SimpleNamespace(deadline=100.0)
+    model, gpu = llm_mod.paused(turn), llm_mod.paused(turn)
+    model.__enter__()                           # the turn waits for its model from 0 to 20
+    now[0] = 10.0
+    gpu.__enter__()                             # an image batch waits for the GPU from 10 to 30
+    assert llm_mod.deadline_of(turn) - now[0] == 100.0, "a call meanwhile sees its time left"
+    now[0] = 20.0
+    model.__exit__(None, None, None)
+    assert turn.deadline == math.inf and llm_mod.deadline_of(turn) - now[0] == 100.0
+    llm_mod.extend(turn, now[0] + 150.0)        # its last step's room, given while it stands
+    now[0] = 30.0
+    gpu.__exit__(None, None, None)
+    assert turn.deadline == 180.0, "150 s from when it stood still no more, never infinity"
+    llm_mod.extend(turn, 100.0)
+    assert turn.deadline == 180.0
+
+
 async def test_a_tool_is_not_timed_out_while_it_waits_for_a_slot():
     from celine.backends.llm import TOOL_CLOCKS, paused
     with anyio.move_on_after(0.05) as scope:

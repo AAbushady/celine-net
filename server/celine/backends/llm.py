@@ -199,23 +199,57 @@ class HeldClock:
         return self.limit - (self.deadline - (self._since if self.still else self.now()))
 
 
+class _Stood:
+    """A clock that stands still: the waits that hold it, its deadline when the first
+    began and when that was."""
+    __slots__ = ("clock", "waits", "was", "since")
+
+    def __init__(self, clock, since: float) -> None:
+        self.clock, self.waits, self.was, self.since = clock, 0, clock.deadline, since
+
+
+_STOOD: dict[int, _Stood] = {}      # by id(clock), while a wait holds it
+
+
+def deadline_of(clock) -> float:
+    """`clock`'s deadline; one that stands still, where it stands once its waits end now."""
+    s = _STOOD.get(id(clock))
+    return clock.deadline if s is None else s.was + time.monotonic() - s.since
+
+
+def extend(clock, to: float) -> None:
+    """`clock` ends at `to` at least; one that stands still, that much after its waits end."""
+    s = _STOOD.get(id(clock))
+    if s is None:
+        clock.deadline = max(clock.deadline, to)
+    else:
+        s.was = max(s.was, to - (time.monotonic() - s.since))
+
+
 @contextlib.contextmanager
 def paused(clock, run: HeldClock | None = None):
     """Time spent waiting for a model is not its work: while inside, `clock` (a turn's)
     and the running tools' limits do not run, and they end that much later after; a
-    run's clock (`run`) is held for the time (HeldClock)."""
+    run's clock (`run`) is held for the time (HeldClock). Waits that overlap stand a
+    clock still once: the first keeps its deadline, the last moves it on by the whole
+    time it stood still (bug 122: two that ended out of order left it at infinity)."""
     clocks = [c for c in (clock, *TOOL_CLOCKS.get()) if c is not None]
-    t0, was = time.monotonic(), [c.deadline for c in clocks]
     for c in clocks:
-        c.deadline = math.inf
+        if (s := _STOOD.get(id(c))) is None:
+            s = _STOOD[id(c)] = _Stood(c, time.monotonic())
+            c.deadline = math.inf
+        s.waits += 1
     if run is not None:
         run.hold()
     try:
         yield
     finally:
-        spent = time.monotonic() - t0
-        for c, d in zip(clocks, was):
-            c.deadline = d + spent
+        for c in clocks:
+            s = _STOOD[id(c)]
+            s.waits -= 1
+            if not s.waits:
+                del _STOOD[id(c)]
+                c.deadline = s.was + time.monotonic() - s.since
         if run is not None:
             run.release()
 

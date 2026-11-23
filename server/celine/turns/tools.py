@@ -12,7 +12,7 @@ from dataclasses import replace
 import anyio
 
 from .. import guard, metrics
-from ..errors import mask, mask_all
+from ..errors import crashed, mask, mask_all
 from ..guard import calls as bastet_calls, facts as guard_facts, mark
 from ..guard import page as guard_page, passes as guard_passes, sources
 from ..skills import CORE, META, ToolContext, ToolResult
@@ -680,8 +680,8 @@ async def _bounded(spec, ctx, args, limit, token, name, expired: str):
                     extra={"event": "tool.raised", "tool": name,
                            "error": type(e).__name__})
         # the app's own crash: its text is the app's, never outside text (received)
-        return "error", ToolResult(content=f"failed: {type(e).__name__}: {e}",
-                                   is_error=True, display={"raised": True}), None
+        return "error", ToolResult(content=crashed(e), is_error=True,
+                                   display={"raised": True}), None
 
     # a shutdown is not a Stop: work that finished is kept as it is
     if token.cancelled and not token.shutdown:

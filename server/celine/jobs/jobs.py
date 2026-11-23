@@ -7,6 +7,7 @@ from dataclasses import dataclass, field, replace
 import anyio
 
 from ..core.ids import new_id
+from ..errors import crashed
 from . import store as rows
 from ..skills import ToolResult
 
@@ -83,8 +84,7 @@ class Jobs:
                 log.warning("step raised", exc_info=True,
                             extra={"event": "job.raised", "job": handle.id,
                                    "error": type(e).__name__})
-                result = ToolResult(content=f"failed: {type(e).__name__}: {e}",
-                                    is_error=True)
+                result = ToolResult(content=crashed(e), is_error=True)
                 state = "failed"
 
         # an outside scope.cancel() unwinds at __exit__ instead of raising, so result stays unset
@@ -124,8 +124,7 @@ class Jobs:
                         extra={"event": "job.finish_failed", "job": handle.id},
                         exc_info=True)
             if not handle.finished:
-                handle.result = ToolResult(content=f"failed: {type(e).__name__}: {e}",
-                                           is_error=True)
+                handle.result = ToolResult(content=crashed(e), is_error=True)
                 handle.state = "failed"
                 try:
                     await self._post(handle, handle.result, "failed")

@@ -41,6 +41,7 @@ import threading
 import anyio
 
 from ..backends.base import BackendError, Done, ReasoningDelta, TextDelta, Usage
+from ..backends.llm import extend
 from ..config import ROOT
 from ..devices import devices
 from ..core.ids import now
@@ -214,8 +215,7 @@ class DroneBackend:
         brief, last = await store.read(lambda c: unsent(c, self.cid, row["agent_sent"]))
         minutes = float(self.services.cfg.r("sub_agents.cli_minutes"))
         if self.clock is not None:          # the drone's minutes are its own, not the turn's
-            self.clock.deadline = max(self.clock.deadline,
-                                      anyio.current_time() + minutes * 60 + 300)
+            extend(self.clock, anyio.current_time() + minutes * 60 + 300)
         ended = False
         session = row["agent_session"]
         try:

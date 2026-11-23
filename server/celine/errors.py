@@ -308,6 +308,12 @@ class ToolRefused(Exception):
     (shellbox.py) raise it for the app's pages too."""
 
 
+def crashed(e: BaseException) -> str:
+    """A tool call's result when the app's own code raised running it (bug 122: read as
+    the call's failure, a refused command)."""
+    return f"The app failed with an error of its own on this call: {type(e).__name__}: {e}"
+
+
 _HTTP_CODES = {400: "bad_request", 401: "unauthorized", 403: "forbidden", 404: "not_found",
                405: "method_not_allowed", 413: "too_large"}
 

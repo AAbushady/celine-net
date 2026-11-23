@@ -16,6 +16,7 @@ import anyio
 
 from .. import metrics
 from ..backends.base import BackendError, Done, TextDelta
+from ..backends.llm import extend
 from ..settings import CONVERSATION_MODELS, agent_models
 
 CLIS = ("opencode",)    # the one list; shellbox/agent.py and the guides match
@@ -64,8 +65,7 @@ class CliBackend:
         folder = f"agents/{term}"
         minutes = float(self.services.cfg.r("sub_agents.cli_minutes"))
         if self.clock is not None:          # the CLI's minutes are its own, not the turn's
-            self.clock.deadline = max(self.clock.deadline,
-                                      anyio.current_time() + minutes * 60 + 300)
+            extend(self.clock, anyio.current_time() + minutes * 60 + 300)
         try:
             await box_files.put(self.services.cfg, brief.encode(), f"{folder}/brief.md",
                                 transport=shell.transport)
