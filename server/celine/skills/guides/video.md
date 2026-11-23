@@ -56,10 +56,10 @@ can still mishear a name. When YouTube refuses a video's captions, the watch or 
 a stretch says "No captions: YouTube did not give them (...)"; the next watch or listen of
 that video asks again.
 
-YouTube sometimes stops the helper with its bot check. The helper then tries once more by
-itself, with the YouTube cookies of your own browser (only YouTube's, for that one download).
-When a watch still fails with it, open YouTube in your browser once and watch it again, or
-get the video in your box the shell guide's way.
+YouTube can stop the helper with its bot check. The helper then tries once more by itself,
+with the YouTube cookies of your own browser (only YouTube's, for that one download). When a
+watch still fails with it, the failure says whether your cookies were signed in to YouTube
+and what to do. A Plex film or a clip of your own does not meet the check.
 
 Plex: films and shows are on {{username}}'s Plex servers, shared with your own Plex account,
 downloads allowed. Link the account once with `video__link_plex`: open the link it gives in
