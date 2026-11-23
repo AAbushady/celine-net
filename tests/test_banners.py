@@ -165,6 +165,42 @@ async def test_his_answers_become_a_pass_an_allow_once_and_an_unfreeze(store, mo
     assert [t["text"] for t in got["thread"]] == ["Unfreeze", "Unfrozen. Celine continues."]
 
 
+async def test_words_on_an_ask_never_approve_it_and_can_deny_it(store, monkeypatch):
+    """Bug 121: "Denied only because... I'll approve" was read as allow once. Words read as
+    a yes or a pass leave the request waiting and Bastet says only Approve says yes; words
+    read as no deny it."""
+    from celine.guard.calls import gated as _gated
+    cfg = _cfg(confirm={"tools": ["notebook"]})
+    changed = anyio.Event()
+    approvals = Approvals(cfg, emit=lambda _ev: changed.set())
+    app = Services(cfg=cfg, store=store, approvals=approvals)
+    turn, mid = await _chat(store)
+    call = {"id": "k4", "name": "notebook__write", "message_id": mid, "read_only": False,
+            "args": {"path": "a.md", "text": "x"}}
+    monkeypatch.setattr(banners, "read", Reader(
+        {"grant": "once"}, {"grant": "pass", "rule": "confirm", "minutes": 30, "where": "here"},
+        {"grant": "keep"}))
+    v = await guard.check(turn, call, [], mode="on", judge=_never, store=store,
+                          ask=FakeAsk(0.0), cfg=cfg)
+    out = {}
+
+    async def run():
+        out["r"] = await _gated(v, turn, call, store, cfg, app)
+    async with anyio.create_task_group() as tg:
+        tg.start_soon(run)
+        await changed.wait()
+        for words in ("Denied only because your note came late. Send it again and I'll "
+                      "approve.", "fine for half an hour"):
+            got = await banners.answer(app, v.row, by=OWNER, text=words)
+            assert got["thread"][-1]["text"] == ("Only the Approve button says yes to this. "
+                                                 "It still waits for your answer.")
+            assert got["kind"] == "ask" and len(approvals.view()) == 1, "it still waits"
+        got = await banners.answer(app, v.row, by=OWNER, text="no, leave it")
+        assert got["thread"][-1]["text"] == "Denied. It does not run."
+    assert approvals.view() == [] and out["r"][0] == "gated"
+    assert await passes.listing(store) == [], "no pass made from words on an ask"
+
+
 async def test_approve_and_deny_on_an_ask_banner_answer_the_waiting_request(store):
     from celine.guard.calls import gated as _gated
     cfg = _cfg(confirm={"tools": ["notebook"]})

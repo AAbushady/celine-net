@@ -2,8 +2,9 @@
    after the message that made the call, as one compact row: its name and its line (the
    server's words, the rule in plain words), its "?" when it has answers, and the answers in reach:
    Unfreeze while its freeze holds, Allow once on a stop or a freeze, Approve and Deny while an ask
-   waits. Allow for 7 days and Reply (which opens a field in place) sit in the quiet group, shown on
-   hover, focus or a tap as a reply's action row is. Under it the thread: your answers and its
+   waits, the two alike so neither reads as chosen. Allow for 7 days and Reply (which opens a field
+   in place) sit in the quiet group, shown on hover, focus or a tap as a reply's action row is; an
+   ask has no quiet group. Under it the thread: your answers and its
    own. What an answer grants is the server's (guard/banners.py); the banner changes by the event
    guard.banner. */
 import { useState } from 'react'
@@ -46,15 +47,18 @@ export function GuardBanner({ banner: b, user }: { banner: Banner; user: string 
           )}
           {b.kind === 'ask' && <>
             <Button size="sm" loading={answer.busy} onClick={() => void answer.run({ button: 'approve' })}>Approve</Button>
-            <Button size="sm" variant="ghost" disabled={answer.busy} onClick={() => void answer.run({ button: 'deny' })}>Deny</Button>
+            <Button size="sm" disabled={answer.busy} onClick={() => void answer.run({ button: 'deny' })}>Deny</Button>
           </>}
-          {/* Allow for 7 days and Reply: on hover, focus or a tap, their room kept */}
-          <span className="guard-banner__quiet">
-            {b.actions.includes('pass') && (
-              <IconButton icon={ACTION_ICONS.pass} label={ACTION_WORDS.pass} size="sm" disabled={answer.busy} onClick={() => void answer.run({ button: 'pass' })} />
-            )}
-            <IconButton icon={CornerUpLeft} label="Reply" size="sm" onClick={() => setReplying(true)} />
-          </span>
+          {/* Allow for 7 days and Reply: on hover, focus or a tap, their room kept; an ask
+              has neither, so nothing hidden sits beside Deny (bug 121) */}
+          {b.kind !== 'ask' && (
+            <span className="guard-banner__quiet">
+              {b.actions.includes('pass') && (
+                <IconButton icon={ACTION_ICONS.pass} label={ACTION_WORDS.pass} size="sm" disabled={answer.busy} onClick={() => void answer.run({ button: 'pass' })} />
+              )}
+              <IconButton icon={CornerUpLeft} label="Reply" size="sm" onClick={() => setReplying(true)} />
+            </span>
+          )}
         </span>
       </div>
       {b.thread.length > 0 && (

@@ -11,7 +11,8 @@ session, guard/api.py) with a button or their own words. Their words go to the g
 role (`read`) that gives one grant; `answer` turns it into what it does: allow once (an
 ask waiting for them is approved, else the next identical call passes), a pass (Allow
 for 7 days: the banner's rule and piece, in its chat, for passes.MOST_MINUTES; their words: a
-rule for as long as they said), an unfreeze, keep (an ask waiting is denied). Bastet
+rule for as long as they said), an unfreeze, keep (an ask waiting is denied). Their words
+never approve an ask that waits: only its Approve button does, and Bastet says so. Bastet
 answers in the thread with one line from a template, and an allow once or a pass on a
 stop wakes the agent with Bastet's line (talk.to_agent), so it does the step again now.
 """
@@ -51,6 +52,7 @@ SAID = {
     "unfreeze": "Unfrozen. {{name}} continues.",
     "not_frozen": "{{name}} is not frozen.",
     "denied": "Denied. It does not run.",
+    "press": "Only the Approve button says yes to this. It still waits for your answer.",
     "keep_frozen": "Still frozen.",
     "keep_stopped": "Still stopped.",
     "keep": "Nothing changed.",
@@ -132,6 +134,15 @@ async def answer(app, rid: int, *, by, text: str | None = None,
     elif decided is None:
         text = " ".join((text or "").split())[:LONGEST]
         decided = grant(await read(app, text, banner), banner)
+        approvals = getattr(app, "approvals", None)
+        if banner["kind"] == "ask" and decided["grant"] in ("once", "pass") and \
+                approvals is not None and approvals.by_ref(banner["id"]) is not None:
+            # words never say yes to a request that waits: its Approve button does (bug
+            # 121: "Denied only because... I'll approve" was read as yes)
+            log.info("guard answered", extra={"event": "guard.answered", "grant": "words"})
+            return await decisions.add_to_thread(store, rid, [
+                {"by": "user", "text": text, "at": now()},
+                {"by": "guard", "text": cfg.substitute(SAID["press"]), "at": now()}])
     reply = await _apply(app, banner, decided, by)
     if (await freezes.frozen(store)) is not None and \
             decided["grant"] not in ("unfreeze", "keep") and banner["kind"] == "freeze":

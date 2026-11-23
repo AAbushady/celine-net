@@ -33,7 +33,7 @@ export function ApprovalCard({ ask, alone = false, onOpen }: {
         <p className="guard-banner__line">{ask.title} <Help text={ask.help} label="this request" /></p>
         <span className="guard-banner__actions">
           <Button size="sm" loading={answer.busy} onClick={() => void answer.run(true)}>Approve</Button>
-          <Button size="sm" variant="ghost" disabled={answer.busy} onClick={() => void answer.run(false)}>Deny</Button>
+          <Button size="sm" disabled={answer.busy} onClick={() => void answer.run(false)}>Deny</Button>
           {ask.detail && <Button size="sm" variant="ghost" onClick={() => setDetails(true)}>Details</Button>}
           {onOpen && ask.link && (
             <Button size="sm" variant="ghost" href={ask.link}
