@@ -372,7 +372,8 @@ async def test_a_vault_entry_is_typed_with_no_draft_and_no_shot(box, monkeypatch
 async def test_a_2fa_code_is_typed_into_its_field_only_on_its_entrys_site(
         box, monkeypatch, vault_app, store):
     """vault:<name>/code: the code of the moment, as plain text into a code field (no
-    password field), only while the tab shows a page of the entry's site."""
+    password field), only while the tab shows a page of the entry's site. It leaves no
+    draft, which a later result gave back as "Text you typed into" with the code."""
     from celine import vault as vault_mod
     ctx = ctx_for(store, await conversations.create(store))
     await vault_app.skill.set(ctx, name="example-shop", url="https://x")
@@ -392,6 +393,7 @@ async def test_a_2fa_code_is_typed_into_its_field_only_on_its_entrys_site(
     assert out.display["steps"][0]["step"] == "Typed vault:example-shop/code into e15"
     assert [p["text"] for m, p in box.sent if m == "Input.dispatchKeyEvent"
             and p.get("type") == "keyDown" and p.get("text")] == list("123456")
+    assert box.tab.drafts == []
     page.url = "https://elsewhere.example/login"
     out = await page.browser.act(ctx, steps=[{"do": "type", "target": "e15",
                                               "text": "vault:example-shop/code"}], tab="a")

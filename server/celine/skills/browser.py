@@ -518,7 +518,8 @@ class Browser:
         and browserd types it only into a page of one of them; that is its guard, no tap.
         A 2FA code goes into a code field, no password field, so it is plain text, sent
         only while tab `tab` shows a page of one of the entry's sites (the box's /status):
-        it holds for 30 seconds and is nothing without the password.
+        it holds for 30 seconds and is nothing without the password. It leaves no draft
+        either (browserd: code), which a later result would give back as typed.
         -> (the
         steps to send, the steps as it wrote them with each placeholder naming the
         entry it matched). VaultError or EntryError when one cannot be."""
@@ -535,7 +536,7 @@ class Browser:
                         raise EntryError(f"A 2FA code of {entry} goes only into a page of "
                                          f"{', '.join(sites)}, and tab {tab} shows "
                                          f"{page or 'no page'}.")
-                    step = {**step, "text": pw + m[3]}
+                    step = {**step, "text": pw + m[3], "code": True}
                 else:
                     step = {**step, "text": pw + m[3], "secret": True, "sites": sites}
             else:

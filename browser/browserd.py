@@ -22,7 +22,9 @@ returns facts; the app (server/celine/skills/browser.py) words them.
         click, hover (target: an id, e14, or a point of the view, x,y in px), type (text;
         target?: the field, its text replaced, or kept with mode append; a newline in the
         text presses Enter; secret: true, a vault entry the app filled in, the only text
-        a password field takes and typed only into one, leaves no draft and no shot), select (target: a select, text: the option), wait (text:
+        a password field takes and typed only into one, leaves no draft and no shot;
+        code: true, a vault entry's 2FA code the app filled in, leaves no draft), select
+        (target: a select, text: the option), wait (text:
         until those words are on the page, WAIT_MAX s), press (text: keys and chords
         separated by spaces: Enter, Control+a, Shift+Tab, x), scroll (text: down, up (a
         view's height), top, bottom or px, signed; target?: scrolls there or inside it),
@@ -870,7 +872,7 @@ def act(tab: Tab, step: dict, parents: dict, focus: str | None = None) -> tuple 
             for ch in text:
                 key_event(tab, "Enter" if ch == "\n" else ch)
                 time.sleep(0.03)
-        if not secret:
+        if not secret and not step.get("code"):
             draft(tab, field, text, mode)
     elif do == "select":
         choose(tab, target, text)
