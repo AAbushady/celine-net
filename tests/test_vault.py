@@ -219,6 +219,35 @@ async def test_a_bw_that_keeps_no_history_gets_the_old_one_by_hand(vault_app, st
     assert [h["password"] for h in item["passwordHistory"]] == [first]
 
 
+async def test_an_entry_the_user_just_changed_in_vaultwarden_is_changed_from_the_servers_copy(
+        vault_app, store):
+    from celine.vault import TOKEN
+    skill, bw = vault_app.skill, vault_app.bw
+    ctx = ctx_for(store)
+    await skill.set(ctx, name="example-forge", url="https://forge.example")
+    second = {"match": None, "uri": "https://account.forge.example"}
+
+    def user_adds_a_site() -> None:
+        # the user's change in Vaultwarden, a minute after the last sync: the local copy
+        # does not have it yet
+        [item] = bw.state()["items"]
+        bw.change(server={item["id"]: {**item, "login": {**item["login"], "uris": [
+            *item["login"]["uris"], second]}}})
+
+    user_adds_a_site()
+    out = await skill.set_code(ctx, name="example-forge", key="JBSWY3DPEHPK3PXP")
+    assert not out.is_error, out.content
+    user_adds_a_site()
+    out = await skill.rotate(ctx, name="example-forge")
+    assert not out.is_error, out.content
+    user_adds_a_site()
+    out = await skill.set_token(ctx, name="example-forge", token="forge_pat_" + "a1" * 20)
+    assert not out.is_error, out.content
+    [item] = bw.state()["items"]
+    assert item["login"]["uris"][-1] == second and item["login"]["totp"] == "JBSWY3DPEHPK3PXP"
+    assert [f["name"] for f in item["fields"]] == [TOKEN] and item["passwordHistory"]
+
+
 async def test_a_lost_session_locks_the_vault_until_the_user_unlocks(vault_app, store):
     """Nothing unlocks on its own: a session bw no longer takes means locked, and it is
     told; the user's unlock opens it again."""

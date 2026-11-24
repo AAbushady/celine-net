@@ -3,7 +3,10 @@ config server, login --apikey, unlock, lock, sync, list items --collectionid, li
 collections, get item, create item and edit item from the JSON file FAKE_BW, as the real
 one answers, and appends every command line it was given to FAKE_BW_LOG. An edit that
 changes the password keeps the old one first in the item's passwordHistory, as Bitwarden
-does. "odd" in the state: a create fails with that text, one the app has no sentence for."""
+does. "odd" in the state: a create fails with that text, one the app has no sentence for.
+"server" in the state: {item id: the item as the user changed it in Vaultwarden}, which the
+local copy gets at the next sync; until then an edit of that item is refused, as the real
+one refuses an edit from a copy older than the server's."""
 import base64
 import json
 import os
@@ -70,6 +73,8 @@ elif args == ["sync"]:
     unlocked()
     online()
     st["syncs"] += 1
+    newer = st.pop("server", None) or {}
+    st["items"] = [newer.get(i["id"], i) for i in st["items"]]
     print("Syncing complete.")
 elif args[:3] == ["list", "items", "--collectionid"]:
     unlocked()
@@ -97,6 +102,8 @@ elif args[:2] == ["edit", "item"]:
     unlocked()
     online()
     new = read_item()
+    if args[2] in (st.get("server") or {}):
+        fail("The client copy of this cipher is out of date. Resync the client and try again.")
     k = next(k for k, it in enumerate(st["items"]) if it["id"] == args[2])
     old = st["items"][k]["login"]["password"]
     if st["history"] and old != new["login"]["password"]:

@@ -7,7 +7,9 @@ the user types it in Settings, Vault, unlock() hands it to `bw unlock` once and 
 only the session key, in this process. A restart, a settings save or lock() leaves the
 vault locked until the user types it again; nothing here unlocks on its own. bw's own
 files are in var/vault/. bw reads a local copy of the vault, so a sync runs before a
-read when the last one is older than SYNC_EVERY seconds. A command that finds the
+read when the last one is older than SYNC_EVERY seconds, and always before a change of
+an entry (_current: bw refuses an edit made from a copy older than the server's, as
+after the user changed the entry in Vaultwarden). A command that finds the
 session gone leaves the vault locked; the status line says so. Secrets go to bw by
 environment or stdin, never on its command line.
 
@@ -371,8 +373,16 @@ class Vault:
 
     async def _fresh(self) -> None:
         if self.synced is None or time.monotonic() - self.synced > SYNC_EVERY:
-            await self._bw("sync")
-            self.synced = time.monotonic()
+            await self._sync()
+
+    async def _sync(self) -> None:
+        await self._bw("sync")
+        self.synced = time.monotonic()
+
+    async def _current(self, item_id: str) -> dict:
+        """The entry as the server has it now, to change: a sync first, whatever its age."""
+        await self._sync()
+        return json.loads(await self._bw("get", "item", item_id))
 
     async def _items(self) -> list[dict]:
         await self._fresh()
@@ -497,7 +507,7 @@ class Vault:
         """The entry's access token (`field` TOKEN) or read token (READ_TOKEN), a hidden
         field, replacing the one it had. -> the entry."""
         async def fn():
-            item = json.loads(await self._bw("get", "item", entry["id"]))
+            item = await self._current(entry["id"])
             item["fields"] = [f for f in item.get("fields") or () if f.get("name") != field] \
                 + [{"name": field, "value": token, "type": 1}]
             self._learn([item])
@@ -509,7 +519,7 @@ class Vault:
         """The entry's 2FA key, and its recovery codes when given (a hidden field,
         replacing the ones it had). -> the entry."""
         async def fn():
-            item = json.loads(await self._bw("get", "item", entry["id"]))
+            item = await self._current(entry["id"])
             if key:                                     # empty: the one it has stays
                 item["login"]["totp"] = key
             fields = [f for f in item.get("fields") or () if f.get("name") != RECOVERY]
@@ -527,7 +537,7 @@ class Vault:
         """A new password for the entry; the old one is the first of its own
         passwordHistory. -> the entry."""
         async def fn():
-            item = json.loads(await self._bw("get", "item", entry["id"]))
+            item = await self._current(entry["id"])
             old, pw = item["login"].get("password"), password()
             self._learn([{"login": {"password": pw}}])
             item["login"]["password"] = pw
