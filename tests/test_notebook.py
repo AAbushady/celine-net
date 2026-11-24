@@ -459,7 +459,17 @@ async def test_a_read_stops_after_to_line(store, cfg):
     await _note(nb, ctx)
     whole = (await nb.read(ctx, "opinions/food.md")).content.splitlines()
     part = (await nb.read(ctx, "opinions/food.md", from_line=2, to_line=3)).content.splitlines()
-    assert part == whole[1:3]
+    assert part[:2] == whole[1:3] and "[lines" not in "\n".join(whole)
+    # a part says what the whole note costs, so one line measures a note (a reader with no
+    # shell measured notes with reads that failed, 24 Nov)
+    size = re.fullmatch(r"\[lines 2 to 3 of (\d+), the whole note about (\d+) tokens\]",
+                        part[-1])
+    assert size and part[-2] == "" and int(size[1]) == len(whole) and int(size[2]) > 10
+    n, cost = size[1], size[2]
+    first = (await nb.read(ctx, "opinions/food.md", to_line=1)).content
+    assert first.endswith(f"[lines 1 to 1 of {n}, the whole note about {cost} tokens]")
+    out = await nb.read(ctx, "opinions/food.md", from_line=30)
+    assert out.is_error and out.content == f"opinions/food.md has {n} lines, about {cost} tokens."
     out = await nb.read(ctx, "opinions/food.md", from_line=3, to_line=2)
     assert out.is_error and out.content == "to_line (2) is above from_line (3)."
 

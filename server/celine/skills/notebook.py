@@ -325,7 +325,8 @@ class Notebook:
     ) -> ToolResult:
         """Read one note. Each line comes as `<n>:<hash>| <text>`. `n:hash` is the anchor
         for notebook__edit. Line 1, Last changed, comes plain: the app keeps it. A long
-        note comes in parts. You can read {{username}}'s notes too."""
+        note comes in parts. A part ends with what the whole note costs to read, in
+        tokens: to_line=1 measures a note. You can read {{username}}'s notes too."""
         try:
             p, path = self._place(path, await folder_of(ctx))
         except ToolRefused as e:
@@ -351,21 +352,29 @@ class Notebook:
         head += note_feelings.line(await note_feelings.of_note(ctx.store, text))
         lines = lines_of(text)[0]
         first = max(1, from_line)
+        from ..backends import tokens
+        # what reading it whole costs, so a part (to_line=1) measures a note (24 Nov: a
+        # reader with no shell measured notes by reads that failed)
+        whole = "\n".join(numbered(lines, 1, len(lines)))
+        size = f"about {tokens.estimate(whole, 'tool'):,} tokens"
         if lines and first > len(lines):
-            return ToolResult(content=f"{path} has {len(lines)} lines.", is_error=True)
+            return ToolResult(content=f"{path} has {len(lines)} lines, {size}.", is_error=True)
         if to_line is not None and to_line < first:
             return ToolResult(content=f"to_line ({to_line}) is above from_line ({first}).",
                               is_error=True)
         end = len(lines) if to_line is None else min(len(lines), to_line)
         body = "\n".join(numbered(lines, first, end))
+        cut, shown, total = body, 0, 0
         if ctx.max_output_tokens:
-            from ..backends import tokens
             cut, shown, total = tokens.cut_to(body, max(500, int(ctx.max_output_tokens) - 200))
-            if shown < total:
-                last = first + cut.count("\n")
-                rest = f", to_line={end}" if end < len(lines) else ""
-                body = (cut + f"\n\n[lines {first} to {last} of {len(lines)}. Next part: "
-                        f"notebook__read(path=\"{path}\", from_line={last + 1}{rest})]")
+        if shown < total:
+            last = first + cut.count("\n")
+            rest = f", to_line={end}" if end < len(lines) else ""
+            body = (cut + f"\n\n[lines {first} to {last} of {len(lines)}, the whole note "
+                    f"{size}. Next part: notebook__read(path=\"{path}\", "
+                    f"from_line={last + 1}{rest})]")
+        elif lines and (first > 1 or end < len(lines)):
+            body += f"\n\n[lines {first} to {end} of {len(lines)}, the whole note {size}]"
         if not lines:
             body = "(empty)"
         content = head + body
