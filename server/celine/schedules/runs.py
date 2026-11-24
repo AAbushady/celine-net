@@ -52,7 +52,7 @@ binds them so, `binding`, at every depth of sub-agents under the run). Its lines
 from final.md, note.md naming the note: the whole result, in full, nothing asked
 again; early.md asks for the note first, filled in as it goes, so a run cut at its time
 limit leaves in it how far it got), reviewer_first.md, asked.md, line.md, last_line.md,
-read_over.md, silent.md and talk_over.md for a reviewer. With a reviewer, the reviewer prompt (on
+read_over.md, silent.md, reviewer_own.md and talk_over.md for a reviewer. With a reviewer, the reviewer prompt (on
 the same role, with the read-only tools of READS) and it alternate up to `turns` lines, the
 reviewer may end sooner with END alone on its last line; then it is asked for its final answer.
 The reviewer reads before each line: up to Mentor reading steps (general `mentor_read_steps`)
@@ -61,7 +61,9 @@ than Mentor reading size (`mentor_read_tokens`; READ_SHARE of its model's window
 less); then read_over.md asks for its line, with no tools.
 Every step is logged with the provider that answered. A line that comes back empty is a
 failure of the Mentor role: its reads are dropped and the run's own model plays the mentor
-from there; an empty line from that model ends the talk, and silent.md tells the agent. The agent's
+from there, and reviewer_own.md, a quiet line before its first, tells the agent; an empty
+line from that model ends the talk, and silent.md tells the agent. Either is in the done
+run's `error` (TALK_OWN, TALK_SILENT), so Routines does not show it as a talk that went as set. The agent's
 final answer is the result. With `note` the app writes it to that notebook path; a note
 that is there already gets it appended under "## <date> <label>" (run_date). A note it
 wrote itself (a notebook__write or notebook__edit of that path that ended ok in the run)
@@ -166,6 +168,10 @@ WRAP_UP = timedelta(minutes=10)
 WRAP_UP_TEXT = ("The run's time limit is in {n} min, and at it the run stops with every "
                 "sub-agent still working. Wrap up now: deliver what you have, with what is "
                 "still open.")
+# a done run's `error` when its reviewer's talk did not go as set (bug 127: a run whose
+# mentor said nothing read as a finished session)
+TALK_SILENT = "The talk ended at line {n}: {who} answered nothing."
+TALK_OWN = "From line {n} on, {who}'s lines came from the run's own model: {who}'s model {why}."
 # a Retry routine's failed run runs again this long after it, the first, second and third time
 RUN_AGAIN = (timedelta(minutes=15), timedelta(hours=1), timedelta(hours=4))
 CATCH_UP_DAYS = 7
@@ -1164,10 +1170,12 @@ class Scheduler:
                 # its routine's last run, cut short: what its note may not say
                 if last := await store.read(lambda c: cut_short(c, cfg, s.name, rid)):
                     prompt += "\n\n" + prompts.fill(cfg, __file__, "last.md", **last)
+            talk: str | None = None      # what went wrong in its reviewer's talk
             if not fresh:
                 answer, final = await self._resume(cid)
             elif s.reviewer:
-                answer, final = await self._dialogue(rid, s, cid, prompt, day, res, note)
+                answer, final, talk = await self._dialogue(rid, s, cid, prompt, day, res,
+                                                           note)
             else:
                 answer, final = await self._turn(cid, "system:schedules", "\n\n".join(
                     [prompt, _say(cfg, "background.md", final=where)]), "trigger",
@@ -1189,6 +1197,8 @@ class Scheduler:
                          "and no answer after it.")
             else:
                 error = await self._write_note(cid, note, answer, s, day.isoformat())
+            if talk:
+                error = f"{talk} {error}" if error else talk
         except Exception as e:                   # noqa: BLE001 - every failure ends it
             error = str(e) or type(e).__name__
             why = FROZEN if getattr(e, "frozen", False) else \
@@ -1351,9 +1361,10 @@ class Scheduler:
     # -- a reviewer
 
     async def _dialogue(self, rid: str, s, cid: str, prompt: str, day: date,
-                        res: dict, note: str) -> tuple[str, bool]:
+                        res: dict, note: str) -> tuple[str, bool, str | None]:
         """The agent and the reviewer alternate (module docstring); -> its final answer
-        as `_said`. `note`: the run's notebook path, or ""."""
+        as `_said`, and what the run's `error` says of the talk (TALK_SILENT, TALK_OWN),
+        None when it went as set. `note`: the run's notebook path, or ""."""
         cfg = self.app.cfg
         who = s.reviewer.removesuffix(".md")
         sender = f"system:{who}"
@@ -1364,8 +1375,9 @@ class Scheduler:
             {"run": rid}))[0]}]
         base = "\n\n".join([fill(cfg, s.reviewer_prompt, day, res),
                             _say(cfg, "asked.md"), prompt])
-        line, tools = self._reviewer(cid, s), self._reviewer_tools()
-        silent = ""
+        switched: list[str] = []         # why the run's own model took the reviewer's part
+        line, tools = self._reviewer(cid, s, switched), self._reviewer_tools()
+        silent, talk, told = "", [], False
         for n in range(1, s.turns + 1):
             last = n == s.turns
             system = f"{base}\n\n" + (_say(cfg, "last_line.md") if last else
@@ -1375,12 +1387,20 @@ class Scheduler:
             closed = bool(END.search(said))
             ends = last or closed
             said = END.sub("", said).strip()
+            own = bool(switched) and not told
+            if own:
+                told = True
+                talk.append(TALK_OWN.format(n=n, who=who, why=switched[0]))
             if not said:
                 if n == 1 or not closed:
                     log.warning("reviewer said nothing", extra={
                         "event": "schedules.reviewer_silent", "conversation": cid, "line": n})
                     silent = _say(cfg, "silent.md", who=who, n=n) + "\n\n"
+                    talk.insert(0, TALK_SILENT.format(n=n, who=who))
                 break
+            if own:                          # she knows whose lines these are from here on
+                await self.app.intercom.send("system:schedules", f"agent:{cid}", _say(
+                    cfg, "reviewer_own.md", who=who, n=n, why=switched[0]), wake=False)
             history.append({"role": "assistant", "content": said})
             sent = await self.app.intercom.send(sender, f"agent:{cid}", said)
             await self._settle(cid)
@@ -1388,8 +1408,9 @@ class Scheduler:
                 lambda c: _answer(c, cid, sent["intercom_id"])) or "(no answer)"})
             if ends:
                 break
-        return await self._turn(cid, "system:schedules", silent + _say(
+        answer, final = await self._turn(cid, "system:schedules", silent + _say(
             cfg, "talk_over.md", who=who, final=final_words(note)), "trigger", {"run": rid})
+        return answer, final, " ".join(talk) or None
 
     async def _settle(self, cid: str) -> None:
         """Until its conversation is `finished`, looked at after every turn or job end;
@@ -1408,12 +1429,12 @@ class Scheduler:
         if state == "failed":
             raise RunFailed(reason or "The turn failed", code=code)
 
-    def _reviewer(self, cid: str, s):
+    def _reviewer(self, cid: str, s, switched: list[str] | None = None):
         """The reviewer of one dialogue: `await line(system, history, tools, steps)` says
         its next line (`_line`). On the Mentor role, once every one of its models failed
         or one answered nothing, the run's own model plays the mentor for the rest of the
         dialogue, without what the mentor read (its window can be smaller): it reads
-        again."""
+        again. `switched` gets why, when that happens."""
         on: dict[str, object] = {"backend": self._reviewer_backend(cid, s),
                                  "mentor": self._on_mentor()}
 
@@ -1422,13 +1443,15 @@ class Scheduler:
                 said = await self._line(on["backend"], cid, system, history, tools, steps)
                 if said or not on["mentor"]:
                     return said
-                why = "it answered nothing"
+                why = "answered nothing"
             except BackendError as e:
                 if not on["mentor"]:
                     raise
-                why = str(e)
+                why = f"failed: {str(e).rstrip('.')}"
             log.warning("mentor fell back", extra={
                 "event": "schedules.mentor_fallback", "conversation": cid, "error": why})
+            if switched is not None:
+                switched.append(why)
             history[:] = [m for m in history if m["role"] != "tool" and not m.get("tool_calls")]
             on.update(backend=self._reviewer_backend(cid, s, own=True), mentor=False)
             return await self._line(on["backend"], cid, system, history, tools, steps)

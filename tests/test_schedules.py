@@ -911,6 +911,47 @@ async def test_a_reviewer_that_answers_nothing_ends_the_talk_and_the_agent_is_to
     assert "system:mentor" not in [w for w, _ in said]
     assert said[-2][1].startswith("The talk ended at line 1: mentor answered nothing.\n\n"
                                   "The talk with mentor is over.")
+    [row] = await _runs(store)
+    assert row["state"] == "done" and row["result"] == "The entry.\nThe end."
+    assert row["error"] == "The talk ended at line 1: mentor answered nothing.", \
+        "Routines shows it, not a talk that went as set (bug 127)"
+
+
+async def test_when_its_own_model_plays_the_mentor_the_agent_is_told_from_which_line(store, cfg):
+    """A line from the run's own model came under the mentor's name, so she could not
+    know whose it was (bug 127)."""
+    cfg.schedules = {"reflection": _s("reflection", "0 5 * * *", "Session about {{day_before}}.",
+                                      label="Reflection", reviewer="mentor.md",
+                                      reviewer_prompt="You are the mentor.", turns=2)}
+    cfg.settings.roles = {**cfg.settings.roles, "mentor": {"chain": ["or/strong"]}}
+
+    class Blank(Session):
+        """The Mentor model answers nothing once; the run's own model plays it after."""
+        blank = True
+
+        async def stream(self, messages, tools, body=None):
+            if self.blank and messages[0]["content"].startswith("You are the mentor"):
+                self.blank = False
+                yield Done(reason="stop")
+                return
+            async for ev in super().stream(messages, tools, body):
+                yield ev
+    backend = Blank()
+    async with _scheduler(store, cfg, _app(store, cfg, backend), backend,
+                          Clock(datetime(2026, 10, 10, 5, tzinfo=UTC))) as sched:
+        run = await sched.run_now("reflection")
+        await sched.tick()
+        await until(lambda: _state(store, run["id"], "done"))
+    [row] = await _runs(store)
+    said = [((m["intercom"] or {}).get("from") or m["role"], m["content"])
+            for m in (await view.snapshot(store, row["conversation_id"]))["messages"]
+            if m["role"] in ("user", "assistant") and m["content"]]
+    own = "From line 1 on, mentor's lines come from your own model: mentor's model answered nothing."
+    at = said.index(("system:schedules", own))
+    assert said[at + 1] == ("system:mentor", "Question 1."), "told before its first line"
+    assert [t for w, t in said if w == "system:mentor"] == ["Question 1.", "Question 2."]
+    assert row["error"] == ("From line 1 on, mentor's lines came from the run's own model: "
+                            "mentor's model answered nothing.")
 
 
 async def test_a_run_is_over_though_it_timed_a_message_to_itself_for_another_day(store):

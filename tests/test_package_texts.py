@@ -29,6 +29,7 @@ FILLS = {
     "schedules/talk_over.md": {"who": "mentor", "final": "Your answer is the result."},
     "schedules/line.md": {"n": 1, "turns": 8},
     "schedules/silent.md": {"who": "mentor", "n": 1},
+    "schedules/reviewer_own.md": {"who": "mentor", "n": 1, "why": "answered nothing"},
 }
 
 

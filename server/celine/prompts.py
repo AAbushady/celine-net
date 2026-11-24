@@ -79,6 +79,8 @@ APP: dict[str, tuple[str, str]] = {
                             "line once its reading for that line is used up."),
     "schedules.silent": ("The reviewer answered nothing", "Tells a routine run that the "
                          "reviewer answered nothing, before it asks for the final answer."),
+    "schedules.reviewer_own": ("The run's own model as the reviewer", "Tells a routine run "
+                               "from which line its own model speaks for the reviewer."),
     "skills.mind_appraisal": ("Mood", "Reads one exchange and names how it made {{name}} "
                                       "feel."),
     "skills.mind_shadow": ("Mood in shadow", "Reads one stretch of {{name}}'s own work or "
