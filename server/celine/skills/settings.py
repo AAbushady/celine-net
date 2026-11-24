@@ -74,7 +74,8 @@ def _check(cfg, section: str) -> Callable[[Any], None]:
     return check
 
 
-def _form_fields(fields: list[dict], values: dict, states: dict) -> list[dict]:
+def _form_fields(fields: list[dict], values: dict, states: dict,
+                 saved: dict) -> list[dict]:
     out = []
     for f in fields:
         if f["type"] == "copy" or "filled" in f:
@@ -82,8 +83,17 @@ def _form_fields(fields: list[dict], values: dict, states: dict) -> list[dict]:
         if f["type"] == "secret":
             out.append({**f, "state": states.get(f["key"], {}).get("state", "not set")})
         else:
-            out.append({**f, "value": values.get(f["key"], f.get("default"))})
+            out.append({**f, "value": values.get(f["key"], f.get("default")),
+                        "source": _source(f["key"] in saved)})
     return out
+
+
+def _source(saved: bool, unsaved: str = "default") -> str:
+    """Where a field's value comes from: "saved", else what fills a field nobody saved
+    (its default, a provider's address, the compose's environment). A value nobody saved
+    reads like a choice without it (#128: a Cloud switch the address set read as the
+    user's)."""
+    return "saved" if saved else unsaved
 
 
 async def _its_own(ctx: ToolContext) -> bool:
@@ -132,13 +142,15 @@ def target_of(app, tid: str) -> Target | str:
     if tid == "general":
         fields = general_mod.fields()
         values = {f["key"]: general_mod.value(s.general, f["key"]) for f in fields}
-        return Target(tid, "General", version(s.general), _form_fields(fields, values, {}),
+        return Target(tid, "General", version(s.general),
+                      _form_fields(fields, values, {}, s.general),
                       _saved_merge(s.general), _check(cfg, "general"),
                       lambda a, new, _, v: saves.general(a, new, v))
     if tid == "features":
         now = features_mod.effective(s.features)
         fields = [{"key": f.id, "label": f.label, "type": "bool", "help": f.about,
-                   "value": now[f.id]} for f in features_mod.catalog()]
+                   "value": now[f.id], "source": _source(f.id in (s.features or {}))}
+                  for f in features_mod.catalog()]
 
         async def save_features(a, new, _, v):
             return (await saves.features(a, new, False, v))[0]
@@ -163,9 +175,10 @@ def target_of(app, tid: str) -> Target | str:
         from ..settings import views
         fields = []
         for sk in views.tools(app)["skills"]:
-            fields.append({"key": sk["name"], "label": sk["label"], "value": sk["default"]})
-            fields += [{"key": t["wire_name"], "label": t["label"], "value": t["default"]}
-                       for t in sk["tools"]]
+            fields.append({"key": sk["name"], "label": sk["label"], "value": sk["default"],
+                           "source": _source(sk["set_in_settings"])})
+            fields += [{"key": t["wire_name"], "label": t["label"], "value": t["default"],
+                        "source": _source(t["set_in_settings"])} for t in sk["tools"]]
         for f in fields:
             f.update(type="choice", choices=[["on", "On"], ["off", "Off"]])
 
@@ -180,6 +193,7 @@ def target_of(app, tid: str) -> Target | str:
         fields = [{**services_mod.FIELDS[sid][0], "key": sid,
                    "label": features_mod.get("web" if sid == "searxng" else sid).label,
                    "value": services_mod.shown(s.services, sid),
+                   "source": services_mod.view(s.services, sid)["source"],
                    "default": services_mod.shown({}, sid)}       # what null leaves
                   for sid in services_mod.IDS]
 
@@ -193,7 +207,7 @@ def target_of(app, tid: str) -> Target | str:
         values = {f["key"]: mail_mod.value(s.email, f["key"]) for f in mail_mod.FIELDS}
         fields = _form_fields([*mail_mod.FIELDS, {"key": "password", "label": "Password",
                                                   "type": "secret"}], values,
-                              {"password": secrets_mod.state(root, mail_mod.SECRET)})
+                              {"password": secrets_mod.state(root, mail_mod.SECRET)}, s.email)
         return Target(tid, "Email", version(s.email), fields, _saved_merge(s.email),
                       _check(cfg, "email"),
                       lambda a, new, sec, v: saves.email(
@@ -205,7 +219,7 @@ def target_of(app, tid: str) -> Target | str:
                                                    "label": "Client secret",
                                                    "type": "secret"}], values,
                               {"client_secret": secrets_mod.state(
-                                  root, vault_mod.CLIENT_SECRET)})
+                                  root, vault_mod.CLIENT_SECRET)}, s.vault)
         return Target(tid, "Vault", version(s.vault), fields, _saved_merge(s.vault),
                       _check(cfg, "vault"),
                       lambda a, new, sec, v: saves.vault(
@@ -231,7 +245,8 @@ def target_of(app, tid: str) -> Target | str:
         fields[0].update(type="choice", choices=[[k, k] for k in kinds.KINDS])
         # the switch as it stands (agent_models.provider_cloud); null puts it back to the address's
         next(f for f in fields if f["key"] == "cloud").update(
-            type="bool", value=agent_models.provider_cloud(p) if p else None)
+            type="bool", value=agent_models.provider_cloud(p) if p else None,
+            source=_source(isinstance(p.get("cloud"), bool), "address"))
         fields.append({"key": "key", "label": "Key", "type": "secret",
                        **({"state": secrets_mod.state(root, pid)["state"]} if p else
                           {"state": "not set"})})
@@ -261,7 +276,8 @@ def target_of(app, tid: str) -> Target | str:
     if kind == "forms" and (pl := plugins.get(rest)) is not None and pl.form is not None:
         saved = s.plugins.get(pl.id, {})
         fields = _form_fields(pl.form["fields"], form.values(pl.form["fields"], saved),
-                              form.secret_states(pl.id, pl.form["fields"], s.secrets_root))
+                              form.secret_states(pl.id, pl.form["fields"], s.secrets_root),
+                              saved)
         return Target(tid, pl.manifest["label"], version(saves.form_version(s, pl)), fields,
                       _saved_merge(saved), _check(cfg, pl.id),
                       lambda a, new, sec, v: saves.plugin_form(a, pl, new, sec, v),
@@ -404,7 +420,9 @@ class Settings:
         """Read the settings {{username}} sees in Settings, as data. With no target: the
         targets, each with its label and version. With a target: its fields, each with
         its key, label, type, allowed values (choices, min, max), default and current
-        value; a secret only as its state, set or not set. Example:
+        value, and where that value comes from (source): "saved" when someone saved it,
+        else what fills it ("default", "environment", or "address" for a provider's
+        Cloud); a secret only as its state, set or not set. Example:
         settings__read(target="general"). Returns: JSON."""
         if not target.strip():
             out = []

@@ -369,3 +369,34 @@ async def test_a_providers_card_shows_its_cloud_switch_when_it_changes(app):
     got = await sk.propose(ctx, target="providers.lan", changes={"cloud": None}, why="w")
     assert yes.facts[-1] == [("Cloud", "Off \u2192 On")], "back to what the address says"
     assert "cloud" not in app.cfg.settings.providers["lan"]
+
+
+async def test_a_value_nobody_saved_says_where_it_comes_from(app):
+    """#128: a provider's Cloud switch that only its address set read as a saved choice, and
+    the agent told the user he had set it."""
+    sk = _skill(app)
+    ctx = await _ctx(app)
+
+    async def read(target):
+        got = json.loads((await sk.read(ctx, target=target)).content)
+        return {f["key"]: f.get("source") for f in got["fields"]}
+    assert "turn_wall_clock_seconds" not in app.cfg.settings.general
+    assert (await read("general"))["turn_wall_clock_seconds"] == "default"
+    got, _ = await _answer(app, sk.propose(
+        ctx, target="general", changes={"turn_wall_clock_seconds": 3600}, why="w"), True)
+    assert not got.is_error, got.content
+    assert (await read("general"))["turn_wall_clock_seconds"] == "saved"
+
+    assert "cloud" not in app.cfg.settings.providers["lan"]
+    sources = await read("providers.lan")
+    assert sources["cloud"] == "address" and sources["key"] is None, "a secret has its state"
+
+    class Yes:
+        async def ask(self, kind, conversation, action, **k):
+            return None
+    app.approvals = Yes()
+    got = await sk.propose(ctx, target="providers.lan", changes={"cloud": True}, why="w")
+    assert not got.is_error, got.content
+    assert (await read("providers.lan"))["cloud"] == "saved"
+    assert {s for s in (await read("features")).values()} <= {"saved", "default"}
+    assert {s for s in (await read("tools")).values()} == {"default"}
