@@ -95,10 +95,17 @@ def _check_in(text: str | None) -> int | None:
     return minutes
 
 
-async def _conversation_exists(store, cid: str | None) -> None:
-    if cid and await store.read(lambda c: c.execute(
-            "SELECT 1 FROM conversations WHERE id=?", (cid,)).fetchone()) is None:
-        raise NotFound("chat")
+async def _report_to(store, addr: str | None) -> str | None:
+    """The conversation a mission reports to, from what names it (addresses.py
+    conversation_of: an id, or run:<id> for a Routine's run, the address it is told it
+    has); None for none."""
+    if not (addr or "").strip():
+        return None
+    from ..intercom.addresses import conversation_of
+    try:
+        return await store.read(lambda c: conversation_of(c, addr or ""))
+    except ValueError as e:
+        raise CelineError("bad_request", f"report_to: {e}.", 400) from None
 
 
 async def _mission(store, cid: str) -> dict:
@@ -138,8 +145,7 @@ async def start(services, body: MissionIn, by: str | None = None) -> str:
     brief = body.brief.strip()
     if not brief:
         raise CelineError("bad_request", "Instructions are required.", 400)
-    await _conversation_exists(store, body.report_to)
-    report_to = body.report_to or None
+    report_to = await _report_to(store, body.report_to)
     if report_to is None and by and await store.read(lambda c: c.execute(
             "SELECT 1 FROM conversations WHERE id=? AND kind='chat' AND agent_of IS NULL",
             (by,)).fetchone()) is not None:
@@ -239,8 +245,7 @@ async def edit_mission(store: TheStore, cfg: TheConfig, services: TheServices, c
         if key == "name" and not value:
             continue
         if key == "report_to":
-            value = value or None
-            await _conversation_exists(store, value)
+            value = await _report_to(store, value)
         if value != row[key]:
             changes[key] = value
     if "steps" in given:

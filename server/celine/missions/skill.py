@@ -311,9 +311,10 @@ class Missions:
                                         '"08:00".'] = None,
         check_in: Annotated[str | None, 'How often a line on where it stands goes where it '
                                         'reports, like "30 min".'] = None,
-        report_to: Annotated[str | None, "The conversation id it reports in; without one "
-                                         "the chat you start it from, and started "
-                                         "elsewhere its reports go to {{username}}."] = None,
+        report_to: Annotated[str | None, "Where it reports: a conversation id, or run:<id> "
+                                         "for a Routine's run; without one the chat you "
+                                         "start it from, and started elsewhere its reports "
+                                         "go to {{username}}."] = None,
     ) -> ToolResult:
         """Start a mission: it works on the brief in a conversation of its own, with its
         own plan and sub-agents, until it is done.

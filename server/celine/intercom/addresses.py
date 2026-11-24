@@ -120,6 +120,24 @@ def _run(c: sqlite3.Connection, addr: str) -> str | None:
     return r[0]
 
 
+def conversation_of(c: sqlite3.Connection, addr: str) -> str:
+    """The one conversation `addr` names: its id (whole, or SHORT characters or more),
+    `agent:<id>`, `run:<id>` or a run's bare id (its run's conversation), or
+    `routine:<name>`. What a mission reports to (missions/api.py start): the address a
+    run is told it has is `run:<id>`. ValueError: it names none."""
+    addr = addr.strip()
+    if addr.startswith(("run:", "routine:")):
+        return _run(c, addr)
+    key = addr.removeprefix("agent:")
+    if _conversation(c, key) is not None:
+        return key
+    if (run := c.execute("SELECT conversation_id FROM runs WHERE id=?", (key,)).fetchone()):
+        return _run(c, f"run:{key}") if run[0] is None else run[0]
+    if (cid := _by_prefix(c, key)) is not None:
+        return cid
+    raise ValueError(f"{addr!r} is no conversation, run:<id> or routine:<name>")
+
+
 def resolve(c: sqlite3.Connection, to: str, sender: str,
             store=None) -> tuple[str, list[tuple[str, str | None]]]:
     """-> (`to` as stored, [(recipient address, conversation id or None)]), in the

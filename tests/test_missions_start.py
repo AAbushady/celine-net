@@ -69,6 +69,28 @@ async def test_a_mission_reports_in_the_chat_it_was_started_from(store):
                     ("user", "Mission Shelves 1 done: Nine shelves, two of them loose.")]
 
 
+async def test_a_mission_reports_to_a_routine_run_by_the_address_the_run_is_told(store):
+    """A run is told its address is run:<id>; a mission started from it with that, or with
+    the run's id, refused "The chat does not exist." and its report went to the user."""
+    from runs_fixtures import add_run
+    cfg = load()
+    skill = _skill(store, cfg)
+    run = await conversations.create(store, "Reflection", kind="background")
+    await store.write(lambda c: add_run(c, "aeb951f7", "reflection", conversation_id=run,
+                                        state="running"))
+    ctx = ToolContext(run, "t", "k", store, cfg, None)
+    for i, to in enumerate(("run:aeb951f7", "aeb951f7", f"agent:{run}")):
+        out = await skill.start(ctx, brief="Read the failed calls.", name=f"Reader {i}",
+                                report_to=to)
+        assert not out.is_error, out.content
+        assert (await missions.get(store, out.display["mission"]))["report_to"] == run
+    out = await skill.start(ctx, brief="Read the failed calls.", report_to="run:nope")
+    assert out.is_error and out.content == "report_to: there is no run 'nope'."
+    out = await skill.start(ctx, brief="Read the failed calls.", report_to="ffffffffffff")
+    assert out.is_error and out.content == \
+        "report_to: 'ffffffffffff' is no conversation, run:<id> or routine:<name>."
+
+
 async def test_start_is_offered_everywhere_but_in_a_sub_agent(store):
     skill = _skill(store, load())
     chat = await conversations.create(store, "Plans")
