@@ -1,7 +1,9 @@
 """One turn, start to finish: stream, run tools, stream again, until it stops."""
 from __future__ import annotations
 
+import json
 import logging
+import re
 import time
 
 from ..conversations import tree
@@ -12,6 +14,7 @@ import anyio
 
 from .. import affect, prompts
 from ..core.store import Store
+from .. import errors
 from ..errors import mask
 from ..skills import tool_rows
 from ..skills.gating import overrides_for
@@ -258,7 +261,7 @@ async def _run_turn(turn: dict, store: Store, cfg, backend, bus,
         # an empty reply to the limit's line ends the turn at its limit, no failure
         out = await _stream_one(store, cid, tid, parent, backend, step, step_tools,
                                 token, iteration, reopen=reopen, quiet=quiet,
-                                said=said or wrap is not None)
+                                said=said or wrap is not None, secret=_secret_args(registry))
         reopen, reopen_tail = None, []
         if isinstance(out, _Overflow) and emergency:
             # still too long after the emergency pass: nothing is left to shorten
@@ -297,10 +300,11 @@ async def _run_turn(turn: dict, store: Store, cfg, backend, bus,
             return
         was_said, said = said, said or bool(text.strip())
         # a known secret in its arguments (a key, a vault password) is masked before the
-        # call is stored or read (errors.mask); what it wrote stays in memory as `held`,
-        # for a vault tool that takes it (turns/tools.py refuses the call anywhere else)
+        # call is stored or read (errors.mask), and so is a secret a vault tool takes
+        # (`_stored`); what it wrote stays in memory as `held`, for a vault tool that
+        # takes it (turns/tools.py refuses the call anywhere else)
         written = {c["id"]: c["arguments"] for c in calls}
-        calls = [{**c, "arguments": mask(c["arguments"])} for c in calls]
+        calls = [{**c, "arguments": _stored(c, registry)} for c in calls]
         held = {c["id"]: written[c["id"]] for c in calls if c["arguments"] != written[c["id"]]}
         parent = mid
         await _record_usage(store, cid, tid, iteration, backend, counter, estimate, done,
@@ -506,6 +510,47 @@ async def _verify_citations(store, cfg, cid, mid, text, thinking, messages, kbs,
     return final
 
 
+def _secret_args(registry) -> dict[str, tuple[str, ...]]:
+    """{tool: its arguments that take a secret} (ToolSpec.secrets)."""
+    if registry is None:
+        return {}
+    return {name: spec.secrets for name, spec in registry.tools.items() if spec.secrets}
+
+
+def _hidden(arguments: str, names: tuple[str, ...]) -> str:
+    """The JSON arguments, whole or half-written, with the value of each of `names` as
+    ****: a vault tool's new token or 2FA key, which no known secret masks while it is
+    still being written (`_learn` makes it one once the reply is complete)."""
+    if not names:
+        return arguments
+    rx = re.compile(r'("(?:%s)"\s*:\s*")((?:[^"\\]|\\.)*)' % "|".join(map(re.escape, names)))
+    return rx.sub(lambda m: m.group(1) + ("****" if m.group(2) else ""), arguments)
+
+
+def _learn(acc: dict[int, dict], secret: dict[str, tuple[str, ...]] | None) -> None:
+    """The secrets the calls of a reply give a vault tool, known from here on
+    (errors.learn): the reply's text and thinking, its raw answer and its calls are stored
+    after this, each without them."""
+    found = []
+    for slot in acc.values():
+        names = (secret or {}).get(slot["name"] or "", ())
+        try:
+            args = json.loads(slot["arguments"] or "{}") if names else {}
+        except ValueError:
+            continue
+        if isinstance(args, dict):
+            found += [v for k in names if isinstance(v := args.get(k), str) and v.strip("* ")]
+    if found:
+        errors.learn(found)
+
+
+def _stored(call: dict, registry) -> str:
+    """A call's arguments as they are stored and read again: no known secret
+    (errors.mask), and no secret its tool takes (`_hidden`)."""
+    spec = registry.get(call["name"]) if registry is not None else None
+    return _hidden(mask(call["arguments"]), spec.secrets if spec is not None else ())
+
+
 def _forming_preview(arguments: str) -> str:
     """The end of the half-written JSON arguments, readable: escapes undone, no known
     secret in it."""
@@ -596,13 +641,15 @@ class _Overflow:
 
 async def _stream_one(store, cid, tid, parent, backend, messages, tools, token,
                       iteration=0, reopen: dict | None = None, quiet: bool = False,
-                      said: bool = False):
+                      said: bool = False, secret: dict[str, tuple[str, ...]] | None = None):
     """-> (message id, text, thinking, calls, Done or None), or None when the backend
     failed (recorded), or _Overflow when the request did not fit (the caller compacts
     and tries again, or gives up). `reopen` continues an existing reply in place: its
     text is the prefix, new deltas append to the same message id. A `quiet` turn's
     text goes onto the row only, never out as message.delta. `said`: an earlier step of
-    this turn had words, so an empty reply here is the end of the turn, not a failure."""
+    this turn had words, so an empty reply here is the end of the turn, not a failure.
+    `secret`: {tool: its arguments that take a secret}, kept out of what a forming call
+    shows and known secrets before the reply is stored (`_learn`)."""
     prefix = ""
     if reopen:
         mid = reopen["message_id"]
@@ -621,11 +668,12 @@ async def _stream_one(store, cid, tid, parent, backend, messages, tools, token,
     async def show(i: int) -> None:
         slot = acc[i]
         shown[i] = (time.monotonic(), len(slot["arguments"]))
+        args = _hidden(slot["arguments"], (secret or {}).get(slot["name"] or "", ()))
         await store.append_event(cid, TOOL_FORMING, {
             "message_id": mid, "index": i, "name": slot["name"],
             "chars": len(slot["arguments"]), "lines": _lines(slot["arguments"]),
-            "preview": _forming_preview(slot["arguments"]),
-            "words": tool_rows.forming(slot["name"], slot["arguments"], store.tool_words)})
+            "preview": _forming_preview(args),
+            "words": tool_rows.forming(slot["name"], args, store.tool_words)})
 
     async def show_last(i: int) -> None:
         if acc[i]["name"] and shown.get(i, (0.0, -1))[1] != len(acc[i]["arguments"]):
@@ -712,6 +760,7 @@ async def _stream_one(store, cid, tid, parent, backend, messages, tools, token,
         await flush()
     except BackendError as e:
         await flush()
+        _learn(acc, secret)
         await tree.finish_assistant_message(store, cid, mid, "".join(parts),
                                             "".join(thinking) or None,
                                             raw=e.raw or {"error": str(e)})
@@ -732,6 +781,7 @@ async def _stream_one(store, cid, tid, parent, backend, messages, tools, token,
         await turns.transition(store, tid, cid, "failed", reason=str(e), reason_code=code)
         return None
 
+    _learn(acc, secret)         # before the reply, its raw answer and its calls are stored
     await tree.finish_assistant_message(store, cid, mid, "".join(parts),
                                         "".join(thinking) or None,
                                         done.reason if done else None,

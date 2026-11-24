@@ -43,6 +43,12 @@ def set_secrets(values: list[str], source: str = "config") -> None:
     _BYTES = sorted({s.encode() for s in _SECRETS}, key=len, reverse=True)
 
 
+def learn(values: list[str]) -> None:
+    """Secrets met before the vault keeps them (a vault tool's new token as the model wrote
+    it, turns/runner.py): in the set from now on, so what holds one is stored without it."""
+    set_secrets([*_BY_SOURCE.get("written", []), *values], "written")
+
+
 def mask(text: str) -> str:
     """The known secrets out of a text."""
     if not text:

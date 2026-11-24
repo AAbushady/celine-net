@@ -24,7 +24,7 @@ EXPECTED_TABLES = {
 }
 LOG_TABLES = {"events", "global_events", "raw_responses", "requests", "terminal_commands"}
 NOTEBOOK_TABLES = {"notebook_index", "notebook_fts"}
-LATEST = 50
+LATEST = 51
 
 
 def _version(db) -> int:
@@ -881,3 +881,66 @@ def test_0049_gives_a_made_track_how_long_its_file_lasts_once(tmp_path, monkeypa
     c.close()
     assert [i.get("lasts") for i in got] == [95.6, None, 61.0, None]
     assert [i["seconds"] for i in got[:3]] == [41.0, 30.0, 20.0], "how long it took to make stays"
+
+
+def test_0051_hides_the_secrets_a_vault_tool_was_given_wherever_they_were_kept(tmp_path, monkeypatch):
+    """A token, a 2FA key and recovery codes the model wrote into vault calls become ****
+    in the calls, in a call read back, in the reasoning, in log.db's raw answers and
+    requests, and in the newest request kept; the rest of each text stays."""
+    import json
+    import zlib
+    d = tmp_path / "migrations"
+    d.mkdir()
+    for f in sorted(MIGRATIONS_DIR.iterdir()):
+        if f.suffix in (".sql", ".py") and f.name < "0051":
+            shutil.copy(f, d)
+    monkeypatch.setattr(m, "MIGRATIONS_DIR", d)
+    db = tmp_path / "celine.db"
+    assert migrate_all(db) == 50
+    token, key, codes = "github_pat_" + "k3" * 20, "JBSW Y3DP EHPK 3PXP", "aaaa-11111 bbbb-22222"
+    token_call = json.dumps({"name": "example-forge", "token": token})
+    code_call = json.dumps({"name": "example-forge", "key": key, "recovery_codes": codes})
+    c = sqlite3.connect(db)
+    for cid in ("setup", "reader", "other"):
+        c.execute("INSERT INTO conversations(id, kind, created_at, updated_at) "
+                  "VALUES(?, 'chat', 'x', 'x')", (cid,))
+    c.executemany("INSERT INTO messages(id, conversation_id, role, content, reasoning, "
+                  "created_at) VALUES(?, ?, ?, ?, ?, 'x')", [
+                      ("a1", "setup", "assistant", "", f"The key is {key.replace(' ', '')}.", ),
+                      ("r1", "reader", "tool", f"arguments: {code_call}", None),
+                      ("o1", "other", "assistant", "A plain reply.", None)])
+    c.executemany("INSERT INTO tool_calls(id, message_id, name, arguments, state) "
+                  "VALUES(?, 'a1', ?, ?, 'ok')", [("t1", "vault__set_token", token_call),
+                                                 ("t2", "vault__set_code", code_call)])
+    c.commit()
+    c.close()
+    log = sqlite3.connect(log_path(db))
+    body = json.dumps({"messages": [{"role": "assistant", "tool_calls": [
+        {"function": {"arguments": code_call}}]}]})
+    log.execute("INSERT INTO requests(message_id, step, turn_id, provider, model, body, "
+                "created_at) VALUES('a1', 0, 't', 'p', 'm', ?, 'x')", (zlib.compress(body.encode()),))
+    log.execute("INSERT INTO raw_responses(message_id, body) VALUES('a1', ?)",
+                (json.dumps({"arguments": token_call}),))
+    log.commit()
+    log.close()
+    kept = tmp_path / "requests" / "setup.json"
+    kept.parent.mkdir()
+    kept.write_text(json.dumps([{"text": f"vault__set_code({code_call})"}]))
+    shutil.copy(MIGRATIONS_DIR / "0051_vault_secrets_hidden.py", d)
+    assert migrate(db) == 51
+    c = sqlite3.connect(db)
+    texts = [*(r[0] for r in c.execute("SELECT arguments FROM tool_calls")),
+             *(r[0] or "" for r in c.execute("SELECT content || ' ' || coalesce(reasoning, '') "
+                                             "FROM messages"))]
+    c.close()
+    log = sqlite3.connect(log_path(db))
+    texts += [zlib.decompress(r[0]).decode() for r in log.execute("SELECT body FROM requests")]
+    texts += [r[0] for r in log.execute("SELECT body FROM raw_responses")]
+    log.close()
+    texts.append(kept.read_text())
+    secrets = (token, key, key.replace(" ", ""), "aaaa-11111", "bbbb-22222")
+    assert not [t for t in texts if any(s in t for s in secrets)]
+    assert json.loads(texts[0]) == {"name": "example-forge", "token": "****"}
+    assert json.loads(texts[1]) == {"name": "example-forge", "key": "****",
+                                    "recovery_codes": "****"}
+    assert "The key is ****." in texts[2] and "A plain reply." in texts[4]

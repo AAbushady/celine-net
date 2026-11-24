@@ -184,7 +184,8 @@ class VaultSkill:
                                              f"Into a password field: {step(name)}"]),
                           display={"entry": name})
 
-    @tool(read_only=False, destructive=False, open_world=True, secrets=True)
+    @tool(read_only=False, destructive=False, open_world=True,
+          secrets=("key", "recovery_codes"))
     async def set_code(
         self,
         ctx: ToolContext,
@@ -229,7 +230,7 @@ class VaultSkill:
             *_twins(it, others),
             f"Into a 2FA code field: {step(name, 'code')}"]), display={"entry": name})
 
-    @tool(read_only=False, destructive=False, open_world=True, secrets=True)
+    @tool(read_only=False, destructive=False, open_world=True, secrets=("token",))
     async def set_token(
         self,
         ctx: ToolContext,

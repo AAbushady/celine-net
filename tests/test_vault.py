@@ -9,7 +9,7 @@ import time
 import pytest
 
 from celine import box_files
-from celine.backends.base import Done, TextDelta, ToolCallDelta
+from celine.backends.base import Done, ReasoningDelta, TextDelta, ToolCallDelta
 from celine.conversations import store as conversations
 from celine.core.bus import EventBus
 from celine.errors import redact
@@ -569,7 +569,7 @@ async def test_a_call_holding_a_known_secret_runs_only_on_a_tool_that_takes_one(
             got.setdefault("say", []).append(text)
             return ToolResult(content="said")
 
-        @tool(read_only=False, secrets=True)
+        @tool(read_only=False, secrets=("text",))
         async def keep(self, ctx, text: str) -> ToolResult:
             """keep"""
             got.setdefault("keep", []).append(text)
@@ -593,3 +593,51 @@ async def test_a_call_holding_a_known_secret_runs_only_on_a_tool_that_takes_one(
     assert [(n, st, out) for n, st, _, out in rows] == [("t__say", "error", HELD),
                                                        ("t__keep", "ok", "kept")]
     assert not [a for _, _, a, _ in rows if secret in a], "the stored calls keep the mask"
+
+
+async def test_a_new_token_reaches_its_vault_tool_and_is_never_stored_or_shown(vault_app, store):
+    """A token is no known secret until the vault keeps it, so vault__set_token's call was
+    stored with the token as written, and its forming row showed it: the arguments a vault
+    tool takes a secret in are hidden before the call is stored or shown."""
+    from celine.conversations import view
+    new = "github_pat_" + "q7" * 20
+    got: list[str] = []
+
+    class T:
+        name, description = "t", "test"
+
+        @tool(read_only=False, secrets=("token",))
+        async def keep(self, ctx, name: str, token: str) -> ToolResult:
+            """keep"""
+            got.append(token)
+            return ToolResult(content="kept")
+
+    reg = Registry(app=vault_app.app.state.services)
+    reg.add(T())
+    args = json.dumps({"name": "example-forge", "token": new})
+    cut = args.index(new) + 10          # the first delta ends inside the token
+    raw = {"choices": [{"message": {"tool_calls": [{"function": {"name": "t__keep",
+                                                                 "arguments": args}}]}}]}
+    backend = Script([
+        [ReasoningDelta(f"The site showed {new} once."),
+         ToolCallDelta(index=0, id="r1", name="t__keep", arguments=args[:cut]),
+         ToolCallDelta(index=0, arguments=args[cut:]),
+         Done(reason="tool_calls", raw=raw)],
+        [TextDelta("done"), Done(reason="stop")]])
+    cid = await conversations.create(store)
+    await user_says(store, cid, "keep it")
+    turn = await turns.claim(store, "w")
+    await run_turn(turn, store, vault_app.cfg, backend, EventBus(), Token(turn["id"]), reg)
+    assert got == [new]
+    [stored] = await store.read(lambda c: [r[0] for r in c.execute(
+        "SELECT arguments FROM tool_calls")])
+    assert json.loads(stored) == {"name": "example-forge", "token": "****"}
+    kept = await store.read(lambda c: [
+        *[r[0] for r in c.execute("SELECT reasoning FROM messages WHERE reasoning IS NOT NULL")],
+        *[r[0] for r in c.execute("SELECT body FROM log.raw_responses")]])
+    assert len(kept) == 2 and all("****" in k and new not in k for k in kept), \
+        "its thinking and the raw answer were stored after it was learnt"
+    events = (await view.resume(store, cid, 0))["events"]
+    forming = [e["data"] for e in events if e["type"] == "tool.forming"]
+    assert forming and all("****" in f["preview"] for f in forming)
+    assert new[:10] not in json.dumps(events), "no piece of it in any event"
