@@ -75,6 +75,10 @@ APP: dict[str, tuple[str, str]] = {
                        "it writes."),
     "schedules.last_line": ("The reviewer's last line", "Tells the reviewer that its next "
                             "line is its last."),
+    "schedules.read_over": ("The reviewer's reading is over", "Asks the reviewer for its "
+                            "line once its reading for that line is used up."),
+    "schedules.silent": ("The reviewer answered nothing", "Tells a routine run that the "
+                         "reviewer answered nothing, before it asks for the final answer."),
     "skills.mind_appraisal": ("Mood", "Reads one exchange and names how it made {{name}} "
                                       "feel."),
     "skills.mind_shadow": ("Mood in shadow", "Reads one stretch of {{name}}'s own work or "

@@ -51,10 +51,16 @@ binds them so, `binding`, at every depth of sub-agents under the run). Its lines
 .md files beside this file (`_say`): background.md with the prompt (what the result is,
 from final.md, note.md naming the note: the whole result, in full, nothing asked
 again; early.md asks for the note first, filled in as it goes, so a run cut at its time
-limit leaves in it how far it got), reviewer_first.md, asked.md, line.md, last_line.md
-and talk_over.md for a reviewer. With a reviewer, the reviewer prompt (on the same role, with the
-read-only tools of READS) and it alternate up to `turns` lines, the reviewer may end
-sooner with END alone on its last line; then it is asked for its final answer. The agent's
+limit leaves in it how far it got), reviewer_first.md, asked.md, line.md, last_line.md,
+read_over.md, silent.md and talk_over.md for a reviewer. With a reviewer, the reviewer prompt (on
+the same role, with the read-only tools of READS) and it alternate up to `turns` lines, the
+reviewer may end sooner with END alone on its last line; then it is asked for its final answer.
+The reviewer reads before each line: up to READ_STEPS tool steps before its first (the night),
+LINE_STEPS before each later one, while its request holds less than READ_TOKENS (READ_SHARE of
+its model's window, when that is less); then read_over.md asks for its line, with no tools.
+Every step is logged with the provider that answered. A line that comes back empty is a
+failure of the Mentor role: its reads are dropped and the run's own model plays the mentor
+from there; an empty line from that model ends the talk, and silent.md tells the agent. The agent's
 final answer is the result. With `note` the app writes it to that notebook path; a note
 that is there already gets it appended under "## <date> <label>" (run_date). A note it
 wrote itself (a notebook__write or notebook__edit of that path that ended ok in the run)
@@ -130,6 +136,7 @@ from croniter import croniter
 
 from .. import homes, metrics, prompts
 from ..errors import NotFound
+from ..backends import tokens
 from ..backends.base import BackendError, Done, TextDelta, ToolCallDelta
 from ..backends.llm import HeldClock
 from ..conversations import store as conversations, tree
@@ -163,7 +170,11 @@ RUN_AGAIN = (timedelta(minutes=15), timedelta(hours=1), timedelta(hours=4))
 CATCH_UP_DAYS = 7
 MAX_SLOTS = 2000             # slots made per schedule in one look
 CHECKED = "schedules.checked"
-REVIEWER_STEPS = 12          # the reviewer's tool steps before one line
+READ_STEPS = 100             # the reviewer's tool steps before its first line: it reads the night
+LINE_STEPS = 12              # its tool steps before each later line
+READ_TOKENS = 500_000        # what its requests may hold of its reads, at most
+READ_SHARE = 0.8             # and of its model's window, at most
+READ_RESULT = 16_000         # tokens of one of its reads
 MENTOR = "mentor"            # the reviewer's own role (settings/registry.py); empty: the run's
 READS = ("notebook", "past_conversations", "chat_archive")   # the reviewer's read tools
 END = re.compile(r"\s*\bEND\s*$")
@@ -1331,12 +1342,12 @@ class Scheduler:
         out = await spec.fn(self._ctx(cid), path=path, summary=summary, **args)
         return f"The note {path} was not written: {out.content}" if out.is_error else None
 
-    def _ctx(self, cid: str) -> ToolContext:
+    def _ctx(self, cid: str, room: int = 8000) -> ToolContext:
         async def quiet_emit(*_a, **_k) -> None:
             return None
         return ToolContext(conversation_id=cid, turn_id="", tool_call_id="",
                            store=self.app.store, config=self.app.cfg, emit=quiet_emit,
-                           max_output_tokens=8000)
+                           max_output_tokens=room)
 
     # -- a reviewer
 
@@ -1355,14 +1366,20 @@ class Scheduler:
         base = "\n\n".join([fill(cfg, s.reviewer_prompt, day, res),
                             _say(cfg, "asked.md"), prompt])
         line, tools = self._reviewer(cid, s), self._reviewer_tools()
+        silent = ""
         for n in range(1, s.turns + 1):
             last = n == s.turns
             system = f"{base}\n\n" + (_say(cfg, "last_line.md") if last else
                                          _say(cfg, "line.md", n=n, turns=s.turns))
-            said = await line(system, history, tools)
-            ends = last or bool(END.search(said))
+            said = await line(system, history, tools, READ_STEPS if n == 1 else LINE_STEPS)
+            closed = bool(END.search(said))
+            ends = last or closed
             said = END.sub("", said).strip()
             if not said:
+                if n == 1 or not closed:
+                    log.warning("reviewer said nothing", extra={
+                        "event": "schedules.reviewer_silent", "conversation": cid, "line": n})
+                    silent = _say(cfg, "silent.md", who=who, n=n) + "\n\n"
                 break
             history.append({"role": "assistant", "content": said})
             sent = await self.app.intercom.send(sender, f"agent:{cid}", said)
@@ -1371,7 +1388,7 @@ class Scheduler:
                 lambda c: _answer(c, cid, sent["intercom_id"])) or "(no answer)"})
             if ends:
                 break
-        return await self._turn(cid, "system:schedules", _say(
+        return await self._turn(cid, "system:schedules", silent + _say(
             cfg, "talk_over.md", who=who, final=final_words(note)), "trigger", {"run": rid})
 
     async def _settle(self, cid: str) -> None:
@@ -1392,23 +1409,29 @@ class Scheduler:
             raise RunFailed(reason or "The turn failed", code=code)
 
     def _reviewer(self, cid: str, s):
-        """The reviewer of one dialogue: `await line(system, history, tools)` says its
-        next line (`_line`). On the Mentor role, once every one of its models failed,
-        the run's own model plays the mentor for the rest of the dialogue."""
+        """The reviewer of one dialogue: `await line(system, history, tools, steps)` says
+        its next line (`_line`). On the Mentor role, once every one of its models failed
+        or one answered nothing, the run's own model plays the mentor for the rest of the
+        dialogue, without what the mentor read (its window can be smaller): it reads
+        again."""
         on: dict[str, object] = {"backend": self._reviewer_backend(cid, s),
                                  "mentor": self._on_mentor()}
 
-        async def line(system: str, history: list[dict], tools: dict) -> str:
+        async def line(system: str, history: list[dict], tools: dict, steps: int) -> str:
             try:
-                return await self._line(on["backend"], cid, system, history, tools)
+                said = await self._line(on["backend"], cid, system, history, tools, steps)
+                if said or not on["mentor"]:
+                    return said
+                why = "it answered nothing"
             except BackendError as e:
                 if not on["mentor"]:
                     raise
-                log.warning("mentor fell back", extra={
-                    "event": "schedules.mentor_fallback", "conversation": cid,
-                    "error": str(e)})
-                on.update(backend=self._reviewer_backend(cid, s, own=True), mentor=False)
-                return await self._line(on["backend"], cid, system, history, tools)
+                why = str(e)
+            log.warning("mentor fell back", extra={
+                "event": "schedules.mentor_fallback", "conversation": cid, "error": why})
+            history[:] = [m for m in history if m["role"] != "tool" and not m.get("tool_calls")]
+            on.update(backend=self._reviewer_backend(cid, s, own=True), mentor=False)
+            return await self._line(on["backend"], cid, system, history, tools, steps)
         return line
 
     def _on_mentor(self) -> bool:
@@ -1440,14 +1463,22 @@ class Scheduler:
                 and s.annotations.read_only and reg.down(s.skill) is None}
 
     async def _line(self, backend, cid: str, system: str, history: list[dict],
-                    tools: dict) -> str:
+                    tools: dict, steps: int) -> str:
         """One line of the reviewer: its tool steps first (kept in `history`, so it
-        remembers what it read), then its words."""
+        remembers what it read), up to `steps` while its request holds less than its
+        room (READ_TOKENS, READ_SHARE of its window), then its words; read_over.md asks
+        for them, with no tools."""
         wire = [t.as_wire() for t in tools.values()]
-        for step in range(REVIEWER_STEPS + 1):
-            text, calls = await _ask(backend, [{"role": "system", "content": system}]
-                                     + history, wire if step < REVIEWER_STEPS else [])
-            if not calls or step == REVIEWER_STEPS:
+        room = min(READ_TOKENS, int(tokens.window(backend) * READ_SHARE))
+        over = _say(self.app.cfg, "read_over.md")
+        for step in range(steps + 1):
+            messages = [{"role": "system", "content": system}, *history]
+            reads = step < steps and tokens.counter(backend).request(messages, wire) < room
+            if not reads:
+                messages[0] = {"role": "system", "content": f"{system}\n\n{over}"}
+            text, calls, done = await _ask(backend, messages, wire if reads else [])
+            _logged(cid, step, reads, text, calls, done)
+            if not calls or not reads:
                 return text
             history.append({"role": "assistant", "content": text, "tool_calls": [
                 {"id": c["id"], "type": "function",
@@ -1455,15 +1486,17 @@ class Scheduler:
                 for c in calls]})
             for c in calls:
                 spec = tools.get(c["name"])
-                out = await _call(spec, self._ctx(cid), c["arguments"]) if spec else \
-                    f"error: there is no tool {c['name']}"
+                out = await _call(spec, self._ctx(cid, READ_RESULT), c["arguments"]) \
+                    if spec else f"error: there is no tool {c['name']}"
                 history.append({"role": "tool", "tool_call_id": c["id"], "content": out})
         return ""
 
 
 async def _ask(backend, messages: list[dict], tools: list[dict]):
+    """-> (its words, its tool calls, its Done or None)."""
     text: list[str] = []
     calls: dict[int, dict] = {}
+    done: Done | None = None
     async for ev in backend.stream(messages, tools):
         if isinstance(ev, TextDelta):
             text.append(ev.text)
@@ -1474,8 +1507,32 @@ async def _ask(backend, messages: list[dict], tools: list[dict]):
             slot["name"] = ev.name or slot["name"]
             slot["arguments"] += ev.arguments
         elif isinstance(ev, Done):
+            done = ev
             break
-    return "".join(text).strip(), list(calls.values())
+    return "".join(text).strip(), list(calls.values()), done
+
+
+def _logged(cid: str, step: int, reads: bool, text: str, calls: list[dict],
+            done: Done | None) -> None:
+    """One step of the reviewer in the log: who answered (the provider behind a router
+    like OpenRouter, and its id for the request there), its tokens, its tool calls; a
+    step with neither words nor calls as a warning, with how its thinking ended."""
+    raw = (done.raw if done is not None else None) or {}
+    usage = done.usage if done is not None else None
+    reasoning = str((raw.get("message") or {}).get("reasoning") or "")
+    facts = {"conversation": cid, "step": step, "reads": reads,
+             "calls": [c["name"] for c in calls], "chars": len(text),
+             "finish": done.reason if done is not None else None,
+             "model": raw.get("model"), "provider": raw.get("provider"),
+             "request": raw.get("id"),
+             "tokens_in": usage.input_tokens if usage else None,
+             "tokens_out": usage.output_tokens if usage else None,
+             "reasoning_chars": len(reasoning)}
+    if text or calls:
+        log.info("reviewer step", extra={"event": "schedules.reviewer_step", **facts})
+    else:
+        log.warning("reviewer step said nothing", extra={
+            "event": "schedules.reviewer_empty", **facts, "reasoning_end": reasoning[-400:]})
 
 
 async def _call(spec, ctx: ToolContext, arguments: str) -> str:

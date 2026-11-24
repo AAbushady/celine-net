@@ -811,19 +811,104 @@ async def test_the_mentor_runs_on_its_own_role_once_that_has_a_model(store, cfg)
     # every Mentor model failed: the run's own model says this line and every one after
     said: list[str] = []
 
-    async def line(backend, cid, system, history, tools):
+    async def line(backend, cid, system, history, tools, steps):
         if backend == "mentor":
             raise BackendError("The mentor's server refused the connection.")
         said.append(system)
         return f"line {len(said)}"
     sched._line = line
     ask = sched._reviewer("c", s)
-    assert [await ask("one", [], {}), await ask("two", [], {})] == ["line 1", "line 2"]
+    assert [await ask("one", [], {}, 100), await ask("two", [], {}, 12)] == ["line 1", "line 2"]
     assert said == ["one", "two"] and bound[-1] == ("chat", False)
+
+    # a Mentor model that answered nothing after reading the night (24 Nov): the run's own
+    # model says the line, without the mentor's reads, which may not fit its window
+    async def blank(backend, cid, system, history, tools, steps):
+        if backend == "mentor":
+            history += [{"role": "assistant", "content": "", "tool_calls": [
+                {"id": "c0", "type": "function",
+                 "function": {"name": "past_conversations__read", "arguments": "{}"}}]},
+                {"role": "tool", "tool_call_id": "c0", "content": "the whole night"}]
+            return ""
+        return f"its own line after {[m['content'] for m in history]}"
+    sched._line = blank
+    history = [{"role": "user", "content": "How I am."}]
+    assert await sched._reviewer("c", s)("one", history, {}, 100) == \
+        "its own line after ['How I am.']"
+    assert bound[-1] == ("chat", False)
     cfg.settings.roles = {**cfg.settings.roles, "mentor": {"chain": []}}
     sched._line = lambda *a: (_ for _ in ()).throw(BackendError("down"))
     with pytest.raises(BackendError):
-        await sched._reviewer("c", s)("one", [], {})
+        await sched._reviewer("c", s)("one", [], {}, 100)
+
+
+class Reader(FakeBackend):
+    """A reviewer that reads whenever it may: a list_day call while tools come, its line
+    when none do. Keeps, per request, whether it had tools and the end of its system."""
+
+    def __init__(self, window: int = 1_000_000):
+        super().__init__()
+        self.context_window = window
+        self.asked: list[tuple[bool, str]] = []
+
+    async def stream(self, messages, tools, body=None):
+        self.asked.append((bool(tools), messages[0]["content"].rsplit("\n", 1)[-1]))
+        out = _calls(("past_conversations__list_day", {"date": "2026-10-09"})) if tools \
+            else [TextDelta("What did you skip?"), Done(reason="stop")]
+        for ev in out:
+            yield ev
+
+
+async def test_the_reviewer_reads_until_its_steps_or_its_room_are_used_then_is_asked_its_line(
+        store, cfg, monkeypatch):
+    """The mentor had 12 reading steps before each line and was cut off without a word:
+    on a long night it read on, lost its tools and answered nothing (24 Nov)."""
+    backend = Reader()
+    sched = Scheduler(_app(store, cfg, backend))
+    tools = sched._reviewer_tools()
+    over = runs_mod._say(cfg, "read_over.md")
+    history: list[dict] = []
+    assert await sched._line(backend, "c", "Line 1.", history, tools, 3) == "What did you skip?"
+    assert backend.asked == [(True, "Line 1.")] * 3 + [(False, over)]
+    assert [m["role"] for m in history] == ["assistant", "tool"] * 3, "it keeps what it read"
+
+    # a full room ends the reading before the steps do, at most READ_SHARE of its window
+    backend.asked.clear()
+    monkeypatch.setattr(runs_mod, "READ_TOKENS", 1)
+    assert await sched._line(backend, "c", "Line 2.", history, tools, 12) == "What did you skip?"
+    assert backend.asked == [(False, over)]
+    monkeypatch.setattr(runs_mod, "READ_TOKENS", 500_000)
+    small = Reader(window=100)
+    assert await sched._line(small, "c", "Line 3.", [], tools, 12) == "What did you skip?"
+    assert small.asked == [(False, over)]
+
+
+async def test_a_reviewer_that_answers_nothing_ends_the_talk_and_the_agent_is_told(store, cfg):
+    cfg.schedules = {"reflection": _s("reflection", "0 5 * * *", "Session about {{day_before}}.",
+                                      label="Reflection", reviewer="mentor.md",
+                                      reviewer_prompt="You are the mentor.", turns=3)}
+
+    class Mute(Session):
+        async def stream(self, messages, tools, body=None):
+            if messages[0]["content"].startswith("You are the mentor"):
+                self.reviewer.append((messages[0]["content"], []))
+                yield Done(reason="stop")
+                return
+            async for ev in super().stream(messages, tools, body):
+                yield ev
+    backend = Mute()
+    async with _scheduler(store, cfg, _app(store, cfg, backend), backend,
+                          Clock(datetime(2026, 10, 10, 5, tzinfo=UTC))) as sched:
+        run = await sched.run_now("reflection")
+        await sched.tick()
+        await until(lambda: _state(store, run["id"], "done"))
+    cid = (await _runs(store))[0]["conversation_id"]
+    said = [((m["intercom"] or {}).get("from") or m["role"], m["content"])
+            for m in (await view.snapshot(store, cid))["messages"]
+            if m["role"] in ("user", "assistant") and m["content"]]
+    assert "system:mentor" not in [w for w, _ in said]
+    assert said[-2][1].startswith("The talk ended at line 1: mentor answered nothing.\n\n"
+                                  "The talk with mentor is over.")
 
 
 async def test_a_run_is_over_though_it_timed_a_message_to_itself_for_another_day(store):
