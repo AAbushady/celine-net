@@ -24,7 +24,7 @@ EXPECTED_TABLES = {
 }
 LOG_TABLES = {"events", "global_events", "raw_responses", "requests", "terminal_commands"}
 NOTEBOOK_TABLES = {"notebook_index", "notebook_fts"}
-LATEST = 51
+LATEST = 52
 
 
 def _version(db) -> int:
@@ -944,3 +944,66 @@ def test_0051_hides_the_secrets_a_vault_tool_was_given_wherever_they_were_kept(t
     assert json.loads(texts[1]) == {"name": "example-forge", "key": "****",
                                     "recovery_codes": "****"}
     assert "The key is ****." in texts[2] and "A plain reply." in texts[4]
+
+
+def test_0052_hides_every_github_token_a_page_showed_wherever_it_was_kept(tmp_path, monkeypatch):
+    """A new token on a page, the same token in a data: address and a part of another in
+    the reasoning become **** in the messages, the calls, log.db's requests, raw answers and
+    events, and the newest request kept; the rest of each text and a word that only starts
+    like one stay."""
+    import json
+    import zlib
+    d = tmp_path / "migrations"
+    d.mkdir()
+    for f in sorted(MIGRATIONS_DIR.iterdir()):
+        if f.suffix in (".sql", ".py") and f.name < "0052":
+            shutil.copy(f, d)
+    monkeypatch.setattr(m, "MIGRATIONS_DIR", d)
+    db = tmp_path / "celine.db"
+    assert migrate_all(db) == 51
+    token, part = "github_pat_" + "k3" * 41, "github_pat_" + "Q9" * 11
+    classic = "ghp_" + "Zx" * 18
+    c = sqlite3.connect(db)
+    for cid in ("tokens", "other"):
+        c.execute("INSERT INTO conversations(id, kind, created_at, updated_at) "
+                  "VALUES(?, 'chat', 'x', 'x')", (cid,))
+    c.executemany("INSERT INTO messages(id, conversation_id, role, content, reasoning, "
+                  "created_at) VALUES(?, ?, ?, ?, ?, 'x')", [
+                      ("p1", "tokens", "tool", f"Your new token: {token}. Copy it now.", None),
+                      ("a1", "tokens", "assistant", "", f"It starts {part} and goes on."),
+                      ("o1", "other", "assistant", "A plain reply about ghp_short.", None)])
+    c.execute("INSERT INTO tool_calls(id, message_id, name, arguments, state) VALUES("
+              "'t1', 'a1', 'browser__open', ?, 'ok')",
+              (json.dumps({"url": f"data:text/plain,{token}", "also": classic}),))
+    c.commit()
+    c.close()
+    log = sqlite3.connect(log_path(db))
+    body = json.dumps({"messages": [{"role": "tool", "content": f"Your new token: {token}."}]})
+    log.execute("INSERT INTO requests(message_id, step, turn_id, provider, model, body, "
+                "created_at) VALUES('a1', 0, 't', 'p', 'm', ?, 'x')", (zlib.compress(body.encode()),))
+    log.execute("INSERT INTO raw_responses(message_id, body) VALUES('a1', ?)",
+                (json.dumps({"reasoning": f"It starts {part}"}),))
+    log.execute("INSERT INTO events(conversation_id, seq, type, data, created_at) VALUES("
+                "'tokens', 1, 'tool.forming', ?, 'x')", (json.dumps({"preview": token[:40]}),))
+    log.commit()
+    log.close()
+    kept = tmp_path / "requests" / "tokens.json"
+    kept.parent.mkdir()
+    kept.write_text(json.dumps([{"text": f"Your new token: {token}."}]))
+    shutil.copy(MIGRATIONS_DIR / "0052_github_tokens_hidden.py", d)
+    assert migrate(db) == 52
+    c = sqlite3.connect(db)
+    texts = [*(r[0] for r in c.execute("SELECT arguments FROM tool_calls")),
+             *(r[0] or "" for r in c.execute("SELECT content || ' ' || coalesce(reasoning, '') "
+                                             "FROM messages ORDER BY id"))]
+    c.close()
+    log = sqlite3.connect(log_path(db))
+    texts += [zlib.decompress(r[0]).decode() for r in log.execute("SELECT body FROM requests")]
+    texts += [r[0] for r in log.execute("SELECT body FROM raw_responses")]
+    texts += [r[0] for r in log.execute("SELECT data FROM events")]
+    log.close()
+    texts.append(kept.read_text())
+    assert not [t for t in texts if any(s in t for s in (token[:40], part, classic))]
+    assert json.loads(texts[0]) == {"url": "data:text/plain,****", "also": "****"}
+    assert texts[1:4] == [" It starts **** and goes on.", "A plain reply about ghp_short. ",
+                          "Your new token: ****. Copy it now. "]
