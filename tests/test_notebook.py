@@ -459,17 +459,20 @@ async def test_a_read_stops_after_to_line(store, cfg):
     await _note(nb, ctx)
     whole = (await nb.read(ctx, "opinions/food.md")).content.splitlines()
     part = (await nb.read(ctx, "opinions/food.md", from_line=2, to_line=3)).content.splitlines()
-    assert part[:2] == whole[1:3] and "[lines" not in "\n".join(whole)
-    # a part says what the whole note costs, so one line measures a note (a reader with no
-    # shell measured notes with reads that failed, 24 Nov)
-    size = re.fullmatch(r"\[lines 2 to 3 of (\d+), the whole note about (\d+) tokens\]",
-                        part[-1])
-    assert size and part[-2] == "" and int(size[1]) == len(whole) and int(size[2]) > 10
-    n, cost = size[1], size[2]
+    assert part[:2] == whole[1:3]
+    # every read ends with the whole note's size as a skill load counts it, so one line
+    # measures a note (a reader with no shell measured notes with reads that failed, 24 Nov)
+    from celine.backends import tokens
+    text = (cfg.agent.notebook / "opinions/food.md").read_text()
+    n, cost = len(whole) - 2, f"{tokens.estimate(text, 'tool'):,}"
+    assert whole[-2:] == ["", f"[the whole note: {n} lines, about {cost} tokens as loaded]"]
+    assert part[-2:] == ["", f"[lines 2 to 3 of {n}; the whole note: about {cost} tokens as "
+                             "loaded]"]
     first = (await nb.read(ctx, "opinions/food.md", to_line=1)).content
-    assert first.endswith(f"[lines 1 to 1 of {n}, the whole note about {cost} tokens]")
+    assert first.endswith(f"[lines 1 to 1 of {n}; the whole note: about {cost} tokens as loaded]")
     out = await nb.read(ctx, "opinions/food.md", from_line=30)
-    assert out.is_error and out.content == f"opinions/food.md has {n} lines, about {cost} tokens."
+    assert out.is_error and out.content == \
+        f"opinions/food.md has {n} lines, about {cost} tokens as loaded."
     out = await nb.read(ctx, "opinions/food.md", from_line=3, to_line=2)
     assert out.is_error and out.content == "to_line (2) is above from_line (3)."
 
@@ -504,7 +507,7 @@ async def test_a_write_over_a_note_says_its_lines_before_and_now(store, cfg):
                                   "The added part, with its anchors:\n\n"), out.content
     assert out.content.endswith(f"anchors:\n\n3:{line_hash('five')}| five"), out.content
     read = (await nb.read(ctx, "diary/y.md")).content.splitlines()
-    assert len(read) == 3
+    assert len(read) == 5 and read[-1].startswith("[the whole note: 3 lines, about ")
 
 
 async def test_a_write_that_drops_most_of_a_note_says_so_and_one_call_brings_it_back(

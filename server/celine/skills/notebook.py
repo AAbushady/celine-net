@@ -325,8 +325,9 @@ class Notebook:
     ) -> ToolResult:
         """Read one note. Each line comes as `<n>:<hash>| <text>`. `n:hash` is the anchor
         for notebook__edit. Line 1, Last changed, comes plain: the app keeps it. A long
-        note comes in parts. A part ends with what the whole note costs to read, in
-        tokens: to_line=1 measures a note. You can read {{username}}'s notes too."""
+        note comes in parts. Every read ends with the whole note's size in tokens as a
+        skill load counts it: to_line=1 measures a note. You can read {{username}}'s
+        notes too."""
         try:
             p, path = self._place(path, await folder_of(ctx))
         except ToolRefused as e:
@@ -353,10 +354,10 @@ class Notebook:
         lines = lines_of(text)[0]
         first = max(1, from_line)
         from ..backends import tokens
-        # what reading it whole costs, so a part (to_line=1) measures a note (24 Nov: a
+        # its size as a skill load counts it (skills/meta.py `cost`: the text, without the
+        # anchors a read adds), on every read, so one line measures a note (24 Nov: a
         # reader with no shell measured notes by reads that failed)
-        whole = "\n".join(numbered(lines, 1, len(lines)))
-        size = f"about {tokens.estimate(whole, 'tool'):,} tokens"
+        size = f"about {tokens.estimate(text, 'tool'):,} tokens as loaded"
         if lines and first > len(lines):
             return ToolResult(content=f"{path} has {len(lines)} lines, {size}.", is_error=True)
         if to_line is not None and to_line < first:
@@ -370,11 +371,13 @@ class Notebook:
         if shown < total:
             last = first + cut.count("\n")
             rest = f", to_line={end}" if end < len(lines) else ""
-            body = (cut + f"\n\n[lines {first} to {last} of {len(lines)}, the whole note "
+            body = (cut + f"\n\n[lines {first} to {last} of {len(lines)}; the whole note: "
                     f"{size}. Next part: notebook__read(path=\"{path}\", "
                     f"from_line={last + 1}{rest})]")
         elif lines and (first > 1 or end < len(lines)):
-            body += f"\n\n[lines {first} to {end} of {len(lines)}, the whole note {size}]"
+            body += f"\n\n[lines {first} to {end} of {len(lines)}; the whole note: {size}]"
+        elif lines:
+            body += f"\n\n[the whole note: {len(lines)} lines, {size}]"
         if not lines:
             body = "(empty)"
         content = head + body
