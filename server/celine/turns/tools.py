@@ -210,6 +210,17 @@ TIME_UP = "Not run: the time for this turn is up."
 HELD = ("Not run: its arguments hold a secret your vault keeps, which you read as ****. A "
         "call with one runs only on the vault's own tools; a form gets one through a "
         "vault: step.")
+# a vault tool's secret written as the mask: how its own earlier calls read to the model
+MASKED = ("Not run: {arg} is ****, which is how you read a secret the app knows, in your "
+          "own earlier calls too. Write it as the site showed it. Once it reads **** on that "
+          "page as well, it is out of your reach: make a new one on the site.")
+
+
+def _masked(args: dict | None, names: tuple[str, ...]) -> str | None:
+    """The first of `names` (the arguments a vault tool takes a secret in) that holds
+    nothing but the mask."""
+    return next((k for k in names if isinstance(v := (args or {}).get(k), str)
+                 and v.strip() and not v.strip("* ")), None)
 
 
 # Every path returns a result: an unanswered tool_call makes the conversation
@@ -235,6 +246,8 @@ async def _resolve(turn, call, store, cfg, registry, overrides, token, jobs):
         if not spec.secrets:
             return "error", ToolResult(content=HELD, is_error=True), None
         call = {**call, "args": parsed(call["held"])}     # the vault takes it as written
+    if (arg := _masked(call["args"], spec.secrets)) is not None:
+        return "error", ToolResult(content=MASKED.format(arg=arg), is_error=True), None
     args = _lenient(call["args"], spec.schema)
     if (wrong := _invalid(args, call["arguments"], spec, cfg)) is not None:
         # a tool sent by name: what it takes, in one line, with the error

@@ -6,7 +6,7 @@ import logging
 import re
 import time
 
-from ..conversations import tree
+from ..conversations import scrub, tree
 from ..backends.base import (
     ORIGIN, BackendError, Done, ReasoningDelta, TextDelta, ToolCallDelta,
 )
@@ -527,21 +527,26 @@ def _hidden(arguments: str, names: tuple[str, ...]) -> str:
     return rx.sub(lambda m: m.group(1) + ("****" if m.group(2) else ""), arguments)
 
 
-def _learn(acc: dict[int, dict], secret: dict[str, tuple[str, ...]] | None) -> None:
+async def _learn(store, cid: str, messages: list[dict], acc: dict[int, dict],
+                 secret: dict[str, tuple[str, ...]] | None) -> None:
     """The secrets the calls of a reply give a vault tool, known from here on
     (errors.learn): the reply's text and thinking, its raw answer and its calls are stored
-    after this, each without them."""
-    found = []
+    after this, each without them, and what the conversation kept before (the page that
+    showed one) and the request its next steps send again (`messages`) are rewritten
+    without them (conversations/scrub.py). Each as written, without its spaces (a 2FA key
+    as the vault keeps it) and each piece of a list (recovery codes)."""
+    found: list[str] = []
     for slot in acc.values():
         names = (secret or {}).get(slot["name"] or "", ())
         try:
             args = json.loads(slot["arguments"] or "{}") if names else {}
         except ValueError:
             continue
-        if isinstance(args, dict):
-            found += [v for k in names if isinstance(v := args.get(k), str) and v.strip("* ")]
-    if found:
-        errors.learn(found)
+        for v in (args.get(k) for k in names) if isinstance(args, dict) else ():
+            if isinstance(v, str):
+                found += [v, v.replace(" ", ""), *v.replace(",", " ").split()]
+    await scrub.secrets(store, cid, errors.learn([v for v in found if v.strip("* ")]),
+                        messages)
 
 
 def _stored(call: dict, registry) -> str:
@@ -760,7 +765,7 @@ async def _stream_one(store, cid, tid, parent, backend, messages, tools, token,
         await flush()
     except BackendError as e:
         await flush()
-        _learn(acc, secret)
+        await _learn(store, cid, messages, acc, secret)
         await tree.finish_assistant_message(store, cid, mid, "".join(parts),
                                             "".join(thinking) or None,
                                             raw=e.raw or {"error": str(e)})
@@ -781,7 +786,7 @@ async def _stream_one(store, cid, tid, parent, backend, messages, tools, token,
         await turns.transition(store, tid, cid, "failed", reason=str(e), reason_code=code)
         return None
 
-    _learn(acc, secret)         # before the reply, its raw answer and its calls are stored
+    await _learn(store, cid, messages, acc, secret)   # before the reply and its calls are stored
     await tree.finish_assistant_message(store, cid, mid, "".join(parts),
                                         "".join(thinking) or None,
                                         done.reason if done else None,

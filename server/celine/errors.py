@@ -25,6 +25,7 @@ _BY_SOURCE: dict[str, list[str]] = {}
 _PATTERNS = [
     re.compile(r"\bsk-[A-Za-z0-9_-]{16,}"),
     re.compile(r"\bgh[pousr]_[A-Za-z0-9]{16,}"),
+    re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}"),
     re.compile(r"\bBearer\s+[A-Za-z0-9._~+/=-]{16,}"),
     re.compile(r"\bxox[abprs]-[A-Za-z0-9-]{10,}"),
 ]
@@ -43,10 +44,15 @@ def set_secrets(values: list[str], source: str = "config") -> None:
     _BYTES = sorted({s.encode() for s in _SECRETS}, key=len, reverse=True)
 
 
-def learn(values: list[str]) -> None:
+def learn(values: list[str]) -> list[str]:
     """Secrets met before the vault keeps them (a vault tool's new token as the model wrote
-    it, turns/runner.py): in the set from now on, so what holds one is stored without it."""
-    set_secrets([*_BY_SOURCE.get("written", []), *values], "written")
+    it, turns/runner.py): in the set from now on, so what holds one is stored without it.
+    -> the ones it did not know (8 characters or more, as set_secrets keeps)."""
+    known = set(_SECRETS)
+    new = [v for v in dict.fromkeys(values) if len(v) >= 8 and v not in known]
+    if new:
+        set_secrets([*_BY_SOURCE.get("written", []), *new], "written")
+    return new
 
 
 def mask(text: str) -> str:

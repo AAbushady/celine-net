@@ -641,3 +641,82 @@ async def test_a_new_token_reaches_its_vault_tool_and_is_never_stored_or_shown(v
     forming = [e["data"] for e in events if e["type"] == "tool.forming"]
     assert forming and all("****" in f["preview"] for f in forming)
     assert new[:10] not in json.dumps(events), "no piece of it in any event"
+
+
+async def test_a_token_a_page_showed_is_masked_there_once_a_vault_tool_takes_it(vault_app, store):
+    """The page that showed a new token kept it as the page said it: once a vault tool
+    takes it, the conversation keeps it nowhere, the requests that carried the page
+    included, and the model reads **** there from its next step on."""
+    import zlib
+    new = "github_pat_" + "k3" * 20
+    got: list[str] = []
+
+    class T:
+        name, description = "t", "test"
+
+        @tool()
+        async def page(self, ctx) -> ToolResult:
+            """page"""
+            return ToolResult(content=f"Your new token: {new}")
+
+        @tool(read_only=False, secrets=("token",))
+        async def keep(self, ctx, token: str) -> ToolResult:
+            """keep"""
+            got.append(token)
+            return ToolResult(content="kept")
+
+    reg = Registry(app=vault_app.app.state.services)
+    reg.add(T())
+    backend = Script([
+        [ToolCallDelta(index=0, id="r1", name="t__page", arguments="{}"), Done(reason="tool_calls")],
+        [ToolCallDelta(index=0, id="r2", name="t__keep", arguments=json.dumps({"token": new})),
+         Done(reason="tool_calls")],
+        [TextDelta("done"), Done(reason="stop")]])
+    cid = await conversations.create(store)
+    await user_says(store, cid, "make a token")
+    turn = await turns.claim(store, "w")
+    await run_turn(turn, store, vault_app.cfg, backend, EventBus(), Token(turn["id"]), reg)
+    assert got == [new]
+    assert new not in json.dumps(backend.calls[2]) and "Your new token: ****" in json.dumps(
+        backend.calls[2])
+    kept = await store.read(lambda c: [
+        *[v for r in c.execute("SELECT content, reasoning, meta FROM messages") for v in r],
+        *[v for r in c.execute("SELECT arguments, display, withheld_output FROM tool_calls")
+          for v in r],
+        *[r[0] for r in c.execute("SELECT data FROM log.events")],
+        *[r[0] for r in c.execute("SELECT body FROM log.raw_responses")],
+        *[zlib.decompress(r[0]).decode() for r in c.execute("SELECT body FROM log.requests")]])
+    assert not [k for k in kept if k and new in k]
+    sent = vault_app.cfg.data_dir / "requests" / f"{cid}.json"
+    assert not sent.exists() or new not in sent.read_text(encoding="utf-8")
+
+
+async def test_a_vault_tool_given_the_mask_says_where_the_mask_comes_from(vault_app, store):
+    """Its own earlier call reads `"token": "****"`, and the model wrote **** for the next
+    token: the call is not run and says that **** is how a known secret reads."""
+    from celine.turns.tools import MASKED
+    got: list[str] = []
+
+    class T:
+        name, description = "t", "test"
+
+        @tool(read_only=False, secrets=("token",))
+        async def keep(self, ctx, token: str) -> ToolResult:
+            """keep"""
+            got.append(token)
+            return ToolResult(content="kept")
+
+    reg = Registry(app=vault_app.app.state.services)
+    reg.add(T())
+    backend = Script([
+        [ToolCallDelta(index=0, id="r1", name="t__keep", arguments=json.dumps({"token": "****"})),
+         Done(reason="tool_calls")],
+        [TextDelta("done"), Done(reason="stop")]])
+    cid = await conversations.create(store)
+    await user_says(store, cid, "keep it")
+    turn = await turns.claim(store, "w")
+    await run_turn(turn, store, vault_app.cfg, backend, EventBus(), Token(turn["id"]), reg)
+    assert got == []
+    [(state, out)] = await store.read(lambda c: [tuple(r) for r in c.execute(
+        "SELECT tc.state, m.content FROM tool_calls tc JOIN messages m ON m.id = tc.result_message_id")])
+    assert (state, out) == ("error", MASKED.format(arg="token"))
