@@ -124,6 +124,14 @@ FIELDS: list[dict[str, Any]] = [
             100_000, 0, "The longest one mission may take, from its start. 0 means no limit.", zero="No limit"),
     _number("Routines and missions", "mission_max_sub_agents", "Sub-agents per mission", None,
             0, 10_000, 0, "The most sub-agents one mission may start. 0 means no limit.", zero="No limit"),
+    # schedules/runs.py _line: a reviewer's reading before its first line (the night)
+    _number("Routines and missions", "mentor_read_steps", "Mentor reading steps", None, 1,
+            1000, 100, "The most tool steps a routine's reviewer, like the mentor, takes to "
+            "read the night before its first line. Each later line gets 12."),
+    _number("Routines and missions", "mentor_read_tokens", "Mentor reading size", "tokens",
+            1000, 5_000_000, 500_000, "The most its requests hold of what it read, and at "
+            "most 80% of its model's window. Every step sends all of it again, so this sets "
+            "what a long night costs."),
     _switch("Routines and missions", "missions_resume_after_unfreeze",
             "Continue missions after Unfreeze", True,
             "A mission that a freeze stopped continues by itself after Unfreeze."),

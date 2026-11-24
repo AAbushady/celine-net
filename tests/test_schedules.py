@@ -860,7 +860,7 @@ class Reader(FakeBackend):
 
 
 async def test_the_reviewer_reads_until_its_steps_or_its_room_are_used_then_is_asked_its_line(
-        store, cfg, monkeypatch):
+        store, cfg):
     """The mentor had 12 reading steps before each line and was cut off without a word:
     on a long night it read on, lost its tools and answered nothing (24 Nov)."""
     backend = Reader()
@@ -872,12 +872,14 @@ async def test_the_reviewer_reads_until_its_steps_or_its_room_are_used_then_is_a
     assert backend.asked == [(True, "Line 1.")] * 3 + [(False, over)]
     assert [m["role"] for m in history] == ["assistant", "tool"] * 3, "it keeps what it read"
 
-    # a full room ends the reading before the steps do, at most READ_SHARE of its window
+    # a full room ends the reading before the steps do: Settings' Mentor reading size, and
+    # at most READ_SHARE of its window
+    assert (cfg.r("mentor_read_steps"), cfg.r("mentor_read_tokens")) == (100, 500_000)
     backend.asked.clear()
-    monkeypatch.setattr(runs_mod, "READ_TOKENS", 1)
+    cfg.settings.general["mentor_read_tokens"] = 1000
     assert await sched._line(backend, "c", "Line 2.", history, tools, 12) == "What did you skip?"
     assert backend.asked == [(False, over)]
-    monkeypatch.setattr(runs_mod, "READ_TOKENS", 500_000)
+    del cfg.settings.general["mentor_read_tokens"]
     small = Reader(window=100)
     assert await sched._line(small, "c", "Line 3.", [], tools, 12) == "What did you skip?"
     assert small.asked == [(False, over)]

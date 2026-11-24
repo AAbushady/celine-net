@@ -55,9 +55,10 @@ limit leaves in it how far it got), reviewer_first.md, asked.md, line.md, last_l
 read_over.md, silent.md and talk_over.md for a reviewer. With a reviewer, the reviewer prompt (on
 the same role, with the read-only tools of READS) and it alternate up to `turns` lines, the
 reviewer may end sooner with END alone on its last line; then it is asked for its final answer.
-The reviewer reads before each line: up to READ_STEPS tool steps before its first (the night),
-LINE_STEPS before each later one, while its request holds less than READ_TOKENS (READ_SHARE of
-its model's window, when that is less); then read_over.md asks for its line, with no tools.
+The reviewer reads before each line: up to Mentor reading steps (general `mentor_read_steps`)
+before its first (the night), LINE_STEPS before each later one, while its request holds less
+than Mentor reading size (`mentor_read_tokens`; READ_SHARE of its model's window, when that is
+less); then read_over.md asks for its line, with no tools.
 Every step is logged with the provider that answered. A line that comes back empty is a
 failure of the Mentor role: its reads are dropped and the run's own model plays the mentor
 from there; an empty line from that model ends the talk, and silent.md tells the agent. The agent's
@@ -170,10 +171,8 @@ RUN_AGAIN = (timedelta(minutes=15), timedelta(hours=1), timedelta(hours=4))
 CATCH_UP_DAYS = 7
 MAX_SLOTS = 2000             # slots made per schedule in one look
 CHECKED = "schedules.checked"
-READ_STEPS = 100             # the reviewer's tool steps before its first line: it reads the night
-LINE_STEPS = 12              # its tool steps before each later line
-READ_TOKENS = 500_000        # what its requests may hold of its reads, at most
-READ_SHARE = 0.8             # and of its model's window, at most
+LINE_STEPS = 12              # the reviewer's tool steps before each line after its first
+READ_SHARE = 0.8             # what its requests may hold of its model's window, at most
 READ_RESULT = 16_000         # tokens of one of its reads
 MENTOR = "mentor"            # the reviewer's own role (settings/registry.py); empty: the run's
 READS = ("notebook", "past_conversations", "chat_archive")   # the reviewer's read tools
@@ -1371,7 +1370,8 @@ class Scheduler:
             last = n == s.turns
             system = f"{base}\n\n" + (_say(cfg, "last_line.md") if last else
                                          _say(cfg, "line.md", n=n, turns=s.turns))
-            said = await line(system, history, tools, READ_STEPS if n == 1 else LINE_STEPS)
+            said = await line(system, history, tools,
+                              int(cfg.r("mentor_read_steps")) if n == 1 else LINE_STEPS)
             closed = bool(END.search(said))
             ends = last or closed
             said = END.sub("", said).strip()
@@ -1466,10 +1466,11 @@ class Scheduler:
                     tools: dict, steps: int) -> str:
         """One line of the reviewer: its tool steps first (kept in `history`, so it
         remembers what it read), up to `steps` while its request holds less than its
-        room (READ_TOKENS, READ_SHARE of its window), then its words; read_over.md asks
-        for them, with no tools."""
+        room (Mentor reading size, READ_SHARE of its window), then its words; read_over.md
+        asks for them, with no tools."""
         wire = [t.as_wire() for t in tools.values()]
-        room = min(READ_TOKENS, int(tokens.window(backend) * READ_SHARE))
+        room = min(int(self.app.cfg.r("mentor_read_tokens")),
+                   int(tokens.window(backend) * READ_SHARE))
         over = _say(self.app.cfg, "read_over.md")
         for step in range(steps + 1):
             messages = [{"role": "system", "content": system}, *history]
