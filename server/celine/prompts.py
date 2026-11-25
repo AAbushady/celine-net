@@ -58,6 +58,9 @@ APP: dict[str, tuple[str, str]] = {
                                        "note."),
     "schedules.early": ("A run's note first", "Asks a routine run to write its note "
                                               "before the work and keep it current."),
+    "schedules.early_kept": ("A run's part of a kept note", "Asks a routine run whose note "
+                                                            "is there already to add its part "
+                                                            "at its end and keep it current."),
     "schedules.missing": ("Notes that are missing", "Lists the notes earlier runs of the "
                                                     "night left unwritten."),
     "schedules.last": ("The last run did not finish", "Tells a routine run how the last run "

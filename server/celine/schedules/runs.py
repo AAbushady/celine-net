@@ -51,7 +51,8 @@ binds them so, `binding`, at every depth of sub-agents under the run). Its lines
 .md files beside this file (`_say`): background.md with the prompt (what the result is,
 from final.md, note.md naming the note: the whole result, in full, nothing asked
 again; early.md asks for the note first, filled in as it goes, so a run cut at its time
-limit leaves in it how far it got), reviewer_first.md, asked.md, line.md, last_line.md,
+limit leaves in it how far it got, and early_kept.md for its part at the end of a note
+the day's earlier runs left), reviewer_first.md, asked.md, line.md, last_line.md,
 read_over.md, silent.md, reviewer_own.md and talk_over.md for a reviewer. With a reviewer, the reviewer prompt (on
 the same role, with the read-only tools of READS) and it alternate up to `turns` lines, the
 reviewer may end sooner with END alone on its last line; then it is asked for its final answer.
@@ -215,15 +216,18 @@ def _say(cfg, name: str, **values) -> str:
     return prompts.fill(cfg, __file__, name, **values).strip()
 
 
-def final_words(note: str, first: bool = False) -> str:
+def final_words(note: str, first: bool = False, kept: bool = False) -> str:
     """final.md (with note.md's clause for `note`, the notebook path, when there is one):
     what the result of a run is, said to it after a reviewer's talk; `first`, with the
     prompt, adds early.md: the note written first and kept current, so a run cut short
-    leaves how far it got."""
+    leaves how far it got. `kept`: the note is there already (a routine that runs more
+    than once a day shares it), and early_kept.md asks for this run's part at its end, where
+    "write it first" led a run to replace the parts of the day's earlier runs."""
     clause = prompts.text(__file__, "note.md").strip().replace("{{path}}", note) if note else ""
     words = prompts.text(__file__, "final.md").strip().replace("{{note}}", clause)
     if first and note:
-        words += " " + prompts.text(__file__, "early.md").strip().replace("{{path}}", note)
+        early = "early_kept.md" if kept else "early.md"
+        words += " " + prompts.text(__file__, early).strip().replace("{{path}}", note)
     return words
 
 
@@ -1153,11 +1157,11 @@ class Scheduler:
             await self._backups(night)
             res = await store.read(lambda c: results(c, r["night"]))
             note = fill(cfg, s.note, day, res) if s.note else ""
-            # what this run must leave, said with the prompt
-            where = final_words(note, first=True)
             # what the note is its own against: what was there before its turns; a note
             # it touched since the run began is its own whole
             start = self._note_text(note)
+            # what this run must leave, said with the prompt
+            where = final_words(note, first=True, kept=start is not None)
             if not fresh and start is not None and self._note_touched(note, started):
                 start = None
             if fresh:
@@ -1368,7 +1372,8 @@ class Scheduler:
         cfg = self.app.cfg
         who = s.reviewer.removesuffix(".md")
         sender = f"system:{who}"
-        rule = _say(cfg, "background.md", final=final_words(note, first=True))
+        rule = _say(cfg, "background.md", final=final_words(
+            note, first=True, kept=self._note_text(note) is not None))
         line = _say(cfg, "reviewer_first.md", who=who)
         history = [{"role": "user", "content": (await self._turn(
             cid, "system:schedules", "\n\n".join([prompt, line, rule]), "trigger",

@@ -1,0 +1,1 @@
+{{path}} is there already and holds what earlier runs wrote: it stays. Add this run's part at its end first, before the work (notebook__write with mode "append"): what this run is for and what is still to do. Fill your part in as you go, so a run cut at its time limit leaves in it how far it got, and change only your own part.

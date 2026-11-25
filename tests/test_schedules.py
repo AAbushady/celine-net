@@ -1391,6 +1391,9 @@ async def test_a_note_the_agent_wrote_again_keeps_its_text_not_the_closing_line(
 
 
 async def test_a_note_the_agent_did_not_write_gets_its_answer_appended(store, cfg):
+    """A note there already (the day's earlier runs of a routine that runs more than once
+    a day) is asked for this run's part at its end, where "write it first" led a run to
+    replace the earlier runs' parts with its own."""
     note = cfg.agent.notebook / NOTE
     note.parent.mkdir(parents=True, exist_ok=True)
     note.write_text("# Reviews\n")
@@ -1398,6 +1401,9 @@ async def test_a_note_the_agent_did_not_write_gets_its_answer_appended(store, cf
                                            Done(reason="stop")]})
     row = await _one_run(store, cfg, backend)
     assert note.read_text().endswith("Went well: the search.\n")
+    asked = json.dumps(backend.calls[0][-1]["content"])
+    assert f"{NOTE} is there already and holds what earlier runs wrote" in asked
+    assert 'mode \\"append\\"' in asked and f"Write {NOTE} first" not in asked
     assert row["result"] == "Went well: the search."
 
 

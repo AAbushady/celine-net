@@ -22,6 +22,7 @@ FILLS = {
     "schedules/final.md": {"note": ""},
     "schedules/note.md": {"path": "diary/today.md"},
     "schedules/early.md": {"path": "diary/today.md"},
+    "schedules/early_kept.md": {"path": "diary/today.md"},
     "schedules/missing.md": {"lines": "- diary/today-review.md (Self-review): the run left no note"},
     "schedules/last.md": {"at": "Sat 10 Oct 02:00", "why": "Stopped at its time limit of 60 minutes."},
     "schedules/background.md": {"final": "Your answer is the result."},
