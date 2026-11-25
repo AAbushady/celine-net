@@ -147,9 +147,10 @@ async def start(services, body: MissionIn, by: str | None = None) -> str:
         raise CelineError("bad_request", "Instructions are required.", 400)
     report_to = await _report_to(store, body.report_to)
     if report_to is None and by and await store.read(lambda c: c.execute(
-            "SELECT 1 FROM conversations WHERE id=? AND kind='chat' AND agent_of IS NULL",
-            (by,)).fetchone()) is not None:
-        report_to = by                  # started from a chat with the user: it reports there
+            "SELECT 1 FROM conversations WHERE id=? AND kind='chat' AND agent_of IS NULL "
+            "UNION SELECT 1 FROM runs WHERE conversation_id=?", (by, by)).fetchone()) is not None:
+        # started from a chat with the user or from a Routine's run: it reports there
+        report_to = by
     from ..settings import conversations as conv_settings
     chosen = conv_settings.validate(cfg.settings, getattr(services, "registry", None),
                                     {"model": body.model}) if body.model else None
