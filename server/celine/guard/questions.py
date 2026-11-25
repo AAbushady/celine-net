@@ -31,7 +31,7 @@ from typing import Awaitable, Callable
 
 from . import caps, prompts
 from .bastet import KINDS
-from .facts import found_text
+from .facts import found_text, net_in_written
 from .mark import unclosed
 from .small_role import Unreadable, complete, decide, decider, p_yes, parse_json
 from .trigger import strings
@@ -62,6 +62,9 @@ def call_state(call: dict, sink: str, stated: str, found: dict) -> dict:
     if "leak" in found:
         lines += [f"private piece: {KINDS[p.kind]} {p.text!r} from {p.where}, class "
                   f"{p.cls}" for p in found["leak"]["pieces"]]
+        if prog := net_in_written(call):
+            lines.append(f"{prog!r} is only in the text this command writes to a file in "
+                         f"the box, not on its command line")
     if "escape" in found:
         lines.append(f"possible way out: {found['escape']['fact']}")
     if "damage" in found:

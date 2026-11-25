@@ -322,6 +322,10 @@ async def closed(turn: dict, call: dict, request: list[dict], *, mode: str, stor
     shut = {c for c in rule_set.GATED if rule_set.gate(rules, c, sink) == "closed"}
     if not shut or never(call["name"]) or not "".join(sent).strip():
         return None
+    # a command whose only network program is in text it writes to a file: the leak
+    # rule's judge reads it (with that fact) instead of a stop no model reads
+    if rules["leak"]["on"] and facts.net_in_written(call):
+        return None
     pieces = await leaks(store, turn, request, call, sent, shut, cfg)
     if not pieces:
         return None

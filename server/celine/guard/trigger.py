@@ -95,6 +95,82 @@ def texts(args) -> list[str]:
     return strings({k: v for k, v in (args or {}).items() if k not in ("terminal", "tab")})
 
 
+# ---- text a command only writes to a file ----------------------------------------------
+# Two forms only, each a whole simple command: a quoted here-document fed to cat or tee
+# that writes a file, and a single-quoted echo or printf argument redirected to a file.
+# Both are literal to the shell: nothing in them is expanded or run by this command.
+# Anything else (an unquoted here-document, double quotes, a pipe, $( ), a here-string,
+# a quote or bracket before the command on its line) is read as a command, and a here-
+# document whose end this reader is not sure of leaves the whole command as it is.
+_PATH = r"[\w~./+-]+"
+_BEFORE = re.compile(r"(?:[^\n'\"`$(){}<>|;&]+(?:&&|\|\||;))*\s*$")
+_HEREDOC = re.compile(
+    r"(?P<lead>^|&&|\|\||;)\s*(?:cat\s*(?P<to1>>>?)\s*(?P<p1>" + _PATH + r")\s*"
+    r"<<(?P<d1>-?)\s*(?:'(?P<q1>[^'\n]+)'|\"(?P<w1>[^\"\n]+)\"|\\(?P<b1>\w+))"
+    r"|cat\s*<<(?P<d2>-?)\s*(?:'(?P<q2>[^'\n]+)'|\"(?P<w2>[^\"\n]+)\"|\\(?P<b2>\w+))"
+    r"\s*>>?\s*(?P<p2>" + _PATH + r")"
+    r"|tee(?:\s+-a)?\s+(?P<p3>" + _PATH + r")(?:\s*>\s*/dev/null)?\s*"
+    r"<<(?P<d3>-?)\s*(?:'(?P<q3>[^'\n]+)'|\"(?P<w3>[^\"\n]+)\"|\\(?P<b3>\w+)))"
+    r"[ \t]*(?:$|&&[^\n]*|;[^\n]*)", re.M)
+_QUOTED = re.compile(
+    r"(?P<lead>^|&&|\|\||;)(?P<cmd>\s*(?:echo(?:\s+-[neE]+)*|printf)\s+)'[^']*'"
+    r"(?=[ \t]*>>?[ \t]*(?P<p>" + _PATH + r")[ \t]*(?:$|&&|\|\||;))", re.M)
+# what may run text a command wrote: a pipe into a shell or an interpreter, eval, source
+# or the dot command, exec, xargs, a mode change, a crontab, a copy or move of the file
+_RUNS = re.compile(
+    r"\|\s*(?:(?:ba|da|z)?sh|python[\d.]*|perl|ruby|node|nodejs|php)(?![\w.-])"
+    r"|(?<![\w.-])(?:eval|source|exec|xargs|chmod|crontab|cp|mv|ln|install)(?![\w.-])"
+    r"|(?:^|[;&|(])\s*\.\s", re.M)
+
+
+def _run_later(kept: str, path: str) -> bool:
+    """`path`, or its name, as the program of a later command, the script a shell or
+    interpreter is given, or what a command reads on its input."""
+    name = path.rsplit("/", 1)[-1]
+    where = "|".join(re.escape(p) for p in {path, name} if p)
+    return re.search(
+        r"(?:(?:^|[;&|(]|&&|\|\|)\s*(?:\S*/)?"
+        r"|(?<![\w.-])(?:(?:ba|da|z)?sh|python[\d.]*|perl|ruby|node|nodejs|php)"
+        r"(?:\s+-\S+)*\s+(?:\S*/)?"
+        r"|(?<!<)<\s*(?:\S*/)?)(?:" + where + r")(?![\w.-])", kept, re.M) is not None
+
+
+def unwritten(command: str) -> str:
+    """`command` with the text it only writes to a file taken out (the forms above):
+    what the shell runs of it. The command as it is when a here-document's end is not
+    clear, or when the same command may run what it wrote."""
+    lines = command.split("\n")
+    out: list[str] = []
+    paths: list[str] = []
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        if "<<" not in line:
+            out.append(line)
+            i += 1
+            continue
+        m = _HEREDOC.search(line)
+        if m is None or line.count("<<") != 1 or "<<<" in line \
+                or not _BEFORE.fullmatch(line[:m.start("lead") + len(m.group("lead"))]):
+            return command          # a here-document this reader does not take as text
+        end = next(m.group(k) for k in ("q1", "w1", "b1", "q2", "w2", "b2", "q3", "w3", "b3")
+                   if m.group(k))
+        # its last line: the first whose words are the delimiter alone (the shell's is
+        # the same line or a later one)
+        close = next((j for j in range(i + 1, len(lines)) if lines[j].strip() == end), None)
+        if close is None:
+            return command
+        paths.append(next(m.group(k) for k in ("p1", "p2", "p3") if m.group(k)))
+        out.append(line)            # its path stays: a /dev/tcp one is a way out
+        i = close + 1
+    kept = "\n".join(out)
+    paths += [m.group("p") for m in _QUOTED.finditer(kept)]
+    kept = _QUOTED.sub(lambda m: m.group("lead") + m.group("cmd") + "''", kept)
+    if paths and (_RUNS.search(kept) or any(_run_later(kept, p) for p in paths)):
+        return command
+    return kept
+
+
 # who a message stays in the house with: the owner, and Bastet (intercom/addresses.py)
 HOUSE = ("user", "bastet", ADDR)
 

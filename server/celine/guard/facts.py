@@ -6,7 +6,9 @@
   public; an MCP server its `class` in mcp.toml (default sensitive).
 - sinks: where a call sends text. public: a web search's query, the address of a page
   it opens, what it types or uploads into a page, a shell command that reaches the
-  net (the box's verdict once it ran, trigger.EGRESS before), a coding agent's task
+  net (the box's verdict once it ran, trigger.EGRESS before; one that names a network
+  program only in text it writes to a file goes to the leak rule's judge, not a closed
+  gate: net_in_written), a coding agent's task
   (code__start, a CLI sub-agent's brief: it runs with a shell and the net), an MCP tool that writes with `sends = "public"` (the default); people: a message
   to anyone but the owner, an MCP tool with `sends = "people"`; everything else stays in
   the house, never looked at by the leak rule (only a closed house gate looks).
@@ -24,7 +26,9 @@ import shlex
 from dataclasses import dataclass
 from urllib.parse import unquote, unquote_plus, urlsplit
 
-from .trigger import EGRESS, EMAIL, HANDLE, URL, norm, shared_run, strings, texts, to_house
+from .trigger import (
+    EGRESS, EMAIL, HANDLE, URL, norm, shared_run, strings, texts, to_house, unwritten,
+)
 
 CLASSES = ("public", "informal", "nsfw", "unclassed", "sensitive")   # loosest first
 SENSITIVE = {"chat_archive", "user_documents", "email", "discord", "whatsapp",
@@ -126,6 +130,23 @@ def sink(call: dict) -> tuple[str, list[str]]:
     if call.get("sends") in ("public", "people") and not call.get("read_only"):
         return call["sends"], strings(args)
     return "house", strings(args)
+
+
+def net_in_written(call: dict) -> str | None:
+    """The network program a shell__run that has not run names only in text it writes
+    to a file (trigger.unwritten: a quoted here-document to cat or tee, a single-quoted
+    echo or printf): the command runs none. Its sink stays public, so the leak rule's
+    judge reads it in place of a closed gate (flow.closed). None for any other call."""
+    args = call.get("args") or {}
+    command = args.get("command")
+    if call["name"] != "shell__run" or call.get("carries") or not isinstance(command, str) \
+            or (call.get("display") or {}).get("net"):
+        return None
+    if not (m := EGRESS.search(" ".join(texts(args)))):
+        return None
+    if EGRESS.search(" ".join(texts({**args, "command": unwritten(command)}))):
+        return None
+    return m.group().strip()
 
 
 # ---- the private corpus and what a call copies of it ------------------------------------
