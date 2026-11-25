@@ -42,6 +42,8 @@ class OpenAIBackend:
         }
         if tools:
             body["tools"] = tools
+        else:                   # a tool_choice with no tools is refused
+            body.pop("tool_choice", None)
         # usage in the final chunk: the token counter calibrates on it
         body.setdefault("stream_options", {"include_usage": True})
         return body
@@ -432,6 +434,8 @@ class LlamaServerBackend(OpenAIBackend):
         if text := self._grammar(grammar):
             body["grammar"] = text
         body.update(extra or {})
+        if not tools:           # a tool_choice with no tools is refused
+            body.pop("tool_choice", None)
         return body
 
     def _grammar(self, grammar: dict) -> str | None:

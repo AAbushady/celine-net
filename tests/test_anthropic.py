@@ -334,6 +334,33 @@ async def test_discovery_pages_through_the_model_list():
                                  "Add credits on its website, then press Check.")
 
 
+def test_a_words_only_step_keeps_its_tools_and_asks_for_no_call_in_each_form():
+    """The step after a limit (turns/runner.py) sends the same tools with tool_choice
+    none: Anthropic's form, OpenAI's, and none to Ollama, whose API has no such field.
+    With no tools there is no tool_choice, which the API would refuse."""
+    from celine.backends.ollama import OllamaBackend
+    tool = {"type": "function", "function": {"name": "notebook__write", "description": "",
+                                             "parameters": {"type": "object"}}}
+    hi = [{"role": "user", "content": "hi"}]
+    words = {"tool_choice": "none"}
+    claude = AnthropicBackend(BackendConfig(
+        id="a/claude-x", kind="anthropic", label="a", base_url=URL, model="claude-x",
+        raw={"provider_kind": "anthropic"}))
+    sent = claude.request_body(hi, [tool], words)
+    assert sent["tool_choice"] == {"type": "none"} and len(sent["tools"]) == 1
+    assert claude.request_body(hi, [tool])["tool_choice"] == {"type": "auto"}
+    assert "tool_choice" not in claude.request_body(hi, [], words)
+    local = build(BackendConfig(id="x", kind="llama-server", label="x", base_url="http://x",
+                                model="m", raw={}))
+    assert local.request_body(hi, [tool], words)["tool_choice"] == "none"
+    assert "tool_choice" not in local.request_body(hi, [tool])
+    assert "tool_choice" not in local.request_body(hi, [], words)
+    ollama = OllamaBackend(BackendConfig(id="o", kind="ollama", label="o",
+                                         base_url="http://o", model="m", raw={}))
+    sent = ollama.request_body(hi, [tool], words)
+    assert sent["tools"] == [tool] and "tool_choice" not in json.dumps(sent)
+
+
 async def test_thinking_sends_the_effort_and_room_for_it_and_no_temperature(monkeypatch):
     bc = BackendConfig(id="a/claude-x", kind="anthropic", label="Anthropic", base_url=URL,
                        model="claude-x", params={"max_tokens": 8192, "temperature": 0.7},

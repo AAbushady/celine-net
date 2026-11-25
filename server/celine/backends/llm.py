@@ -648,14 +648,15 @@ class QueuedBackend:
         """The `affect` field the last call's request carried, None without one."""
         return self._shared.get("affect")
 
-    def for_message(self, message_id: str | None,
-                    thinking: str | None = None) -> "QueuedBackend":
+    def for_message(self, message_id: str | None, thinking: str | None = None,
+                    body: dict[str, Any] | None = None) -> "QueuedBackend":
         """The same task for one message; `thinking` in place of the task's (a reply
-        continued in place goes as a prefill, thinking off)."""
+        continued in place goes as a prefill, thinking off), `body` on top of its."""
         return QueuedBackend(self.llm, self.fixed, role=self.role, priority=self.priority,
                              conversation_id=self.conversation_id, turn_id=self.turn_id,
                              token=self.token, emit=self.emit, lane=self.lane,
-                             message_id=message_id, clock=self.clock, body=self.body,
+                             message_id=message_id, clock=self.clock,
+                             body={**(self.body or {}), **(body or {})} or None,
                              thinking=thinking or self.thinking, images=self.images,
                              shared=self._shared,
                              wait=self.wait, voice=self.voice, fallback=self.fallback,
@@ -676,7 +677,16 @@ class QueuedBackend:
 
     # ---- the call ---------------------------------------------------------------------
 
-    async def stream(self, messages, tools):
+    async def stream(self, messages, tools, body: dict[str, Any] | None = None):
+        """`body`: request fields of this call on top of the task's (base.WORDS_ONLY)."""
+        if body:
+            one = self.for_message(self.message_id, body=body).stream(messages, tools)
+            try:
+                async for ev in one:
+                    yield ev
+            finally:
+                await one.aclose()
+            return
         if self.fixed is not None:
             one = self._attempt(None, messages, tools, None, None, head=None, why=None)
             try:

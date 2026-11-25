@@ -39,6 +39,8 @@ class OllamaBackend(OpenAIBackend):
         if context:
             options["num_ctx"] = int(context)
         for key, value in {**self.cfg.params, **(extra or {})}.items():
+            if key == "tool_choice":
+                continue        # /api/chat has none: a call in a last step is kept, never run
             if key == "reasoning_effort":
                 body["think"] = False if value == "none" else value
             elif key == "response_format":

@@ -55,6 +55,7 @@ class AnthropicBackend(OpenAIBackend):
         system, wire = wire_messages(messages)
         fields = {**self.cfg.params, **(extra or {})}
         fields.pop("temperature", None)
+        choice = fields.pop("tool_choice", None)     # base.WORDS_ONLY: "none"
         if fields.pop("response_format", None):
             system.append({"type": "text", "text": JSON_ONLY})
         body: dict[str, Any] = {"model": model or self.model, "messages": wire,
@@ -77,7 +78,7 @@ class AnthropicBackend(OpenAIBackend):
             at["cache_control"] = dict(cache)
         if tools:
             body["tools"] = [_tool(t) for t in tools]
-            body["tool_choice"] = {"type": "auto"}
+            body["tool_choice"] = {"type": "none" if choice == "none" else "auto"}
         return body
 
     async def _parse(self, res: httpx.Response):

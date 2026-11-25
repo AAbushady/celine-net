@@ -64,7 +64,7 @@ class Script(FakeBackend):
         self.replies = replies
         self.tools: list[bool] = []
 
-    async def stream(self, messages, tools):
+    async def stream(self, messages, tools, body=None):
         self.calls.append(messages)
         self.tools.append(bool(tools))
         for ev in self.replies[min(len(self.calls), len(self.replies)) - 1]:
@@ -79,7 +79,7 @@ class Scripted(FakeBackend):
         super().__init__()
         self.tools, self.crash_on_reply, self.replies = tools, crash_on_reply, 0
 
-    def stream(self, messages, tools):
+    def stream(self, messages, tools, body=None):
         self.calls.append(messages)
         self.replies += 1
         if self.crash_on_reply == self.replies:

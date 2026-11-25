@@ -347,10 +347,12 @@ async def complete(backend, messages, limit: float, tools=(), token=None,
     return "".join(parts) or None
 
 
-def stoppable(backend, messages, tools=(), token=None):
+def stoppable(backend, messages, tools=(), token=None, body: dict | None = None):
     """The backend's events; a Stop ends the wait for the next one at once. A queued
-    backend does that itself (and cancels its HTTP request); a direct one is wrapped."""
-    events = backend.stream(messages, list(tools))
+    backend does that itself (and cancels its HTTP request); a direct one is wrapped.
+    `body`: request fields of this call (backends/base.py WORDS_ONLY)."""
+    events = backend.stream(messages, list(tools), body=body) if body else \
+        backend.stream(messages, list(tools))
     if hasattr(backend, "for_message") or token is None:
         return events
     return _until_stopped(events, token)

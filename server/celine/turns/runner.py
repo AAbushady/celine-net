@@ -8,7 +8,7 @@ import time
 
 from ..conversations import scrub, tree
 from ..backends.base import (
-    ORIGIN, BackendError, Done, ReasoningDelta, TextDelta, ToolCallDelta,
+    ORIGIN, WORDS_ONLY, BackendError, Done, ReasoningDelta, TextDelta, ToolCallDelta,
 )
 import anyio
 
@@ -41,8 +41,8 @@ async def run_turn(turn: dict, store: Store, cfg, backend, bus,
     `max_tool_iterations` steps ran (`rounds` instead when given: a routine's own
     `tool_rounds`, schedules/runs.binding), or the request stays over 85 % of the model's context
     after everything older was shortened (`context_full`), one more step says where the
-    work stands (no call runs in it): its words end the turn `done`, with the limit as its
-    reason_code; without words it ends `capped`."""
+    work stands (sent with tool_choice none, and no call runs in it): its words end the
+    turn `done`, with the limit as its reason_code; without words it ends `capped`."""
     from ..core.cancel import Token
     tid = turn["id"]
     token = token if token is not None else Token(tid)
@@ -261,7 +261,8 @@ async def _run_turn(turn: dict, store: Store, cfg, backend, bus,
         # an empty reply to the limit's line ends the turn at its limit, no failure
         out = await _stream_one(store, cid, tid, parent, backend, step, step_tools,
                                 token, iteration, reopen=reopen, quiet=quiet,
-                                said=said or wrap is not None, secret=_secret_args(registry))
+                                said=said or wrap is not None, secret=_secret_args(registry),
+                                last=wrap is not None)
         reopen, reopen_tail = None, []
         if isinstance(out, _Overflow) and emergency:
             # still too long after the emergency pass: nothing is left to shorten
@@ -646,7 +647,8 @@ class _Overflow:
 
 async def _stream_one(store, cid, tid, parent, backend, messages, tools, token,
                       iteration=0, reopen: dict | None = None, quiet: bool = False,
-                      said: bool = False, secret: dict[str, tuple[str, ...]] | None = None):
+                      said: bool = False, secret: dict[str, tuple[str, ...]] | None = None,
+                      last: bool = False):
     """-> (message id, text, thinking, calls, Done or None), or None when the backend
     failed (recorded), or _Overflow when the request did not fit (the caller compacts
     and tries again, or gives up). `reopen` continues an existing reply in place: its
@@ -654,7 +656,8 @@ async def _stream_one(store, cid, tid, parent, backend, messages, tools, token,
     text goes onto the row only, never out as message.delta. `said`: an earlier step of
     this turn had words, so an empty reply here is the end of the turn, not a failure.
     `secret`: {tool: its arguments that take a secret}, kept out of what a forming call
-    shows and known secrets before the reply is stored (`_learn`)."""
+    shows and known secrets before the reply is stored (`_learn`). `last`: the step after
+    a limit, asked for words and no tool call (WORDS_ONLY)."""
     prefix = ""
     if reopen:
         mid = reopen["message_id"]
@@ -727,7 +730,8 @@ async def _stream_one(store, cid, tid, parent, backend, messages, tools, token,
 
     try:
         # aclosing: a queued backend frees its model slot as soon as we stop reading
-        async with closing(stoppable(backend, messages, tools, token)) as events:
+        async with closing(stoppable(backend, messages, tools, token,
+                                     WORDS_ONLY if last else None)) as events:
             while (ev := await _next_event(events, backend)) is not _END:
                 if token.cancelled:
                     break

@@ -11,6 +11,11 @@ from typing import Literal
 # backend sends it
 ORIGIN = "origin"
 
+# the request fields of a step whose reply holds words and no tool call (a turn's last
+# step at its limit, turns/runner.py), in OpenAI's form; each backend sends them in its
+# own. The tools stay in the request, so the prompt a local server caches stays the same
+WORDS_ONLY = {"tool_choice": "none"}
+
 
 @dataclass(frozen=True, slots=True)
 class TextDelta:

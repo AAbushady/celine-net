@@ -30,16 +30,18 @@ def cfg():
 
 class Replies(FakeBackend):
     """Replies in order (the last one again when they run out); records the tools each
-    request offered."""
+    request offered and the fields it added."""
 
     def __init__(self, replies):
         super().__init__()
         self.replies = replies
         self.offered: list[list[dict]] = []
+        self.bodies: list[dict | None] = []
 
     async def stream(self, messages, tools, body=None):
         self.calls.append(messages)
         self.offered.append(list(tools or []))
+        self.bodies.append(body)
         for ev in self.replies[min(len(self.calls), len(self.replies)) - 1]:
             yield ev
 
@@ -220,8 +222,8 @@ async def test_continue_on_a_capped_turn_gets_a_fresh_step_budget(store, cfg):
 
 async def test_at_the_step_limit_her_last_step_says_where_the_work_stands(store, cfg):
     """The step after the limit has the app's line last, in that request only, with the
-    same tools (the cached prefix holds); her words end the turn done, the limit its
-    reason_code, and the line is stored nowhere."""
+    same tools (the cached prefix holds) and tool_choice none, so its reply is words; her
+    words end the turn done, the limit its reason_code, and the line is stored nowhere."""
     cfg.settings.general.update({"max_tool_iterations": 2})
     reg = _registry(cfg, Notebook())
     cid = await conversations.create(store)
@@ -234,6 +236,7 @@ async def test_at_the_step_limit_her_last_step_says_where_the_work_stands(store,
         "reached its limit of 2 steps" in line["content"]
     assert not any("limit of" in str(m.get("content")) for m in b.calls[1])
     assert b.offered[-1] == b.offered[0]
+    assert b.bodies == [None, None, {"tool_choice": "none"}]
     state, code, reason, stored = await store.read(lambda c: (
         *c.execute("SELECT state, reason_code, reason FROM turns WHERE id=?",
                    (turn["id"],)).fetchone(),

@@ -260,11 +260,12 @@ class Net:
         self.cfg = SimpleNamespace(id=name, base_url=url, raw={}, label=name)
         self.supports_tools, self.supports_images = True, False
         self.script = [TextDelta("a"), TextDelta("b"), Done(reason="stop")]
-        self.calls, self.fail, self.models = 0, None, []
+        self.calls, self.fail, self.models, self.bodies = 0, None, [], []
 
     async def stream(self, messages, tools, body=None, model=None):
         self.calls += 1
         self.models.append(model or self.model)
+        self.bodies.append(body)
         if self.fail:
             raise self.fail
         for ev in self.script:
@@ -316,6 +317,20 @@ async def test_streaming_frees_the_slot_at_done_or_when_left_early(tmp_path, mon
     assert len(llm.scheduler.running) == 1
     await events.aclose()
     assert llm.scheduler.running == []
+
+
+async def test_a_calls_own_fields_go_on_top_of_its_tasks_for_that_call_only(
+        tmp_path, monkeypatch):
+    """A turn's last step at its limit asks for words only (base.WORDS_ONLY): the queued
+    backend sends it on top of its task's fields, and the next call goes without."""
+    from celine.backends.base import WORDS_ONLY
+    llm, nets = routed(tmp_path, monkeypatch, {"chat": {"chain": ["main/big"]}})
+    bound = llm.bind(role="chat", priority=I, conversation_id="c1")
+    bound.body = {"seed": 7}
+    for body in (WORDS_ONLY, None):
+        events = bound.stream([{"role": "user", "content": "hi"}], [], body=body)
+        assert isinstance([ev async for ev in events][-1], Done)
+    assert nets["main/big"].bodies == [{"seed": 7, "tool_choice": "none"}, {"seed": 7}]
 
 
 async def test_an_error_moves_on_to_the_next_model(tmp_path, monkeypatch):
