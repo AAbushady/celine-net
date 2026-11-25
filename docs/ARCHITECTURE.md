@@ -1791,7 +1791,8 @@ Daydream, Followed sites and Watch videos ship `skip`).
 **Variables.** The prompt, the reviewer prompt and the note are filled from the run's
 night, never from the clock (`schedules.fill`): `{{date}}` (for a `daytime` schedule the
 calendar date of its slot), `{{day_before}}`,
-`{{weekday}}`, `{{result:<schedule>}}` (that schedule's answer of the same night), the
+`{{weekday}}`, `{{result:<schedule>}}` (that schedule's answer of the same night, or why it
+has none and the note it left when the notebook has it), the
 agent's `{{name}}` and `{{pronouns}}`, and `{{username}}`. When the run starts, `schedules/variables.py` fills
 `{{mood}}`, `{{on_mind}}`, `{{tool_failures}}`, `{{night_runs}}` and `{{voice_counts}}`.
 

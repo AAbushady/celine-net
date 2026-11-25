@@ -176,11 +176,10 @@ def night_runs(c: sqlite3.Connection, cfg, night: date, root: Path | None) -> st
     done. Note watched/2026-11-12.md, written 12 Nov 01:43, 54 lines." A run with an
     error or a reason says it; a note that is not there says so."""
     from ..clock import zone
-    from ..skills.anchors import lines_of
     from . import fill, run_date, shown
-    from .runs import first_slot, results
+    from .runs import first_slot, note_facts, results
     tz = zone(cfg)
-    res = results(c, night.isoformat())
+    res = results(c, night.isoformat(), cfg, root)
     schedules = getattr(cfg, "schedules", None) or {}
     out = []
     for r in c.execute("SELECT schedule, slot, again_of, state, error, reason FROM runs "
@@ -195,13 +194,8 @@ def night_runs(c: sqlite3.Connection, cfg, night: date, root: Path | None) -> st
             # the date its first try filled in (a retry after midnight keeps it)
             path = fill(cfg, s.note, run_date(s, datetime.fromisoformat(first_slot(c, r)), tz),
                         res)
-            p = root / path if root is not None else None
-            if p is not None and p.is_file():
-                at = datetime.fromtimestamp(p.stat().st_mtime, timezone.utc).astimezone(tz)
-                n = len(lines_of(p.read_text(errors="replace"))[0])
-                line += f" Note {path}, written {at:%d %b %H:%M}, {n} lines."
-            else:
-                line += f" Note {path}: not in the notebook."
+            facts = note_facts(root, path, tz)
+            line += f" Note {path}, {facts}." if facts else f" Note {path}: not in the notebook."
         out.append(line)
     return "\n".join(out) or NONE
 

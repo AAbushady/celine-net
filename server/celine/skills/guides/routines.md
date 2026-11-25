@@ -53,4 +53,5 @@ with it; the next run of the routine is told with its prompt that the last one d
 finish, and why.
 
 A prompt may hold {{date}}, {{day_before}}, {{weekday}}, {{mood}}, {{on_mind}} and
-{{result:<routine>}} (that routine's answer of the same night).
+{{result:<routine>}} (that routine's answer of the same night; a run that ended without
+one says why, and names its note with its time and lines when the notebook has it).

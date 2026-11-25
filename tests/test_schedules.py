@@ -1543,13 +1543,55 @@ async def test_a_later_run_hears_which_of_tonights_notes_are_not_there(store, cf
         add_run(c, "r2", "world", slot="2026-10-10T02:00:00.000+00:00", result="The news.")
         add_run(c, "r3", "dream", slot="2026-10-10T03:00:00.000+00:00", state="skipped")
     await store.write(three)
-    res = await store.read(lambda c: runs_mod.results(c, "2026-10-10"))
+    res = await store.read(lambda c: runs_mod.results(c, "2026-10-10", cfg, root))
     assert res["review"] == f"Reviewing the night.\n\n({lost})"
     assert res["world"] == "The news."
     gone = await store.read(lambda c: runs_mod.unwritten(c, cfg, "2026-10-10", "merge", root))
     assert gone == [f"- diary/2026-10-10-review.md (Review, its run of Sat 10 Oct 01:00): {lost}"]
     assert await store.read(lambda c: runs_mod.unwritten(
         c, cfg, "2026-10-10", "review", root)) == [], "its own is not listed"
+
+
+async def test_a_run_that_ended_without_an_answer_names_the_note_it_left(store, cfg, tmp_path):
+    """Bug 133: Review wrote its whole note, failed, and its retry stopped at its time
+    limit; the run after it read only "(no result: ...)" and took the note for lost. Its
+    result names the note under the first try's date, when it was written and its lines.
+    A run whose note is not there says only why."""
+    cfg.timezone = "Europe/Berlin"                       # 03:33 UTC is 05:33 there
+    cfg.schedules = {"review": _s("review", note="diary/{{date}}-review.md"),
+                     "world": _s("world", note="diary/{{date}}-world.md")}
+    root = tmp_path / "nb"
+    (root / "diary").mkdir(parents=True)
+    note = root / "diary" / "2026-10-10-review.md"
+    note.write_text("# Review\n\nEvery talk of the night.\n")
+    at = datetime(2026, 10, 10, 3, 33, tzinfo=timezone.utc).timestamp()
+    os.utime(note, (at, at))
+    stopped = "Stopped at its time limit of 180 minutes, with 1 sub-agent still working: audit."
+
+    def three(c):
+        add_run(c, "r1", "review", slot="2026-10-10T01:00:00.000+00:00", state="failed",
+                error="No answer")
+        add_run(c, "r2", "review", slot="2026-10-10T01:20:00.000+00:00", state="failed",
+                error=stopped, again_of="r1")
+        add_run(c, "r3", "world", slot="2026-10-10T02:00:00.000+00:00", state="failed",
+                error="No answer")
+    await store.write(three)
+    res = await store.read(lambda c: runs_mod.results(c, "2026-10-10", cfg, root))
+    assert res["review"] == (f"(no result: {stopped} Its note diary/2026-10-10-review.md is in "
+                             f"the notebook, written 10 Oct 05:33, 3 lines.)")
+    assert res["world"] == "(no result: No answer)"
+    assert await store.read(lambda c: runs_mod.results(c, "2026-10-10", cfg, None)) == {
+        "review": f"(no result: {stopped})", "world": "(no result: No answer)"}, "no notebook"
+
+    def again(c):
+        add_run(c, "r4", "world", slot="2026-10-10T02:40:00.000+00:00", state="failed",
+                error="The model broke", again_of="r3")
+    await store.write(again)
+    (root / "diary" / "2026-10-10-world.md").write_text("News.")
+    os.utime(root / "diary" / "2026-10-10-world.md", (at, at))
+    assert (await store.read(lambda c: runs_mod.results(c, "2026-10-10", cfg, root)))["world"] \
+        == ("(no result: The model broke. Its note diary/2026-10-10-world.md is in the notebook, "
+            "written 10 Oct 05:33, 1 line.)"), "the latest run counts; a why without a stop"
 
 
 async def test_a_daytime_routines_note_is_looked_for_under_its_own_runs_date(store, cfg, tmp_path):

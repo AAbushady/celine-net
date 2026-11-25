@@ -77,7 +77,9 @@ and then went on past (ok tool calls after its last write of it, the note older 
 last of them) gets its final answer under what it wrote, and the answer is the result
 (bug 89: a note written first as a log kept its placeholder); what the run wrote stays (bug
 94: the app never replaces a note). With no final answer the note is the result still, and the run's
-`error` says how many calls came after it. A later run of the same night reads that error under the result (`results`), and its
+`error` says how many calls came after it. A later run of the same night reads that error under the result (`results`), a
+run that ended with none says why and, when the notebook has its note, which note it is,
+when it was written and its lines (bug 133), and its
 prompt ends with the night's notes that are not in the notebook, each with why (`unwritten`,
 missing.md), so it does not read a path that is empty as if it held something. The run is over
 when its conversation and its sub-agents are quiet and every sub-agent has reported
@@ -418,20 +420,51 @@ def first_slot(c: sqlite3.Connection, r) -> str:
     return _chain(c, r)[-1]["slot"]
 
 
-def results(c: sqlite3.Connection, night: str) -> dict[str, str]:
+def notebook(cfg):
+    """The agent's notebook folder, None without an agent."""
+    return cfg.agent.notebook if getattr(cfg, "agent", None) else None
+
+
+def note_facts(root, path: str, tz) -> str | None:
+    """"written 12 Nov 01:43, 54 lines" of the note at `path` in the notebook at `root`,
+    None when it is not there."""
+    from ..skills.anchors import lines_of
+    p = root / path if root is not None else None
+    if p is None or not p.is_file():
+        return None
+    at = datetime.fromtimestamp(p.stat().st_mtime, timezone.utc).astimezone(tz)
+    n = len(lines_of(p.read_text(errors="replace"))[0])
+    return f"written {at:%d %b %H:%M}, {n} line{'' if n == 1 else 's'}"
+
+
+def results(c: sqlite3.Connection, night: str, cfg, root) -> dict[str, str]:
     """{{result:<schedule>}} of every schedule with a finished run that night: its
     answer, with the run's error under it when it has one (its note not written, or
-    written before its last calls), or "(no result: <why>)"; the latest run of a
-    schedule counts."""
+    written before its last calls), or "(no result: <why>)", with its note when the
+    notebook at `root` has it (bug 133: a review written in full read to the run after
+    it as if nothing was left); the latest run of a schedule counts."""
     out: dict[str, str] = {}
-    for r in c.execute("SELECT schedule, state, result, error, reason FROM runs WHERE "
-                       "night = ? AND state IN ('done', 'failed', 'skipped', 'stopped') "
-                       "ORDER BY slot",
-                       (night,)):
+    ended: dict[str, sqlite3.Row] = {}
+    for r in c.execute("SELECT schedule, slot, again_of, state, result, error, reason FROM "
+                       "runs WHERE night = ? AND state IN ('done', 'failed', 'skipped', "
+                       "'stopped') ORDER BY slot", (night,)):
         if r["state"] == "done" and r["result"]:
             out[r["schedule"]] = r["result"] + (f"\n\n({r['error']})" if r["error"] else "")
+            ended.pop(r["schedule"], None)
         else:
-            out[r["schedule"]] = f"(no result: {r['error'] or r['reason'] or 'no answer'})"
+            ended[r["schedule"]] = r
+    tz, every = zone(cfg), getattr(cfg, "schedules", None) or {}
+    for name, r in ended.items():
+        why = (r["error"] or r["reason"] or "no answer").strip()
+        s, kept = every.get(name), ""
+        if s is not None and s.note:
+            # the date its first try filled in, as the run wrote it
+            path = fill(cfg, s.note, run_date(s, datetime.fromisoformat(first_slot(c, r)), tz),
+                        out)
+            if facts := note_facts(root, path, tz):
+                kept = (" " if why.endswith((".", "!", "?")) else ". ") + \
+                    f"Its note {path} is in the notebook, {facts}."
+        out[name] = f"(no result: {why}{kept})"
     return out
 
 
@@ -441,7 +474,7 @@ def unwritten(c: sqlite3.Connection, cfg, night: str, own: str, root) -> list[st
     each, the note, its routine, the run's time and why, from the run's error or reason.
     A note's path has its own run's date (run_date of its first try): a daytime routine's
     22:00 run fills in that date, never the next one of the run that asks (bug 113)."""
-    res, tz = results(c, night), zone(cfg)
+    res, tz = results(c, night, cfg, root), zone(cfg)
     last: dict[str, sqlite3.Row] = {}
     for r in c.execute("SELECT schedule, slot, again_of, state, error, reason FROM runs "
                        "WHERE night = ? AND state IN ('done', 'failed', 'stopped') "
@@ -1155,7 +1188,8 @@ class Scheduler:
                                           "fresh": fresh})
             night = date.fromisoformat(r["night"])
             await self._backups(night)
-            res = await store.read(lambda c: results(c, r["night"]))
+            root = notebook(cfg)
+            res = await store.read(lambda c: results(c, r["night"], cfg, root))
             note = fill(cfg, s.note, day, res) if s.note else ""
             # what the note is its own against: what was there before its turns; a note
             # it touched since the run began is its own whole
@@ -1167,7 +1201,6 @@ class Scheduler:
             if fresh:
                 prompt = fill(cfg, s.prompt, day, res, await extras(self.app, s.prompt, night))
                 # tonight's notes that earlier runs left out: nothing there to read
-                root = cfg.agent.notebook if getattr(cfg, "agent", None) else None
                 gone = await store.read(lambda c: unwritten(c, cfg, r["night"], s.name, root))
                 if gone:
                     prompt += "\n\n" + prompts.fill(cfg, __file__, "missing.md", lines="\n".join(gone))
@@ -1270,9 +1303,8 @@ class Scheduler:
         data = getattr(cfg, "data_dir", None)
         if data is None:
             return
-        root = cfg.agent.notebook if getattr(cfg, "agent", None) else None
         try:
-            await anyio.to_thread.run_sync(nightly, data, cfg.db_path, root, night,
+            await anyio.to_thread.run_sync(nightly, data, cfg.db_path, notebook(cfg), night,
                                            cfg.r("backup_keep_days"))
         except Exception:                      # noqa: BLE001 - the run goes on
             log.exception("backup failed", extra={"event": "backup.failed"})

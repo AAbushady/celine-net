@@ -20,8 +20,8 @@ from ..settings.registry import ROLES
 from ..clock import zone
 from ..core.route_params import TheConfig, TheServices, TheStore
 from . import VARIABLES, fill, run_date, run_roles, shown, words
-from .runs import IDLE_MINUTES, LATE_MINUTES, ROW, STOPPED, _repeated, first_slot, results, \
-    view as run_view
+from .runs import IDLE_MINUTES, LATE_MINUTES, ROW, STOPPED, _repeated, first_slot, notebook, \
+    results, view as run_view
 
 router = APIRouter(prefix="/api")
 DAYS = 14                       # the past days the page shows
@@ -251,7 +251,7 @@ async def preview(request: Request, store: TheStore, cfg: TheConfig, services: T
     night = _date(body["night"], "night")
     if not isinstance(body["text"], str):
         raise Invalid("text", "The text is text.")
-    res = await store.read(lambda c: results(c, night.isoformat()))
+    res = await store.read(lambda c: results(c, night.isoformat(), cfg, notebook(cfg)))
     from .variables import extras
     return {"text": fill(cfg, body["text"], night, res,
                          await extras(services, body["text"], night))}
@@ -320,7 +320,7 @@ async def get_run(services: TheServices, rid: str) -> dict:
     if r is None:
         raise NotFound("run")
     s = cfg.schedules.get(r["schedule"])
-    res = await store.read(lambda c: results(c, r["night"]))
+    res = await store.read(lambda c: results(c, r["night"], cfg, notebook(cfg)))
 
     def filled(text: str) -> str | None:
         return fill(cfg, text, run_date(s, datetime.fromisoformat(slot), zone(cfg)),
