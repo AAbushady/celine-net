@@ -1,6 +1,6 @@
 """Lock archived chats (conversations/store.locked): an archived conversation takes
-nothing it does on its own, its reviews leave it out, the user's own message opens it
-again; a deleted one is always locked."""
+nothing it does on its own, its reviews list it marked archived, the user's own message
+opens it again; a deleted one is always locked and out of the reviews."""
 from __future__ import annotations
 
 from types import SimpleNamespace
@@ -111,14 +111,16 @@ async def test_a_mission_of_an_archived_chat_is_not_woken_or_watched(store):
     assert await delivered() == before, "everyone working is not the archived mission"
 
 
-async def test_the_agents_reviews_leave_an_archived_chat_out_and_its_search_marks_it(store):
+async def test_the_agents_reviews_list_an_archived_chat_marked(store):
     cfg = load()
     cfg.timezone = "UTC"
     skill = PastConversations(cfg)
-    gone = await _archived(store)
     open_ = await conversations.create(store, "Groceries")
     _, tid, _ = await user_says(store, open_, "buy milk")
     await turns.transition(store, tid, open_, "done")
+    gone = await _archived(store)
+    trashed = await _archived(store, "Old plans")
+    await conversations.delete(store, trashed)
     here = await conversations.create(store, "Self-review", kind="background")
     ctx = ToolContext(conversation_id=here, turn_id="t", tool_call_id="x", store=store,
                       config=cfg, emit=None)
@@ -127,12 +129,19 @@ async def test_the_agents_reviews_leave_an_archived_chat_out_and_its_search_mark
         (open_,)).fetchone()[0]))[:10]
 
     day = (await skill.list_day(ctx, today)).content
-    assert open_[:8] in day and gone[:8] not in day
+    assert f'- {open_[:8]} chat "Groceries": #1' in day
+    assert f'- {gone[:8]} chat "Download all videos from this:", archived: #1' in day, \
+        "the day's index has the chat the user archived that night"
+    assert trashed[:8] not in day, "a deleted one is out"
+    newest = (await skill.list(ctx, "chat")).content
+    assert f'- {gone[:8]} chat "Download all videos from this:", archived: started' in newest
+    assert trashed[:8] not in newest
     found = (await skill.search(ctx, "videos")).content
     assert f"(conversation {gone[:8]}, archived)" in found, "found on purpose, marked"
     assert (await skill.read(ctx, gone[:8])).content.startswith(
         f"conversation {gone[:8]}, archived:")
-    assert await store.read(last_exchange) == ["buy milk"], "the routine's {{on_mind}} skips it"
+    assert await store.read(last_exchange) == ["download all videos from this page"], \
+        "the routine's {{on_mind}} reads the last exchange in it"
 
 
 async def test_the_users_message_opens_it_again_and_the_agent_answers(api, store):

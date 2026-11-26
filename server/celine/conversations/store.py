@@ -394,8 +394,9 @@ def _refuse_busy(c: sqlite3.Connection, ids: list[str], users_only: bool = False
 
 # Settings > General "Lock archived chats". A locked conversation takes nothing it
 # does on its own: no turn of its own starts or goes on there (turns/store.claim), nothing
-# but the user's own messages lands there (intercom/deliver.py), its intercom refuses to
-# write there (intercom/addresses.py) and its reviews leave it out. A deleted one is
+# but the user's own messages lands there (intercom/deliver.py) and its intercom refuses to
+# write there (intercom/addresses.py); its reviews still read it, marked archived
+# (skills/conversations.py, schedules/variables.py). A deleted one is
 # always locked. Every reader is SQL in a transaction, so the switch is in the database:
 # kv LOCK_KEY, written from the setting whenever the settings load (reload.apply, the
 # start), on ("1") until then.

@@ -85,15 +85,14 @@ def last_thoughts(root: Path | None, n: int = THOUGHTS) -> list[str]:
 
 
 def last_exchange(c: sqlite3.Connection) -> list[str]:
-    """The newest message the user wrote it in a chat, and its newest reply there; a
-    locked chat (conversations/store.locked) is left out."""
-    from ..conversations.store import locked_sql
+    """The newest message the user wrote it in a chat, and its newest reply there; an
+    archived chat counts, a deleted one does not."""
     out = []
     for where in (FROM_USER, "m.role = 'assistant' AND m.author = 'model'"):
         r = c.execute(
             "SELECT m.content FROM messages m JOIN conversations c ON c.id = "
             f"m.conversation_id WHERE c.kind = 'chat' AND {where} AND "
-            f"m.content != '' AND NOT {locked_sql()} "
+            "m.content != '' AND c.trashed_at IS NULL "
             "ORDER BY m.created_at DESC LIMIT 1").fetchone()
         if r:
             out.append(r[0][:600])
@@ -122,10 +121,9 @@ def tool_failures(c: sqlite3.Connection, night: date, tz) -> str:
     per tool with how many of its calls that night failed, the most failures first, and
     under it a line per error (its first
     ERROR_CHARS, the most frequent ERRORS_SHOWN) with the conversations it happened in,
-    each by title and its short id as past_conversations takes it; none of a locked
-    conversation (conversations/store.locked). The error of a call that went on as a job is
-    the job's result: the call's own is the line that said the job began."""
-    from ..conversations.store import locked_sql
+    each by title and its short id as past_conversations takes it; an archived conversation's
+    count, a deleted one's do not. The error of a call that went on as a job is the job's
+    result: the call's own is the line that said the job began."""
     lo = night_start(night, tz)
     rows = c.execute(
         "SELECT tc.name, coalesce(j.result, r.content) AS error, cv.id AS cid, "
@@ -135,12 +133,12 @@ def tool_failures(c: sqlite3.Connection, night: date, tz) -> str:
         "LEFT JOIN messages r ON r.id = tc.result_message_id "
         "LEFT JOIN jobs j ON j.id = tc.job_id "
         "WHERE tc.state = 'error' AND tc.started_at >= ? AND tc.started_at < ? "
-        f"AND NOT {locked_sql('cv')} ORDER BY tc.started_at", (iso(lo), iso(lo + timedelta(days=1)))).fetchall()
+        "AND cv.trashed_at IS NULL ORDER BY tc.started_at", (iso(lo), iso(lo + timedelta(days=1)))).fetchall()
     # every call of the night per tool, failed or not: the count a failure rate is of
     calls = dict(c.execute(
         "SELECT tc.name, count(*) FROM tool_calls tc JOIN messages m ON m.id = tc.message_id "
         "JOIN conversations cv ON cv.id = m.conversation_id WHERE tc.started_at >= ? AND "
-        f"tc.started_at < ? AND NOT {locked_sql('cv')} GROUP BY tc.name",
+        "tc.started_at < ? AND cv.trashed_at IS NULL GROUP BY tc.name",
         (iso(lo), iso(lo + timedelta(days=1)))).fetchall())
     # tool -> error -> [count, {conversation: its label}], in the order first seen
     tools: dict[str, dict[str, list]] = defaultdict(dict)

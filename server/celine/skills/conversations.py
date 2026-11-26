@@ -13,7 +13,6 @@ from typing import Annotated, Literal
 
 from ..conversations import store as conversations, tree
 from ..core.ids import iso
-from ..conversations.store import locked_sql
 from ..turns.compact import one_line
 from . import ToolContext, ToolResult, guide, knob, parts, tool, described
 from ..clock import zone
@@ -252,8 +251,8 @@ class PastConversations:
         not a source), a last turn that failed or was cut, the first and the last line,
         each after the name of who wrote it ({{username}}, or {{name}} for yours).
         The current conversation is left out of the list, and one line after it counts its
-        turns and tool calls of that day; the archived ones are left out while Lock
-        archived chats is on. Read one further with past_conversations__read."""
+        turns and tool calls of that day. An archived one is marked: it is over, read it
+        and leave its tasks. Read one further with past_conversations__read."""
         try:
             day = dt.date.fromisoformat(str(date).strip())
         except ValueError:
@@ -263,16 +262,17 @@ class PastConversations:
         lo, hi = (iso(dt.datetime.combine(d, dt.time(), tz))
                   for d in (day, day + dt.timedelta(days=1)))
         here = ctx.conversation_id
-        rows, mine = await ctx.store.read(lambda c: (self._day(c, lo, hi, here, kind),
-                                                     self._mine(c, lo, hi, here, kind)))
+        rows, mine, lock = await ctx.store.read(lambda c: (
+            self._day(c, lo, hi, here, kind), self._mine(c, lo, hi, here, kind),
+            conversations.lock_archived(c)))
         of = f" {kind}" if kind else ""
         if not rows and mine is None:
             return ToolResult(content=f"No{of} conversation of yours has messages on {day}.")
         out = [f"{day}: {len(rows)} conversation{'s' if len(rows) != 1 else ''}" if rows
                else f"{day}: no other{of} conversation of yours has messages then"]
         for r in rows:
-            line = (f"- {r['id'][:8]} {r['kind']} \"{r['title'] or 'Untitled'}\": "
-                    f"#{r['first']} to #{r['last']}, {r['turns']} turns, "
+            line = (f"- {r['id'][:8]} {r['kind']} \"{r['title'] or 'Untitled'}\""
+                    f"{_archived(r, lock)}: #{r['first']} to #{r['last']}, {r['turns']} turns, "
                     f"{_calls(r['calls'])}")
             if r["ended"]:
                 line += f", {r['ended']}"
@@ -299,22 +299,23 @@ class PastConversations:
         Returns: one line each: id, kind, title, when it started and when it last moved,
         a mission's status, a run's outcome, a last turn that failed or was cut, and its
         last line after the name of who wrote it ({{username}}, or {{name}} for yours).
-        The current conversation is left out, and the archived ones while Lock archived
-        chats is on. Read one with past_conversations__read."""
+        The current conversation is left out. An archived one is marked: it is over, read
+        it and leave its tasks. Read one with past_conversations__read."""
         from ..conversations.store import last_said
         n = min(max(int(limit or 10), 1), LISTED)
 
         def fn(c):
             rows = c.execute(
                 f"SELECT c.id, c.title, {KIND_SQL} AS kind, c.trigger_key, c.created_at, "
-                "c.updated_at, c.active_leaf_id, mi.status FROM conversations c LEFT JOIN "
-                "missions mi ON mi.conversation_id = c.id WHERE c.id != ? AND NOT "
-                f"{locked_sql()} AND {KIND_SQL} = coalesce(?, {KIND_SQL}) AND "
+                "c.updated_at, c.archived_at, c.active_leaf_id, mi.status FROM conversations c "
+                "LEFT JOIN missions mi ON mi.conversation_id = c.id WHERE c.id != ? AND "
+                f"c.trashed_at IS NULL AND {KIND_SQL} = coalesce(?, {KIND_SQL}) AND "
                 "c.active_leaf_id IS NOT NULL ORDER BY c.updated_at DESC, c.id DESC LIMIT ?",
                 (ctx.conversation_id, kind, n)).fetchall()
             return [{**dict(r), "ended": _ended(c, r["id"], r["trigger_key"]),
-                     "last": last_said(c, r["active_leaf_id"])} for r in rows]
-        rows = await ctx.store.read(fn)
+                     "last": last_said(c, r["active_leaf_id"])} for r in rows], \
+                conversations.lock_archived(c)
+        rows, lock = await ctx.store.read(fn)
         if not rows:
             return ToolResult(content=f"No {kind + ' ' if kind else ''}conversations yet.",
                               display={"conversations": 0})
@@ -326,8 +327,8 @@ class PastConversations:
             said = r["last"]
             last = (f"\n  last: {self._who(said['role'], said['author'])}: {said['line']}"
                     if said and said["line"] else "")
-            lines.append(f"- {r['id'][:8]} {r['kind']} \"{r['title'] or 'Untitled'}\": "
-                         f"{', '.join(facts)}" + last)
+            lines.append(f"- {r['id'][:8]} {r['kind']} \"{r['title'] or 'Untitled'}\""
+                         f"{_archived(r, lock)}: {', '.join(facts)}" + last)
         return ToolResult(content=self.cfg.substitute("\n".join(lines)),
                           display={"conversations": len(rows)})
 
@@ -349,11 +350,11 @@ class PastConversations:
              kind: str | None = None) -> list[dict]:
         out = []
         for r in c.execute(
-                f"SELECT c.id, c.title, {KIND_SQL} AS kind, c.trigger_key FROM messages m "
-                "JOIN conversations c ON c.id = m.conversation_id "
+                f"SELECT c.id, c.title, {KIND_SQL} AS kind, c.trigger_key, c.archived_at "
+                "FROM messages m JOIN conversations c ON c.id = m.conversation_id "
                 "WHERE m.created_at >= ? AND m.created_at < ? "
                 "AND m.role IN ('user', 'assistant') AND c.id != ? "
-                f"AND NOT {locked_sql()} AND {KIND_SQL} = coalesce(?, {KIND_SQL}) "
+                f"AND c.trashed_at IS NULL AND {KIND_SQL} = coalesce(?, {KIND_SQL}) "
                 "GROUP BY c.id "
                 "ORDER BY min(m.created_at)", (lo, hi, here, kind)).fetchall():
             items = [i for i in _items(c, r["id"])
