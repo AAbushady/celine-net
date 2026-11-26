@@ -185,17 +185,42 @@ async def test_an_always_note_over_the_limit_carries_its_head_and_marked_lines(
     assert _carried(got, "jobs.md") == whole.strip(), "at the limit: whole"
     assert _carried(got, "people/sam-jobs.md") == (
         "load: always\nkeys: jobs\n!! the interview is on friday\n- !! never call before 10"
-        '\n\nrest via notebook__read(path="people/sam-jobs.md")')
+        "\n\ncarried: 4 of 205 lines, up to 1,536 bytes; "
+        'rest via notebook__read(path="people/sam-jobs.md")')
     first = _carried(got, "plain.md")
-    assert first.endswith('\n\nrest via notebook__read(path="plain.md")')
+    assert first.endswith("lines, up to 1,536 bytes; "
+                          'rest via notebook__read(path="plain.md")')
     assert first.startswith("load: always\n\na line of the note\n")
-    assert len(first.split("\n\nrest via")[0].encode()) <= loads.ALWAYS_MAX
+    assert len(first.split("\n\ncarried: ")[0].encode()) <= loads.ALWAYS_MAX
     assert _carried(got, "samples.md").endswith("a line of the note"), "its voice whole"
 
     await write_notes(store, cfg, {"jobs.md": whole + "y"})        # one byte over
     got = await select_turn(store, cfg, None, cid, 2)
-    assert _carried(got, "jobs.md") == \
-        'load: always\nkeys: jobs\n\nrest via notebook__read(path="jobs.md")'
+    assert _carried(got, "jobs.md") == ("load: always\nkeys: jobs\n\ncarried: 2 of 4 lines, "
+                                        'up to 1,536 bytes; rest via notebook__read(path="jobs.md")')
+
+
+async def test_an_always_note_keeps_each_entry_whole_and_counts_the_marked_left_out(
+        store, tmp_path):
+    cfg = notes_cfg(tmp_path)
+    wrapped = "- !! " + "w" * 60 + "\n  the wrapped end of the first entry\n"
+    long = "- !! " + "z" * 700 + "\n  its wrapped end\n"
+    sub = "- a plain entry\n  - !! a marked sub-item\n    wrapped under the sub-item\n"
+    note = ("load: always\n\n" + wrapped + "filler line\n" * 60 + sub + long + long
+            + "- !! a short one after the long ones\n")
+    unmarked = "load: always\n\n" + ("- an item that wraps " + "v" * 300 + "\n  and ends here\n") * 6
+    await write_notes(store, cfg, {"ledger.md": note, "list.md": unmarked})
+    cid = await conversations.create(store)
+    got = await select_turn(store, cfg, None, cid, 1)
+    total = len(note.splitlines())
+    assert _carried(got, "ledger.md") == (
+        "load: always\n" + wrapped + "  - !! a marked sub-item\n    wrapped under the sub-item\n"
+        + long.rstrip() + f"\n\ncarried: 7 of {total} lines, up to 1,536 bytes; left out: "
+        '2 lines marked !!; rest via notebook__read(path="ledger.md")'), \
+        "whole entries in order up to the first that does not fit; the ones after it counted"
+    carried = _carried(got, "list.md").split("\n\ncarried: ")
+    assert carried[0].endswith("and ends here"), "no entry cut in its middle"
+    assert carried[1] == '10 of 14 lines, up to 1,536 bytes; rest via notebook__read(path="list.md")'
 
 
 # ---- every tool result with its tool's name ------------------------------------------------

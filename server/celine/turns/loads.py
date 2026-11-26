@@ -6,8 +6,9 @@ takes, tokens.result_cap).
 
 Notes, from its notebook: a note whose head has `load: always` and the notes on the user,
 `people/{{username}}.md` and `people/{{username}}-*.md`; one over ALWAYS_MAX bytes
-carries only its head lines and its `!!` lines (head_of) and names notebook__read for
-the rest, its "Love this" samples (conversations/samples.py PATH) aside. Never: a note
+carries only its head lines and its `!!` entries, each whole (head_of), counts what it
+carries and names notebook__read for the rest, its "Love this" samples
+(conversations/samples.py PATH) aside. Never: a note
 whose `load:` line says off or names only other words, the notes the user left out here
 (`conversations.notes_off`), and anything outside a sub-agent's folder. Any other note
 it reads with notebook__read: the result is the note, and it ages like any other. A
@@ -126,21 +127,51 @@ def key_in(text: str, keys: list[str]) -> str | None:
 _MARKED = re.compile(r"\s*(?:[-*]\s+)?!!")
 
 
+def _indent(line: str) -> int:
+    return len(line) - len(line.lstrip())
+
+
+def entries(lines: list[str]) -> list[list[str]]:
+    """`lines` as entries: a line with the lines under it, each indented deeper than it
+    (a wrapped line, a sub-item). A blank line is an entry of its own, and a line marked
+    `!!` always starts one."""
+    out: list[list[str]] = []
+    for line in lines:
+        first = out[-1][0] if out else ""
+        if (line.strip() and first.strip() and not _MARKED.match(line)
+                and _indent(line) > _indent(first)):
+            out[-1].append(line)
+        else:
+            out.append([line])
+    return out
+
+
 def head_of(text: str, rel: str) -> str:
-    """What it carries of an always-loaded note over ALWAYS_MAX bytes: its head lines
-    (up to the first blank line) and the lines it marked with `!!`, or without any
-    mark its first lines, at most ALWAYS_MAX bytes either way, then one line naming
-    where the rest is."""
+    """What it carries of an always-loaded note over ALWAYS_MAX bytes: its head lines (up
+    to the first blank line) and the entries it marked with `!!`, or without any mark its
+    first entries, in the note's order up to the first that does not fit in ALWAYS_MAX
+    bytes, an entry whole or not at all (`entries`); then one line counting the lines it
+    carries of the note's lines and the marked ones left out, and naming where the rest is."""
     lines = text.splitlines()
     end = next((i for i, line in enumerate(lines) if not line.strip()), len(lines))
-    marked = [line for line in lines[end:] if _MARKED.match(line)]
-    keep, used = [], 0
-    for line in lines[:end] + marked if marked else lines:
-        used += len(line.encode()) + 1
-        if used > ALWAYS_MAX:
+    body = entries(lines[end:])
+    marked = [e for e in body if _MARKED.match(e[0])]
+    units = [[line] for line in lines[:end]] + (marked or body)
+    keep: list[str] = []
+    used = fits = 0
+    for unit in units:
+        size = sum(len(line.encode()) + 1 for line in unit)
+        if used + size > ALWAYS_MAX:
             break
-        keep.append(line)
-    return "\n".join(keep).rstrip() + f'\n\nrest via notebook__read(path="{rel}")'
+        keep += unit
+        used += size
+        fits += 1
+    carried = "\n".join(keep).rstrip()
+    left = sum(1 for e in units[fits:] if _MARKED.match(e[0]))
+    count = (f"carried: {len(carried.splitlines())} of {len(lines)} lines, up to "
+             f"{ALWAYS_MAX:,} bytes; " + (f"left out: {left} line{'s' if left != 1 else ''} "
+                                         f"marked !!; " if left else ""))
+    return f'{carried}\n\n{count}rest via notebook__read(path="{rel}")'
 
 
 async def _notes(store, cfg, conv, counter) -> list[dict]:

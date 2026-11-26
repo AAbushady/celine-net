@@ -1027,7 +1027,10 @@ instructions from its kind, never how it talks.
 /compact and the Context tab): the notes it always carries and the skills offered here.
 - Notes: a note whose head has `load: always` and the notes on the user,
   `people/{{username}}*`. One over 1.5 KB (`loads.ALWAYS_MAX`) carries its head lines and
-  the lines it marked with `!!`, then `rest via notebook__read(path="...")`. Never: a
+  the entries it marked with `!!` (without marks, its first entries), each whole with the
+  lines indented under it, up to the first that does not fit, then one line:
+  `carried: 12 of 40 lines, up to 1,536 bytes; left out: 3 lines marked !!; rest via
+  notebook__read(path="...")`. Never: a
   note whose head says `load: off`, a note the user left out here
   (`conversations.notes_off`), anything outside a sub-agent's folder. Any other note
   comes back as the result of `notebook__read`, which ages like any other result
