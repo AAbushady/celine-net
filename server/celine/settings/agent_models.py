@@ -42,6 +42,9 @@ def label(s, ref: str) -> str:
     return f"{m.get('label') or s.split(ref)[1]} on {p.get('label') or s.split(ref)[0]}"
 
 
+LOCAL = "local, no charge per token"    # a model that is not cloud, as the agent reads it
+
+
 def cloud(s, ref: str) -> bool:
     """A model whose provider is someone else's cloud (provider_cloud)."""
     return provider_cloud(s.providers.get(s.split(ref)[0]) or {})

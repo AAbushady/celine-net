@@ -8,8 +8,9 @@ for work it was given: a stretch with a brief or a message from its parent or th
 since its last report; a message from its own sub-agent alone gets no report. It goes
 to the one that started it, never further up. It wakes its parent unless it was
 stopped or works in a run that ended (homes.run_of); then it lands asleep. The report is a head (its name, how its
-last turn ended, what its work since its last report took: the models that answered,
-the tokens in and out, the seconds its turns ran, the notes it changed, the files a
+last turn ended, what its work since its last report took: the models that answered
+(one on the user's own network marked as no charge per token), the tokens in and out,
+the seconds its turns ran, the notes it changed, the files a
 drone changed) and its final
 answer (not what it said between tool calls), cut to REPORT_SHARE of the parent's
 window; the rest stays in its conversation. A last turn that did not end done (failed,
@@ -26,6 +27,7 @@ from ..conversations.tree import final_words
 from ..guard.sources import agent_read_outside
 from ..intercom.store import name_of
 from ..backends import tokens
+from ..settings import agent_models
 
 REPORT_SHARE = 0.03     # of the parent's window, about 2k tokens of a 65k one
 REASON_TOKENS = 300     # a failure's reason in a report: a provider's error body can be long
@@ -99,11 +101,15 @@ def work(c: sqlite3.Connection, cid: str, whole: bool = False) -> dict:
             "files": files}
 
 
-def head(name: str, state: str, w: dict) -> str:
-    """"[scout, done, on llama/qwen: 12,345 tokens in, 678 out, 42 s; changed a.md]"."""
+def head(name: str, state: str, w: dict, local: frozenset[str] = frozenset()) -> str:
+    """"[scout, done, on llama/qwen (local, no charge per token): 12,345 tokens in, 678
+    out, 42 s; changed a.md]": each of `local`, a model on the user's own network
+    (settings/agent_models.cloud), says that its tokens cost nothing."""
     bits = [name or "sub-agent", state]
     if w["models"]:
-        bits.append(f"on {', '.join(w['models'])}: {w['prompt_tokens']:,} tokens in, "
+        on = ", ".join(m + (f" ({agent_models.LOCAL})" if m in local else "")
+                       for m in w["models"])
+        bits.append(f"on {on}: {w['prompt_tokens']:,} tokens in, "
                     f"{w['completion_tokens']:,} out, {w['seconds']} s")
     out = ", ".join(bits)
     if files := w["files"]:
@@ -195,7 +201,9 @@ async def _report(services, cid: str) -> None:
         reason, shown, total = tokens.cut_to(reason, REASON_TOKENS)
         reason += f"\n\n{CUT}" if shown < total else ""
         answer = f"{answer.rstrip()}\n\n{reason}" if answer.strip() else reason
-    text = f"{head(f['name'], f['state'], f['work'])}\n\n{answer}"
+    local = frozenset(m for m in f["work"]["models"]
+                      if not agent_models.cloud(services.cfg.settings, m))
+    text = f"{head(f['name'], f['state'], f['work'], local)}\n\n{answer}"
     # a sub-agent that was stopped, or works in a run that ended, reports without waking
     # its parent: the parent stopped it (its Stop cascades) or knows, and a Stop must stick
     sent = await services.intercom.send(

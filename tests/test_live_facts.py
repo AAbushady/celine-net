@@ -177,10 +177,10 @@ async def test_the_agents_model_list_says_window_caps_host_and_loaded(router, tm
     lines = (await skill.list(ctx)).content.splitlines()
     assert lines[0] == ("home/qwen3.5-9b: qwen3.5-9b on home. Its context window is 32,768 "
                         "tokens. It does not see images. It calls tools. Its server "
-                        "answers. It is not loaded.")
+                        "answers. It is not loaded. Local, no charge per token.")
     assert lines[2] == ("gpu/Gemma-4-31B: Gemma-4-31B on gpu. Its context window is 65,536 "
                         "tokens. It sees images. It calls tools. Its server answers. It is "
-                        "loaded.")
+                        "loaded. Local, no charge per token.")
 
 
 async def test_a_report_carries_the_models_tokens_and_seconds(store):
@@ -212,6 +212,9 @@ async def test_a_report_carries_the_models_tokens_and_seconds(store):
     assert w == {"models": ["gpu/b", "home/a"], "prompt_tokens": 3345,
                  "completion_tokens": 700, "seconds": 42, "files": []}
     assert head("s", "done", w) == "[s, done, on gpu/b, home/a: 3,345 tokens in, 700 out, 42 s]"
+    assert head("s", "done", w, frozenset({"home/a"})) == (
+        "[s, done, on gpu/b, home/a (local, no charge per token): 3,345 tokens in, 700 out, "
+        "42 s]"), "a model on the user's own network says its tokens cost nothing"
     assert head("s", "failed", {**w, "models": [], "files": ["a.md"]}) == \
         "[s, failed; changed a.md]"
     whole = await store.read(lambda c: work(c, sub, whole=True))

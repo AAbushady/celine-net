@@ -63,15 +63,21 @@ class Models:
         """The models you may use: in models__ask, as a sub-agent's model, and in your
         shellbox's agent CLIs. Returns one line per model: its name to use, what it is,
         its context window, whether it sees images and calls tools, whether its server
-        answers and whether the model is loaded, each as its server last said, and
-        whether using it asks {{username}} first (a cloud model they did not pick)."""
+        answers and whether the model is loaded, each as its server last said, whether it
+        runs on {{username}}'s own network (no charge per token), and whether using it asks
+        {{username}} first (a cloud model they did not pick)."""
         s = self.cfg.settings
         refs = agent_models.allowed(s)
         if not refs:
             return ToolResult(content="No models are open to you right now.")
         own = s.conversation_models.get(ctx.conversation_id)
-        asks = {r: f"Using it asks {self.cfg.user} first." for r in refs
-                if agent_models.cloud(s, r) and not agent_models.picked_by_user(s, r, own)}
+
+        def note(r: str) -> str:
+            if not agent_models.cloud(s, r):
+                return f"{agent_models.LOCAL.capitalize()}."
+            return "" if agent_models.picked_by_user(s, r, own) else \
+                f"Using it asks {self.cfg.user} first."
+        asks = {r: note(r) for r in refs}
         llm = self.app.llm if self.app is not None else None
         if llm is None:
             return ToolResult(content="\n".join(
