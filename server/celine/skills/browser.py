@@ -97,7 +97,7 @@ class Step(TypedDict):
     target: NotRequired[Annotated[str, "An id from the page, like e14 (click, hover, type, "
                                        "select, upload), or a point of the screen in "
                                        "px from browser__look, like 712,340 (click, "
-                                       "hover)."]]
+                                       "hover, upload)."]]
     text: NotRequired[Annotated[str, "type: the text; a newline at its end presses Enter. "
                                      "select: the option. press: keys separated by spaces, "
                                      "like Enter, or Control+a, or ArrowDown ArrowDown Enter. "
@@ -1163,6 +1163,11 @@ class Browser:
             return self._error(where + f"No such option. The options: {opts or 'none'}.", tab)
         if code == "no_file":
             return self._error(where + f"There is no file {f.get('file')}.", tab)
+        if code == "no_chooser":
+            target = (step or {}).get("target", "")
+            return self._error(where + f"{target} is not a file field, and a click on it "
+                               f"opened no file dialog: it was clicked, and nothing was "
+                               f"uploaded.", tab)
         if code == "wrong_site":
             return self._error(f"Nothing was typed {into(f.get('target'))}. That page is not "
                                f"one of the entry's own sites, so the vault does not type it "

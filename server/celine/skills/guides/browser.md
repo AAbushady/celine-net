@@ -135,8 +135,10 @@ One step is a call too. A step is {"do": ..., "target": ..., "text": ...}:
 - wait: text, words that a page fills in after loading, like "Comments"; up to 10 s.
   browser__open(url, tab, wait="Comments") does the same for a new page.
 - back, forward, reload.
-- upload: target, a file button or field; text, file paths in your home, separated
-  by spaces: "Downloads/cv.pdf".
+- upload: target, a file field, or the button or link that opens a file dialog (like
+  "Upload a photo"), by id or point; text, file paths in your home, separated by
+  spaces: "Downloads/cv.pdf". A button is clicked with its file dialog caught, so no
+  dialog shows, and the files go into the field it opened.
 - A dialog (alert, confirm, prompt) blocks its tab until you answer it: accept (text
   answers a prompt) or dismiss.
 - locate: text, what to find on the screen in words, like "the blue Sign in button";

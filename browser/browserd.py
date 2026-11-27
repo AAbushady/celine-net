@@ -29,7 +29,9 @@ returns facts; the app (server/celine/skills/browser.py) words them.
         separated by spaces: Enter, Control+a, Shift+Tab, x), scroll (text: down, up (a
         view's height), top, bottom or px, signed; target?: scrolls there or inside it),
         find (text: scrolls the next match into view), back, forward, reload, upload
-        (target: a file field, text: paths in its home separated by spaces), accept or
+        (target: a file field, or what opens one when clicked, an id or a point: it is
+        clicked with its file dialog caught, so none shows, and the files go into the
+        field that dialog is for; text: paths in its home separated by spaces), accept or
         dismiss (a dialog; text answers a prompt), close (the tab; last), restart (the
         browser; last). "show": all (the default), main (the outline without navigation,
         banners, footers and sidebars) or none (no outline). A page whose outline is the
@@ -72,7 +74,8 @@ returns facts; the app (server/celine/skills/browser.py) words them.
 
 A refusal is {"error": code, "done": steps run, "effects": theirs, ...facts}: 400 bad
 (what; screens with what screen), no_back, no_forward, no_dialog, no_option (options),
-no_select (role), no_file (file), password_field (target, none at the cursor: text that
+no_select (role), no_file (file), no_chooser (the target is no file field and a click on
+it opened no file dialog of one; the click was made), password_field (target, none at the cursor: text that
 is not secret, into a password field; nothing of it was typed), not_password (target,
 none at the cursor: a vault entry while the focused line of the outline is not a
 password field; nothing of it was typed), wrong_site (site: the
@@ -180,6 +183,7 @@ EFFECT_WAIT = 2                     # seconds a step waits at most for its effec
 POLL = 0.25                         # seconds between two looks for that effect
 SCROLLED = 0.5                      # seconds a scroll takes to land
 STABLE_WAIT = 1                     # seconds a target may take to stop moving before a click
+CHOOSER_WAIT = 2                    # seconds an upload's click waits for the file dialog it opens
 STILL = 3                           # seconds the outline waits at most for the page to stop changing
 PING_EVERY = 5                      # seconds between two pings of Brave
 PING_WAIT = 10                      # a ping unanswered this long: Brave hangs
@@ -269,6 +273,8 @@ class Tab:
         self.last: tuple | None = None      # (url, lines) of its last outline here
         self.crashed = None                 # the crash status until its next call
         self.dialog = None                  # {"type", "message"} while one is open
+        self.chooser: tuple | None = None   # (session, field) of the file dialog an upload's click opened
+        self.chose = threading.Event()
         self.loading = False
         self.stopped = threading.Event()    # the main frame stopped loading
         self.navs = 0                       # main frame navigations, in the document too
@@ -403,6 +409,14 @@ def on_event(method: str, p: dict, session: str | None) -> None:
                 pass
         notes.append(f"download:{name}" if p["state"] == "completed"
                      else f"download_failed:{name}")
+    elif method == "Page.fileChooserOpened":
+        # caught only while an upload clicks (upload()); a frame of another process opens
+        # it on its own session. Its field: backendNodeId, absent when no <input> opened it
+        tab = by_session(session) or next((t for t in list(tabs.values())
+                                           if session in t.frames.values()), None)
+        if tab:
+            tab.chooser = (session, p.get("backendNodeId"))
+            tab.chose.set()
     elif tab := by_session(session):
         if method == "Page.javascriptDialogOpening":
             tab.dialog = {"type": p["type"], "message": p["message"]}
@@ -899,16 +913,11 @@ def act(tab: Tab, step: dict, parents: dict, focus: str | None = None) -> tuple 
         tab.status, tab.error = None, None
         cdp("Page.reload", session=s)
     elif do == "upload":
-        node = node_of(tab, target)
         files = [str(HOME / f) if not f.startswith("/") else f for f in text.split()]
         for f in files:
             if not Path(f).is_file():
                 raise Problem(400, "no_file", file=f)
-        try:
-            cdp("DOM.setFileInputFiles", {"files": files, "backendNodeId": node.backend},
-                node.session)
-        except CdpError:
-            raise Problem(400, "bad", what="target") from None
+        aimed = upload(tab, target, files, parents)
     elif do in ("accept", "dismiss"):
         if not tab.dialog:
             raise Problem(400, "no_dialog")
@@ -1405,6 +1414,48 @@ def node_of(tab: Tab, target) -> Node:
     if node is None:
         raise Problem(400, "bad", what="target", ids=sorted(tab.nodes))
     return node
+
+
+def upload(tab: Tab, target, files: list[str], parents: dict) -> tuple | None:
+    """Files into a file field: the target's own, or the field whose file dialog a click
+    on the target opens (a styled button or label over a hidden field, as most sites
+    have). The dialog is caught while the click runs, so none shows. The point and box
+    clicked, if it clicked; Problem no_chooser when the click opened no dialog of a field."""
+    node = None if spot(target) is not None else node_of(tab, target)
+    if node is not None:
+        try:
+            cdp("DOM.setFileInputFiles", {"files": files, "backendNodeId": node.backend},
+                node.session)
+            return None
+        except CdpError:
+            pass                                # no file field: a click on it may open one
+    caught = []
+    tab.chooser = None
+    tab.chose.clear()
+    try:
+        for s in [tab.session, *tab.frames.values()]:
+            try:
+                cdp("Page.setInterceptFileChooserDialog", {"enabled": True}, s)
+                caught.append(s)
+            except CdpError:
+                pass                            # a frame gone since
+        aimed = aim(tab, target, parents)
+        press(tab, *aimed[:2])
+        tab.chose.wait(CHOOSER_WAIT)
+        session, field = tab.chooser or (None, None)
+        if field is None:
+            raise Problem(400, "no_chooser")
+        try:
+            cdp("DOM.setFileInputFiles", {"files": files, "backendNodeId": field}, session)
+        except CdpError:
+            raise Problem(400, "no_chooser") from None
+    finally:
+        for s in caught:                        # the user's own clicks open the dialog again
+            try:
+                cdp("Page.setInterceptFileChooserDialog", {"enabled": False}, s)
+            except CdpError:
+                pass
+    return aimed
 
 
 # ---- input ---------------------------------------------------------------------------

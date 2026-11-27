@@ -243,6 +243,58 @@ def test_a_click_is_refused_on_a_disabled_or_covered_target(box):
     assert not [m for m, _ in box.sent if m == "Input.dispatchMouseEvent"]
 
 
+def test_an_upload_through_a_button_fills_the_field_its_click_opens(box, tmp_path,
+                                                                    monkeypatch):
+    """A styled button over a hidden file field: it is no field, so it is clicked with
+    the file dialog caught, and the files go into the field the dialog is for; a click
+    that opens no dialog says so. Either way the catching ends with the step, so the
+    user's own clicks open the dialog again."""
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / "me.png").write_bytes(b"png")
+    monkeypatch.setattr(browserd, "HOME", home)
+    monkeypatch.setattr(browserd, "CHOOSER_WAIT", 0.05)
+    frame = SimpleNamespace(owner=None)
+    box.tab.nodes = {3: browserd.Node(3, "s1", 30, "button", (0, 0, 100, 40), frame)}
+    box.answers["Accessibility.getPartialAXTree"] = lambda p: {
+        "nodes": [ax(30, "button", "Upload a photo")]}
+    box.answers["DOM.getNodeForLocation"] = lambda p: {"backendNodeId": 30}
+    opens = {"field": 31}
+
+    def files(p):
+        if p["backendNodeId"] != opens["field"]:
+            raise browserd.CdpError("Node is not a file input element")
+        return {}
+
+    def mouse(p):
+        if p["type"] == "mouseReleased" and opens["field"]:
+            browserd.on_event("Page.fileChooserOpened", {
+                "frameId": "t1", "mode": "selectSingle", "backendNodeId": opens["field"]}, "s1")
+        return {}
+    box.answers["DOM.setFileInputFiles"] = files
+    box.answers["Input.dispatchMouseEvent"] = mouse
+
+    def calls():
+        out = [("click" if m == "Input.dispatchMouseEvent" else m,
+                p.get("enabled", p.get("backendNodeId"))) for m, p in box.sent
+               if m in ("Page.setInterceptFileChooserDialog", "DOM.setFileInputFiles")
+               or p.get("type") == "mouseReleased"]
+        box.sent.clear()
+        return out
+
+    step = {"do": "upload", "target": "e3", "text": "me.png"}
+    assert browserd.act(box.tab, step, {}) == (50, 20, (0, 0, 100, 40))
+    assert calls() == [("DOM.setFileInputFiles", 30), ("Page.setInterceptFileChooserDialog", True),
+                       ("click", None), ("DOM.setFileInputFiles", 31),
+                       ("Page.setInterceptFileChooserDialog", False)]
+    opens["field"] = None
+    with pytest.raises(browserd.Problem) as e:
+        browserd.act(box.tab, step, {})
+    assert e.value.code == "no_chooser"
+    assert calls() == [("DOM.setFileInputFiles", 30), ("Page.setInterceptFileChooserDialog", True),
+                       ("click", None), ("Page.setInterceptFileChooserDialog", False)]
+
+
 def test_an_outline_line_bare_of_ids_new_and_active():
     assert browserd.bare('- button "Agree" e2 [active, new]') == '- button "Agree"'
     assert browserd.bare('- checkbox "Bacon" e9 [checked, new]:') == '- checkbox "Bacon" [checked]:'

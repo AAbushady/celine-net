@@ -59,6 +59,8 @@ PAGE = """<!doctype html><title>Test page</title>
 <label>Size <select name=s><option>Small<option selected>Medium<option>Large</select></label>
 <label><input type=checkbox name=c checked> Keep me posted</label>
 <input type=file name=f onchange="document.title = 'file ' + this.files[0].name">
+<label role=button tabindex=0>Upload a photo<input type=file hidden onchange="document.title = 'photo ' + this.files[0].name"></label>
+<button type=button onclick="pic.click()">Attach</button><input type=file id=pic hidden onchange="document.title = 'attached ' + this.files[0].name">
 <button type=submit>Send</button>
 </form>
 <my-widget></my-widget>
@@ -327,6 +329,13 @@ def test_the_outline_and_the_steps(box):
     docker("exec", BOX, "sh", "-c", "echo hi > /home/celine/cv.txt")
     code, res = do("a", {"do": "upload", "target": id_of(res, "Choose File"), "text": "cv.txt"})
     assert res["title"] == "file cv.txt", res["title"]
+    # and into a hidden one, through what opens it: a label over it and a button whose
+    # script clicks it; a target that opens no file dialog says so
+    for part, title in (("Upload a photo", "photo cv.txt"), ('"Attach"', "attached cv.txt")):
+        code, res = do("a", {"do": "upload", "target": id_of(look("a")[1], part), "text": "cv.txt"})
+        assert code == 200 and res["title"] == title, res
+    code, res = do("a", {"do": "upload", "target": name, "text": "cv.txt"})
+    assert code == 400 and res["error"] == "no_chooser", res
     # the page as Markdown, the HTML with shadow roots
     code, res = look("a", "page")
     md = res["markdown"]
