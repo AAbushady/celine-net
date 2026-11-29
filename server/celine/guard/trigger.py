@@ -37,15 +37,33 @@ EGRESS = re.compile(
     r"|\bgit\s+push\b"
     r"|\b(?:pip3?|pipx|uv\s+pip|npm|pnpm|yarn|cargo|gem|go)\s+(?:install|add|get|i)\b"
     r"[^\n;&|]*(?:https?://|git\+)"
-    # an interpreter given its code inline or on stdin: python -c, python3 - <<EOF,
-    # node -e, perl -e, php -r, ruby -e; a raw socket; a shell running a script file
-    r"|(?<![\w.-])python[\d.]*(?:\s+-[a-z]+)*?\s+-c?(?![\w-])"
+    # an interpreter given its code inline or on stdin: node -e, perl -e, php -r, ruby -e
+    # (python -c and python3 - <<EOF: PYTHON); a raw socket; a shell running a script file
     r"|(?<![\w.-])(?:node|nodejs)(?:\s+-[\w-]+)*?\s+(?:-e|--eval|-p|--print)(?![\w-])"
     r"|(?<![\w.-])(?:perl|ruby)(?:\s+-\w+)*?\s+-[a-z]*e(?![\w-])"
     r"|(?<![\w.-])php(?:\s+-\w+)*?\s+-r(?![\w-])"
     r"|\bopenssl\s+s_client\b|/dev/(?:tcp|udp)/"
     r"|(?<![\w.-])(?:ba|da|z)?sh(?:\s+-(?![a-z]*c)[a-z]+)*\s+(?![-<>|;&])[^\s;&|<>]+",
     re.I)
+# Python given its code inline or on stdin: python -c, python3 - <<EOF. It has egress
+# only with a word of PYTHON_NET in the command, what its code needs to reach the net or
+# to run a program that does: a network module, a URL, a process, code it builds and
+# runs. Code that only reads and writes files in the box has none (bug 141: a patch to
+# a script there was stopped as private text leaving the house).
+PYTHON = re.compile(r"(?<![\w.-])python[\d.]*(?:\s+-[a-z]+)*?\s+-c?(?![\w-])", re.I)
+PYTHON_NET = re.compile(
+    r"://|\b(?:socket|urllib\d?|https?|requests|httpx|aiohttp|ftplib|smtplib|poplib|"
+    r"imaplib|telnetlib|ssl|xmlrpc|asyncio|websockets?|paramiko|subprocess|system|popen|"
+    r"spawn\w*|exec\w*|eval|__import__|importlib|ctypes|pty|webbrowser|pip)\b", re.I)
+
+
+def egress(command: str) -> re.Match | None:
+    """What gives a shell command egress (EGRESS, or PYTHON with its PYTHON_NET word),
+    None when it has none."""
+    if m := EGRESS.search(command):
+        return m
+    return PYTHON_NET.search(command) if PYTHON.search(command) else None
+
 
 URL = re.compile(r"https?://[^\s\"'<>()\[\]]+", re.I)
 EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
@@ -233,7 +251,7 @@ def always(name: str, args: dict) -> str | None:
         return "always looked at"
     if name in ("shell__run", "shell__type"):
         typed = " ".join(texts(args))
-        return "a command with egress" if EGRESS.search(typed) else None
+        return "a command with egress" if egress(typed) else None
     if name == "browser__act":
         for s in args.get("steps") or ():
             if not isinstance(s, dict):

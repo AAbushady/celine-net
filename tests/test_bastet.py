@@ -138,8 +138,12 @@ def test_classes_by_source_and_by_the_notes_head():
     # an interpreter given its code inline, a raw socket, a script file
     ({"name": "shell__run", "args": {"command": "python3 -c 'import urllib.request'"}},
      "public"),
-    ({"name": "shell__run", "args": {"command": "python3 - <<EOF\nimport x\nEOF"}}, "public"),
-    ({"name": "shell__run", "args": {"command": "python -u -c 'x'"}}, "public"),
+    ({"name": "shell__run", "args": {"command": "python3 - <<EOF\nimport socket\nEOF"}},
+     "public"),
+    ({"name": "shell__run", "args": {"command": "python -u -c 'exec(x)'"}}, "public"),
+    # inline Python with no way to the net: it only reads and writes in the box (bug 141)
+    ({"name": "shell__run", "args": {"command": "python3 - <<EOF\nimport x\nEOF"}}, "house"),
+    ({"name": "shell__run", "args": {"command": "python -u -c 'x'"}}, "house"),
     ({"name": "shell__run", "args": {"command": "node -e 'fetch(u)'"}}, "public"),
     ({"name": "shell__run", "args": {"command": "perl -ne 'print'"}}, "public"),
     ({"name": "shell__run", "args": {"command": "php -r 'file_get_contents($u);'"}},

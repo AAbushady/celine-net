@@ -6,7 +6,7 @@
   public; an MCP server its `class` in mcp.toml (default sensitive).
 - sinks: where a call sends text. public: a web search's query, the address of a page
   it opens, what it types or uploads into a page, a shell command that reaches the
-  net (the box's verdict once it ran, trigger.EGRESS before; one that names a network
+  net (the box's verdict once it ran, trigger.egress before; one that names a network
   program only in text it writes to a file goes to the leak rule's judge, not a closed
   gate: net_in_written), a coding agent's task
   (code__start, a CLI sub-agent's brief: it runs with a shell and the net), an MCP tool that writes with `sends = "public"` (the default); people: a message
@@ -27,7 +27,7 @@ from dataclasses import dataclass
 from urllib.parse import unquote, unquote_plus, urlsplit
 
 from .trigger import (
-    EGRESS, EMAIL, HANDLE, URL, norm, shared_run, strings, texts, to_house, unwritten,
+    EMAIL, HANDLE, URL, egress, norm, shared_run, strings, texts, to_house, unwritten,
 )
 
 CLASSES = ("public", "informal", "nsfw", "unclassed", "sensitive")   # loosest first
@@ -123,7 +123,7 @@ def sink(call: dict) -> tuple[str, list[str]]:
             return "public", [t, call["carries"]]
         # once it ran, the box's verdict that it reached the net (shellboxd reaches_net,
         # display "net"); before, the command's words
-        net = (call.get("display") or {}).get("net") or EGRESS.search(t)
+        net = (call.get("display") or {}).get("net") or egress(t)
         return ("public" if net else "house"), [t]
     if name == "intercom__send" and not to_house(args):
         return "people", strings(args)
@@ -142,9 +142,9 @@ def net_in_written(call: dict) -> str | None:
     if call["name"] != "shell__run" or call.get("carries") or not isinstance(command, str) \
             or (call.get("display") or {}).get("net"):
         return None
-    if not (m := EGRESS.search(" ".join(texts(args)))):
+    if not (m := egress(" ".join(texts(args)))):
         return None
-    if EGRESS.search(" ".join(texts({**args, "command": unwritten(command)}))):
+    if egress(" ".join(texts({**args, "command": unwritten(command)}))):
         return None
     return m.group().strip()
 
