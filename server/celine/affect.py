@@ -6,11 +6,12 @@ agent's own turns (turns/dispatcher.py binds them with `fields`), the names its 
 lists (PROBES as it came; the server refuses a name it does not have). With Feeling steering
 on too (`affect_steer`), the request also carries `"steer": [{name, scale}]`, the pushes of
 its mood and needs then (skills/mind.py `pushes`, which its [your mind] block names on that
-turn). The reply's top-level `affect` ({probe: {name: {mean, last, text}}, tokens,
-text_tokens, layers, poles}) comes back in Done.raw, and `keep` stores the readings of the
-probes asked, each with every summary its server sent, with what was steered, one row per
-reply message (affect_readings). Nothing reads them back into the agent: they are raw
-values."""
+turn). The reply's top-level `affect` ({probe: {name: {mean, last, text, words}}, tokens,
+text_tokens, tool_tokens, layers, poles}) comes back in Done.raw, and `keep` stores the
+readings of the probes asked, each with every summary its server sent, with what was steered,
+one row per reply message (affect_readings). `text` reads the reply after its thinking, tool
+call markup included; `tool_tokens` counts the markup among its `text_tokens`, and `words`
+reads the rest. Nothing reads them back into the agent: they are raw values."""
 from __future__ import annotations
 
 import json
@@ -62,16 +63,18 @@ def _summaries(r: Any) -> dict[str, float | None] | None:
 
 
 def readings(raw: dict | None, asked: list[str] | tuple[str, ...] = PROBES
-             ) -> tuple[dict[str, Any], int, int | None] | None:
+             ) -> tuple[dict[str, Any], int, int | None, int | None] | None:
     """The readings of a reply's raw answer for the probes `asked`, the tokens they cover,
-    and the tokens of its visible text (None when the server does not say); None when it
-    has none. A probe the server could not compute is null; one not asked is not kept."""
+    the tokens of its text and how many of those are tool call markup (each None when the
+    server does not say); None when it has none. A probe the server could not compute is
+    null; one not asked is not kept."""
     a = (raw or {}).get("affect")
     if not isinstance(a, dict) or not isinstance(a.get("probe"), dict):
         return None
     probe = a["probe"]
     out = {name: _summaries(probe.get(name)) for name in asked}
-    return out, _count(a.get("tokens")) or 0, _count(a.get("text_tokens"))
+    return (out, _count(a.get("tokens")) or 0, _count(a.get("text_tokens")),
+            _count(a.get("tool_tokens")))
 
 
 async def keep(store, cid: str, turn_id: str | None, mid: str, raw: dict | None,
@@ -81,11 +84,11 @@ async def keep(store, cid: str, turn_id: str | None, mid: str, raw: dict | None,
     got = readings(raw, (sent or {}).get("probe") or PROBES)
     if got is None:
         return
-    values, tokens, text_tokens = got
+    values, tokens, text_tokens, tool_tokens = got
     model = str((raw or {}).get("model") or "")
     pushes = (sent or {}).get("steer") or []
     await store.write(lambda c: c.execute(
         "INSERT OR REPLACE INTO affect_readings(message_id, conversation_id, turn_id, at, "
-        "model, tokens, text_tokens, readings, steer) VALUES(?,?,?,?,?,?,?,?,?)",
-        (mid, cid, turn_id, now(), model, tokens, text_tokens, json.dumps(values),
+        "model, tokens, text_tokens, tool_tokens, readings, steer) VALUES(?,?,?,?,?,?,?,?,?,?)",
+        (mid, cid, turn_id, now(), model, tokens, text_tokens, tool_tokens, json.dumps(values),
          json.dumps(pushes))))

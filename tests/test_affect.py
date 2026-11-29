@@ -132,9 +132,9 @@ def test_a_probe_the_server_could_not_compute_is_null():
                                 "arousal": {"mean": True, "last": "x"},
                                 "longing": {"mean": 0.9, "last": 0.9}},
                       "tokens": 37}}
-    values, tokens, text_tokens = affect.readings(raw)
+    values, tokens, text_tokens, tool_tokens = affect.readings(raw)
     assert values["valence"] == {"mean": 0.4, "last": -0.1} and tokens == 37
-    assert text_tokens is None, "a server that does not say"
+    assert text_tokens is None and tool_tokens is None, "a server that does not say"
     assert values["tired"] is values["lonely"] is values["arousal"] is None
     assert values["dominance"] is None, "a probe it did not send"
     assert "longing" not in affect.PROBES and "longing" not in values, "never asked, never kept"
@@ -142,21 +142,22 @@ def test_a_probe_the_server_could_not_compute_is_null():
 
 
 def test_a_probe_keeps_every_summary_its_server_sent():
-    raw = {"affect": {"probe": {"arousal": {"mean": 0.4, "last": 0.1, "text": 0.3,
+    raw = {"affect": {"probe": {"arousal": {"mean": 0.4, "last": 0.1, "text": 0.3, "words": 0.5,
                                             "layer": "9", "flag": True},
                                 "valence": {"mean": 0.2, "last": 0.0, "text": None}},
-                      "tokens": 120, "text_tokens": 14}}
-    values, tokens, text_tokens = affect.readings(raw, ["arousal", "valence"])
-    assert values["arousal"] == {"mean": 0.4, "last": 0.1, "text": 0.3}, "numbers only"
+                      "tokens": 120, "text_tokens": 14, "tool_tokens": 9}}
+    values, tokens, text_tokens, tool_tokens = affect.readings(raw, ["arousal", "valence"])
+    assert values["arousal"] == {"mean": 0.4, "last": 0.1, "text": 0.3, "words": 0.5}, \
+        "numbers only, the words reading among them"
     assert values["valence"] == {"mean": 0.2, "last": 0.0, "text": None}, "no visible text"
-    assert (tokens, text_tokens) == (120, 14)
+    assert (tokens, text_tokens, tool_tokens) == (120, 14, 9)
 
 
 async def test_a_reply_keeps_its_readings_and_a_purge_takes_them(store):
     cfg = boot.load()
     raw = {"model": "big", "affect": {"probe": {"valence": {"mean": 0.5, "last": 0.2,
                                                             "text": 0.4}},
-                                      "tokens": 2, "text_tokens": 1}}
+                                      "tokens": 2, "text_tokens": 1, "tool_tokens": 0}}
     b = Script([[TextDelta("hi"), Done(reason="stop", raw=raw)],
                 [TextDelta("again"), Done(reason="stop", raw={"model": "big"})]])
     b.affect_sent = {"probe": list(affect.PROBES), "steer": PUSH}   # what the request carried
@@ -169,8 +170,8 @@ async def test_a_reply_keeps_its_readings_and_a_purge_takes_them(store):
     def rows(c):
         return [dict(r) for r in c.execute("SELECT * FROM affect_readings")]
     [row] = await store.read(rows)
-    assert (row["conversation_id"], row["model"], row["tokens"], row["text_tokens"]) == \
-        (cid, "big", 2, 1)
+    assert (row["conversation_id"], row["model"], row["tokens"], row["text_tokens"],
+            row["tool_tokens"]) == (cid, "big", 2, 1, 0)
     assert json.loads(row["readings"])["valence"] == {"mean": 0.5, "last": 0.2, "text": 0.4}
     assert json.loads(row["steer"]) == PUSH, "the pushes it was read under"
     await conversations.delete(store, cid)
