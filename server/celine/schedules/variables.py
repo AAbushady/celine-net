@@ -13,7 +13,9 @@ when its run starts, each only when the prompt names it:
   why, and its note: when it was last written and how many lines it has, or that it is
   not in the notebook (what a review checks before it says a run left something);
 - {{voice_counts}}: its chat replies of the last 7 days against {{username}}'s
-  messages: slop hits per 1,000 characters (turns/slop.find), the phrases it uses far
+  messages: slop hits per 1,000 characters (turns/slop.find), the 7 days before counted
+  with the same list, what the server of its chat model does with the list
+  (settings/voice.effect), the phrases it uses far
   more (turns/slop.profile), the share of replies that start
   lowercase, and how long it answers after {{username}} asked for short.
 
@@ -64,8 +66,10 @@ async def extras(app, text: str, night: date,
         root = cfg.agent.notebook if getattr(cfg, "agent", None) else None
         out["night_runs"] = await store.read(lambda c: night_runs(c, cfg, night, root))
     if "{{voice_counts}}" in text:
+        from ..settings.voice import effect
         voice = cfg.agent.voice if getattr(cfg, "agent", None) else {}
-        out["voice_counts"] = await store.read(lambda c: voice_counts(c, now, voice))
+        kept = effect(cfg)
+        out["voice_counts"] = await store.read(lambda c: voice_counts(c, now, voice, kept))
     return out
 
 
@@ -218,9 +222,16 @@ def _per_k(texts: list[str], voice: dict) -> float:
     return 1000 * sum(len(slop.find(t, voice)) for t in texts) / chars if chars else 0.0
 
 
-def voice_counts(c: sqlite3.Connection, now: datetime, voice: dict) -> str:
+def voice_counts(c: sqlite3.Connection, now: datetime, voice: dict, kept: str = "") -> str:
+    """`kept`: what the server of its chat model does with the list (voice.effect). The
+    7 days before are counted with the same list: a list that grew between two weeks
+    raises the count with no change in what it writes."""
     from ..turns import slop
-    own, theirs = _texts(c, iso(now - timedelta(days=DAYS)))
+    week = iso(now - timedelta(days=DAYS))
+    own, theirs = _texts(c, iso(now - timedelta(days=2 * DAYS)))
+    before = [m["text"] for m in own if m["at"] < week], \
+        [m["text"] for m in theirs if m["at"] < week]
+    own, theirs = [m for m in own if m["at"] >= week], [m for m in theirs if m["at"] >= week]
     if not own:
         return NONE
     h, u = [m["text"] for m in own], [m["text"] for m in theirs]
@@ -228,6 +239,12 @@ def voice_counts(c: sqlite3.Connection, now: datetime, voice: dict) -> str:
              f"characters). {{{{username}}}}'s messages: {len(u)}.",
              f"Slop hits per 1,000 characters: yours {_per_k(h, voice):.1f}, "
              f"{{{{username}}}}'s {_per_k(u, voice):.1f}."]
+    if before[0]:
+        lines.append(f"The {DAYS} days before that, counted with the same list: yours "
+                     f"{_per_k(before[0], voice):.1f}, {{{{username}}}}'s "
+                     f"{_per_k(before[1], voice):.1f}.")
+    if kept:
+        lines.append(kept)
     lettered = [t for t in h if re.search(r"[^\W\d_]", t)]
     low = sum(1 for t in lettered if re.search(r"[^\W\d_]", t)[0].islower())
     lines.append(f"Replies that start lowercase: {round(100 * low / len(lettered))}%."

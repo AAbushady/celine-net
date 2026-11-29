@@ -15,6 +15,7 @@ import re
 from typing import Annotated, Literal
 
 from .. import agent
+from ..settings import voice
 from ..settings.files import Invalid
 from . import ToolContext, ToolResult, guide, tool, described
 from ..core.event_types import AGENT_CHANGED
@@ -41,11 +42,12 @@ def read_text(cfg) -> str:
         + agent.shown(cfg, h).strip(),
         "## talk (yours: how you talk, in every chat)\n" + h.talk_text,
         f"## slop list (yours; {'on' if v['on'] else 'off'})\n"
-        f"banned words, steered away from as you write ({len(v['banned'])}):\n"
+        + voice.effect(cfg)
+        + f"\n\nbanned words ({len(v['banned'])}):\n"
         + _numbered(v["banned"])
-        + f"\n\nphrases, found in what you write ({len(v['phrases'])}):\n"
+        + f"\n\nphrases, plain text ({len(v['phrases'])}):\n"
         + _numbered(v["phrases"])
-        + f"\n\npatterns, regexes found in what you write ({len(v['patterns'])}):\n"
+        + f"\n\npatterns, regexes ({len(v['patterns'])}):\n"
         + _numbered(v["patterns"])])
 
 
@@ -236,11 +238,11 @@ class Me:
         self,
         ctx: ToolContext,
         what: Annotated[Literal["persona", "talk", "banned", "phrases", "patterns"],
-                        "persona: who you are. talk: how you talk. banned: words kept out "
-                        "of what you write, "
+                        "persona: who you are. talk: how you talk. banned: words, "
                         "one word each, with a leading space when it starts a word "
-                        "(\" delve\"). phrases: plain text kept out of what you write. "
-                        "patterns: regexes found in what you write."],
+                        "(\" delve\"). phrases: plain text. patterns: regexes. All three "
+                        "are counted in what you write; me__read says which of them the "
+                        "server of your chat model also keeps out of it."],
         old: Annotated[str, "persona, talk: the exact text to replace, once in the "
                             "text; empty adds new at the end."] = "",
         new: Annotated[str, "persona, talk: the text in its place (empty deletes old), "

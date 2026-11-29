@@ -91,6 +91,28 @@ async def test_a_chat_call_on_llama_server_carries_its_bans_as_logit_bias(llm):
     assert "banned_strings" not in body
 
 
+def test_the_agent_is_told_what_its_chat_models_server_does_with_its_list(llm):
+    """me__edit said every list was kept out of what it wrote, on a server that takes none:
+    it grew a list that only counted and read the rising count as worse writing."""
+    cfg = llm.cfg
+    assert voice.effect(cfg) == ("main, the server of your chat model, keeps your banned "
+                                 "words and phrases out of what you write (it backtracks "
+                                 "over them). Patterns are only counted.")
+    cfg.settings.roles["chat"] = {"chain": ["lan/small"]}
+    assert voice.effect(cfg).endswith("steers you away from your banned words at bias -8. "
+                                      "Phrases and patterns are only counted.")
+    cfg.settings.providers["far"] = {"kind": "openai", "label": "Far",
+                                     "base_url": "http://far:8000/v1",
+                                     "models": {"big": {"caps": ["chat", "tools"]}}}
+    cfg.settings.roles["chat"] = {"chain": ["far/big"]}
+    assert voice.effect(cfg) == ("Far, the server of your chat model, takes no list: your "
+                                 "banned words, phrases and patterns are only counted.")
+    cfg.agent.voice = {**cfg.agent.voice, "on": False}
+    assert voice.effect(cfg).startswith("Your slop list is off: Far, the server")
+    cfg.settings.roles["chat"] = {"chain": []}
+    assert voice.effect(cfg).startswith("No chat model is set")
+
+
 async def test_a_task_conversation_carries_them_too(llm):
     st.CONVERSATION_ROLES.update(task1="tasks")      # a mission, a sub-agent, a run
     assert "banned_strings" in await body_of(llm, "chat", "task1")

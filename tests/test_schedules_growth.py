@@ -365,6 +365,39 @@ async def test_voice_counts_compare_its_replies_with_the_users(store):
     assert "Your chat replies of the last 7 days: 2" in got
     assert "Replies that start lowercase: 50%." in got
     assert "your reply was 5 words (median of 1)" in got
+    assert "days before that" not in got, "no replies the week before"
+
+
+async def test_voice_counts_count_the_week_before_with_the_same_list(store):
+    """A list that grew from one week to the next raised the count with no change in what
+    it wrote: the week before is counted with this week's list, and the counts say what
+    the server of its chat model does with the list."""
+    from celine.schedules.variables import voice_counts
+    cid = await conversations.create(store, "talk")
+    now = datetime(2026, 10, 20, 12, tzinfo=UTC)
+
+    def fn(c):
+        rows = [("old-u", "user", "user", "how was the hike", 9),
+                ("old-a", "assistant", "model", "Lovely, and as fate would have it, sunny.", 9),
+                ("new-u", "user", "user", "and the climb", 1),
+                ("new-a", "assistant", "model", "As fate would have it, steep.", 1)]
+        for mid, role, author, text, days in rows:
+            c.execute("INSERT INTO messages(id, conversation_id, role, author, content, "
+                      "created_at) VALUES(?, ?, ?, ?, ?, ?)",
+                      (mid, cid, role, author, text, (now - timedelta(days=days))
+                       .isoformat(timespec="milliseconds")))
+    await store.write(fn)
+    voice = {"phrases": ["as fate would have it"]}
+    got = await store.read(lambda c: voice_counts(c, now, voice, "Its server takes no list."))
+    lines = got.splitlines()
+    assert lines[0].startswith("Your chat replies of the last 7 days: 1 ")
+    week = 1000 / len("As fate would have it, steep.")
+    before = 1000 / len("Lovely, and as fate would have it, sunny.")
+    assert lines[1] == f"Slop hits per 1,000 characters: yours {week:.1f}, " \
+                       "{{username}}'s 0.0."
+    assert lines[2] == f"The 7 days before that, counted with the same list: yours " \
+                       f"{before:.1f}, {{{{username}}}}'s 0.0."
+    assert lines[3] == "Its server takes no list."
 
 
 async def test_the_clock_starts_with_the_run_and_its_ceiling_wakes_the_scheduler(

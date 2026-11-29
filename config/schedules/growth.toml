@@ -22,8 +22,10 @@ Check how you grew this week, with numbers where you can get them:
 
 {{voice_counts}}
 
-Add the phrases you use far more than {{username}} to your banned phrases:
-me__edit(what="phrases", add=[...]).
+When the counts above say the server of your chat model keeps phrases out of what you
+write, add the phrases you use far more than {{username}} to your phrases:
+me__edit(what="phrases", add=[...]). Where the list is only counted, a longer list
+raises the count and changes nothing you write, so compare the weeks on the same list.
 
 On the first Sunday of a month: answer the questions in growth/probe.md. The first time,
 write ten questions there about yourself and your opinions. A sub-agent with work access

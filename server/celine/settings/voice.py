@@ -12,7 +12,9 @@ and embeddings answer in their own words. `on = false` sends none.
 
 `phrases` are what a banned word cannot reach ("couldn't help but"): plain text, found
 by turns/slop.py and, on tabbyAPI, banned as it streams. `patterns` are regexes slop.py
-only counts ("not X, but Y").
+only counts ("not X, but Y"). Any other server takes no list, and all three are only
+counted; `effect` says which for the server of its chat model, in me__read and the
+Growth check's counts, so a list it grows is not taken for one that binds.
 """
 from __future__ import annotations
 
@@ -80,6 +82,31 @@ def of(cfg, role: str) -> dict | None:
     if role not in ROLES or getattr(cfg, "agent", None) is None:
         return None
     return cfg.agent.voice
+
+
+def effect(cfg) -> str:
+    """What the server of its chat role's first model does with its slop list, in one
+    sentence: what `apply` sends there. A conversation that picked another model, or a
+    fallback, can run on another server."""
+    v = cfg.agent.voice if getattr(cfg, "agent", None) is not None else DEFAULT
+    s = getattr(cfg, "settings", None)
+    chain = s.chain("chat") if s is not None else []
+    if s is None or not chain:
+        return "No chat model is set: no list goes into a request, and all three are counted."
+    pid = s.split(chain[0])[0]
+    p = s.providers.get(pid) or {}
+    where = f"{p.get('label') or pid}, the server of your chat model,"
+    if not v.get("on"):
+        return f"Your slop list is off: {where} gets no list, and all three are only counted."
+    kind = p.get("kind")
+    if kind == "tabby":
+        return (f"{where} keeps your banned words and phrases out of what you write (it "
+                f"backtracks over them). Patterns are only counted.")
+    if kind in LLAMA:
+        return (f"{where} steers you away from your banned words at bias "
+                f"{v.get('bias', DEFAULT['bias']):g}. Phrases and patterns are only counted.")
+    return (f"{where} takes no list: your banned words, phrases and patterns are only "
+            f"counted.")
 
 
 def apply(bc, voice: dict[str, Any]):

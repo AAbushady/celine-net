@@ -107,6 +107,8 @@ async def test_the_agent_reads_itself_and_edits_its_talk_and_slop_list(store, cf
     read = (await me.read(_ctx(store, cfg))).content
     assert "## persona" in read and "## talk" in read and "## slop list" in read
     assert "Joe" in read and "{{" not in read
+    from celine.settings import voice
+    assert voice.effect(cfg) in read, "what its chat model's server does with the list"
     got = await me.edit(_ctx(store, cfg), what="phrases", add=["as fate would have it"])
     n = len(cfg.agent.voice["phrases"])
     assert not got.is_error and got.content == f"Your phrases: 1 added, 0 removed, {n} now."
