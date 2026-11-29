@@ -10,9 +10,10 @@ import pytest
 
 from celine.boot import load
 from celine.conversations import store as conversations, tree
-from celine.skills import ToolContext
+from celine.skills import ToolContext, ToolResult
 from celine.skills.conversations import PastConversations
 from celine.turns import store as turns
+from celine.turns.tools import _capped
 from runs_fixtures import add_run
 
 
@@ -158,6 +159,50 @@ async def test_a_day_is_an_index_a_read_is_a_slice_and_a_tool_call_reads_raw(sto
     assert last.startswith(f"part {n} of {n}\n\n") and last.endswith(
         f"line 5999: {'x' * 49}\n\n\nearlier: past_conversations__read_tool_call(id=\"t1\", "
         f"part={n - 1})")
+
+
+async def test_a_day_or_a_read_longer_than_the_room_passes_the_result_backstop_whole(store):
+    """A day listing and a read counted themselves as prose and the result backstop counts
+    a tool result, so a full one ran a third over the room and the backstop cut rows and
+    messages out of its middle, with a note to read a file there was none of (bug 142)."""
+    cfg = load()
+    cfg.timezone = "UTC"
+    skill = PastConversations(cfg)
+    here = await conversations.create(store, "The count")
+    ids = [await conversations.create(store, f"Chat {k}") for k in range(60)]
+    long = await conversations.create(store, "Long talk")
+
+    def chats(c):
+        for k, cid in enumerate(ids):
+            m = tree.append(c, store, cid, None, "user", f"question {k} " + "word " * 40, "user")
+            tree.append(c, store, cid, m["id"], "assistant", f"answer {k} " + "more " * 40,
+                        "model")
+        parent = None
+        for k in range(200):
+            role, author = ("user", "user") if k % 2 == 0 else ("assistant", "model")
+            parent = tree.append(c, store, long, parent, role, f"message {k} " + "text " * 30,
+                                 author)["id"]
+    await store.write(chats)
+    ctx = ToolContext(conversation_id=here, turn_id="t", tool_call_id="x", store=store,
+                      config=cfg, emit=None, max_output_tokens=ROOM)
+
+    def whole(out: str) -> bool:
+        return _capped(ToolResult(content=out), {"max_output_tokens": ROOM}).content == out
+
+    today = await _day(store, ids[0])
+    day = (await skill.list_day(ctx, today)).content
+    listed = sum(1 for ln in day.splitlines() if ln.startswith("- "))
+    assert whole(day) and 0 < listed < 61
+    assert day.endswith(f"\n[{61 - listed} of the day's 61 conversations did not fit: list the "
+                        f"day one kind at a time with kind]")
+    chat = (await skill.list_day(ctx, today, kind="chat")).content
+    assert whole(chat) and chat.endswith(" of the day's 61 chat conversations did not fit]")
+
+    for start in (None, 50):
+        read = (await skill.read(ctx, long[:8], start=start)).content
+        assert whole(read), f"a read from {start}"
+        assert f"earlier: past_conversations__read(conversation=\"{long[:8]}\", end=" in read
+    assert f"later: past_conversations__read(conversation=\"{long[:8]}\", start=" in read
 
 
 async def test_a_read_back_marks_where_a_result_took_an_image(store):

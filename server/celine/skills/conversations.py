@@ -47,6 +47,7 @@ KNOBS = (
          "How much text each match shows around the words found."),
 )
 READ_TOKENS = 8000          # one read, before the result cap
+FRAME = 200                 # a read's head and its earlier: and later: lines
 LINE = 120                  # characters of a first or last line in the day's index
 LISTED = 50                 # conversations past_conversations__list gives at most
 HERE_MOST = 5               # matches in the current conversation a search shows
@@ -282,10 +283,20 @@ class PastConversations:
                        f"{_calls(mine['calls'])}")
         text = "\n".join(out)
         from ..backends import tokens
+        # counted as the result backstop counts a tool result (turns/tools.py _capped), so
+        # the backstop never cuts rows out of its middle
         budget = int(ctx.max_output_tokens or READ_TOKENS)
-        cut, shown, total = tokens.cut_to(text, budget, "prose")
+        cut, shown, total = tokens.cut_to(text, budget, "tool")
         if shown < total:
-            cut += "\n[the rest of the day did not fit: give parts of it to sub-agents]"
+            def note(listed: int) -> str:
+                left = f"{len(rows) - listed} of the day's {len(rows)}{of} conversations " \
+                       f"did not fit"
+                return f"\n[{left}]" if kind else \
+                    f"\n[{left}: list the day one kind at a time with kind]"
+            cut, _, _ = tokens.cut_to(text, budget - tokens.estimate(note(0), "tool") - 1,
+                                      "tool")
+            cut += note(sum(1 for ln in cut.splitlines()
+                            if ln.startswith("- ") and not ln.startswith("- this conversation")))
         return ToolResult(content=cut, display={"day": str(day), "conversations": len(rows)})
 
     @tool()
@@ -438,6 +449,9 @@ class PastConversations:
             lambda c: (_items(c, cid), _ended(c, cid, conv["trigger_key"]),
                        conversations.lock_archived(c), classify.of(c, [cid])))
         lines = [self._item(i, tools) for i in items]
+        # counted as the result backstop counts a tool result (turns/tools.py _capped), so
+        # the backstop never cuts messages out of a slice's middle; FRAME holds its head
+        # and its earlier: and later: lines
         budget = min(READ_TOKENS, int(ctx.max_output_tokens or READ_TOKENS))
         lo = max(1, int(start)) if start else None
         hi = min(len(items), int(end)) if end else len(items)
@@ -445,8 +459,8 @@ class PastConversations:
         spent = 0
         order = range(lo, hi + 1) if lo else range(hi, 0, -1)
         for n in order:
-            cost = tokens.estimate(lines[n - 1], "prose")
-            if picked and spent + cost > budget:
+            cost = tokens.estimate(lines[n - 1] + "\n", "tool")
+            if picked and spent + cost > budget - FRAME:
                 break
             picked.append(n)
             spent += cost
@@ -461,7 +475,7 @@ class PastConversations:
         if picked and picked[-1] < len(items):
             out.append(f"later: past_conversations__read(conversation=\"{cid[:8]}\", "
                        f"start={picked[-1] + 1})")
-        text, _, _ = tokens.cut_to("\n".join(out), budget + 200, "prose")
+        text, _, _ = tokens.cut_to("\n".join(out), budget, "tool")
         return ToolResult(content=text, display={"conversation": cid,
                                                  "title": conv["title"] or "Untitled",
                                                  "messages": len(picked), "class": cls})
