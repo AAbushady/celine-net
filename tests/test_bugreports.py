@@ -197,7 +197,7 @@ async def test_closing_with_why_tells_the_agent_in_the_thread_and_its_list_shows
     ctx = ToolContext(conversation_id=cid, turn_id="", tool_call_id="", store=store,
                       config=cfg, emit=None, max_output_tokens=8000)
     out = await BugReport(cfg).list(ctx)
-    assert out.content.splitlines() == ["#2 open, low: tabs cap (" + out.content[out.content.index("(") + 1:out.content.index(")")] + ")",
+    assert out.content.split("\n\n") == ["#2 open, low: tabs cap (" + out.content[out.content.index("(") + 1:out.content.index(")")] + ")",
                                         "#1 open, high: read cuts results (" + out.content[out.content.rindex("(") + 1:out.content.rindex(")")] + ")"]
     async with _http(_app(store, cfg)) as h:
         closed = (await h.post("/api/bugreports/1/close", json={"why": "DNS failed, fixed"})).json()
@@ -213,7 +213,7 @@ async def test_closing_with_why_tells_the_agent_in_the_thread_and_its_list_shows
         "LIMIT 1", (cid,)).fetchone()[0])
     assert "Report #1 closed: DNS failed, fixed" in said, "delivered to the conversation that filed it"
     out = await BugReport(cfg).list(ctx, state="closed")
-    lines = out.content.splitlines()
+    lines = [ln for ln in out.content.splitlines() if ln]   # a blank line between reports
     assert lines[0].startswith("#2 closed, low: tabs cap (") and len(lines) == 3
     assert lines[1].startswith("#1 closed, high: read cuts results (")
     assert lines[2].startswith("  the app, ") and lines[2].endswith(": Report #1 closed: DNS failed, fixed")

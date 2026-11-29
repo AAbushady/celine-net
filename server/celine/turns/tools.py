@@ -133,8 +133,14 @@ def received(result: ToolResult, turn, call: dict, guarded: bool,
     guard is on (`guarded`: Watch or On), labelled when someone else wrote it
     (guard/sources.py: display "outside"). With the guard off no result is labelled.
     `call["args"]`: its arguments as run_tool_calls parsed them."""
-    result = _capped(replace(result, content=mask(result.content),
-                             display=mask_all(result.display)), turn)
+    masked = replace(result, content=mask(result.content), display=mask_all(result.display))
+    result = _capped(masked, turn)
+    if result is not masked and not result.is_error and _own(call["name"], registry):
+        # an app tool keeps its own results in the room (skills/parts.py); a cut here is a
+        # tool that lost the middle of what it read
+        log.warning("an app tool's result was cut in its middle",
+                    extra={"event": "tool.cut", "tool": call["name"],
+                           "chars": len(masked.content)})
     cls = guard_facts.result_class(call["name"], result.display or {}, registry)
     if cls and not result.is_error:
         result = replace(result, display={**(result.display or {}), "class": cls})
@@ -166,6 +172,15 @@ async def checked(result: ToolResult, turn, call: dict, store, cfg, app) -> Tool
 def marked(result: ToolResult, guarded: bool) -> str:
     """The result's text as it reads it (guard/mark.py shown)."""
     return mark.shown(result.content, result.display, guarded)
+
+
+BACKSTOPPED = ("shell", "code")    # app skills whose output is a program's, cut here
+
+
+def _own(name: str, registry) -> bool:
+    """An app tool that keeps its results in the turn's output room itself: not the
+    shell's or a coding agent's output, not an MCP server's."""
+    return name.split("__")[0] not in BACKSTOPPED and guard_facts.mcp_of(registry, name) is None
 
 
 def _capped(result: ToolResult, turn) -> ToolResult:

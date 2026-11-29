@@ -1,5 +1,6 @@
 """A long text read in parts, one way for every tool that reads one: a web page, a
-browser tab, a mail and its attachments, an artifact, an earlier tool call.
+browser tab, a mail and its attachments, an artifact, an earlier tool call, a skill's
+guide, and a list too long for one result (notes, a search of them, bug reports, images).
 
 A part is about `cap` tokens, fewer when the turn's output room (ToolContext
 max_output_tokens) is smaller, counted as a tool result is: the result backstop
@@ -31,6 +32,7 @@ from itertools import accumulate
 from typing import Sequence
 
 PART_TOKENS = 6000      # one part of a long text a tool reads
+WHOLE = 10 ** 9         # the cap of a text that comes whole whenever the room holds it
 ROOM = 300              # tokens kept for the lines printed with a part, at least
 MIN_PART = 200          # the least a part holds, however long its head lines are
 KEPT = 64               # texts whose cuts are kept
@@ -62,10 +64,12 @@ def split(text: str, part_tokens: int) -> list[str]:
 
 def tail(k: int, n: int, call: str) -> str:
     """The line after part k of n. `call` is the tool call that reads the text, without
-    its closing parenthesis: `web__read_page(url="web:3"`."""
-    nav = [f"earlier: {call}, part={k - 1})"] if k > 1 else []
+    its closing parenthesis: `web__read_page(url="web:3"`, or `notebook__list(` for a
+    call with no other argument."""
+    sep = "" if call.endswith("(") else ", "
+    nav = [f"earlier: {call}{sep}part={k - 1})"] if k > 1 else []
     if k < n:
-        nav.append(f"later: {call}, part={k + 1})")
+        nav.append(f"later: {call}{sep}part={k + 1})")
     return "; ".join(nav)
 
 

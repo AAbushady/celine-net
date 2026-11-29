@@ -107,9 +107,12 @@ class Skills:
         self,
         ctx: ToolContext,
         name: Annotated[str, "A skill name from the skill index, such as shell."],
+        part: Annotated[int | None, "Which part of a long guide, from 1. The `later:` "
+                                    "line names the next."] = None,
     ) -> ToolResult:
         """Read the guide of one skill: how its tools go together, with examples, what
-        it offers now (such as its presets), and your notes on it when you keep any."""
+        it offers now (such as its presets), and your notes on it when you keep any. A
+        long one comes in parts."""
         from ..turns import loads
         key = name
         if key == META:
@@ -131,7 +134,10 @@ class Skills:
         if note:
             body += (f"\n\n---\nYour notes about {key} "
                      f"(from your notebook, skills/{key}.md):\n\n{note.strip()}")
-        return ToolResult(content=f"# {key}\n\n{body}", display={"skill": key})
+        from . import parts
+        text, k, n = parts.read(body, part, ctx, head=[f"# {key}"],
+                                call=f'skills__read_guide(name="{key}"', cap=parts.WHOLE)
+        return ToolResult(content=text, display={"skill": key, "part": k, "parts": n})
 
     # read-only to the world: it reads, so a sub-agent with read access may load too and
     # a step with it may run again after a restart

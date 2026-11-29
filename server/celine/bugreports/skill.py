@@ -107,11 +107,13 @@ class BugReport:
         state: Annotated[Literal["open", "closed", "all"],
                          "open: what {{username}} has not closed. closed: what they closed, "
                          "with why. all: both."] = "open",
+        part: Annotated[int | None, "Which part of a long list, from 1. The `later:` line "
+                                    "names the next."] = None,
     ) -> ToolResult:
         """Your bug reports with their state and the last word on each from {{username}}
         or the app. Read it before filing: a problem that is listed is known, and a
         closed one with a reason is done.
-        Returns: one line per report, newest first."""
+        Returns: one entry per report, newest first; a long list in parts."""
         want = None if state == "all" else state
         def fn(c):
             return [(r, reports.answer(c, r["thread"])) for r in reports.listing(c, want)]
@@ -128,4 +130,8 @@ class BugReport:
                     said = said[:ANSWER_CHARS].rstrip() + "..."
                 line += f"\n  {who}, {a['created_at'][:10]}: {said}"
             lines.append(line)
-        return ToolResult(content="\n".join(lines))
+        from ..skills import parts
+        # a blank line between entries: a part ends after a whole report
+        text, k, n = parts.read("\n\n".join(lines), part, ctx,
+                                call=f'bugreport__list(state="{state}"', cap=parts.WHOLE)
+        return ToolResult(content=text, display={"reports": len(rows), "part": k, "parts": n})

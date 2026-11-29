@@ -558,13 +558,15 @@ class ImageGenerator(Generator):
                          "attached. kept: the ones you kept, in any conversation. all: "
                          "every one you made, in any conversation, and the ones "
                          "{{username}} attached to this one."] = "here",
+        part: Annotated[int | None, "Which part of a long list, from 1. The `later:` line "
+                                    "names the next."] = None,
     ) -> ToolResult:
         """Images, newest first: the ones you made, each with the prompt, the preset, the
         size and the seed it was made from, whether it is kept or cleared and whether it
         is your portrait, and the ones {{username}} attached. Use it to see what an earlier
         image was asked for before you edit it or make a variation, or to find an image
         from another conversation. Returns: one block per image with its short id, the
-        source of an edit."""
+        source of an edit; a long list in parts."""
         if scope == "here":
             rows = await attachments.images(ctx.store, ctx.conversation_id)
             none = "There are no images in this conversation."
@@ -580,7 +582,7 @@ class ImageGenerator(Generator):
             return ToolResult(content=none)
         face = self.cfg.agent.portrait if self.cfg.agent is not None else None
         blocks = []
-        for r in rows[:30]:
+        for r in rows:
             when = when_(r["created_at"], zone(self.cfg))
             made = r["made"]
             elsewhere = ", in another conversation" if (
@@ -611,11 +613,10 @@ class ImageGenerator(Generator):
             else:
                 blocks.append(f"{short(r['id'])}  {when}  you made {r['filename']} (what "
                               f"it was asked for is not recorded){portrait}{elsewhere}")
-        more = len(rows) - 30
-        text = "\n\n".join(blocks)
-        if more > 0:
-            text += f"\n\n{more} older images are not listed."
-        return ToolResult(content=text, display={"count": len(rows)})
+        text, k, n = parts.read("\n\n".join(blocks), part, ctx,
+                                call=f'image_generator__list_images(scope="{scope}"',
+                                cap=parts.WHOLE)
+        return ToolResult(content=text, display={"count": len(rows), "part": k, "parts": n})
 
     @tool()
     async def look(

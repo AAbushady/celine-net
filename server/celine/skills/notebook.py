@@ -16,7 +16,7 @@ from typing import Annotated, Literal
 
 from ..config import CONFIG_DIR
 from ..turns.compact import one_line
-from . import ToolContext, ToolResult, guide, knob, tool, described
+from . import ToolContext, ToolResult, guide, knob, parts, tool, described
 from . import note_feelings, notebook_index, quotes
 from .anchors import Edit, EditRefused, apply, is_stamp, lines_of, named, numbered, plan
 from ..clock import zone
@@ -367,7 +367,13 @@ class Notebook:
         body = "\n".join(numbered(lines, first, end))
         cut, shown, total = body, 0, 0
         if ctx.max_output_tokens:
-            cut, shown, total = tokens.cut_to(body, max(500, int(ctx.max_output_tokens) - 200))
+            # room for its head (the feelings line can run long) and the line after a
+            # cut, so the result backstop never cuts it again in its middle
+            after = (f"\n\n[lines {first} to {len(lines)} of {len(lines)}; the whole note: "
+                     f"{size}. Next part: notebook__read(path=\"{path}\", "
+                     f"from_line={len(lines)}, to_line={end})]")
+            room = tokens.estimate(head, "tool") + tokens.estimate(after, "tool") + 2
+            cut, shown, total = tokens.cut_to(body, max(500, int(ctx.max_output_tokens) - room))
         if shown < total:
             last = first + cut.count("\n")
             rest = f", to_line={end}" if end < len(lines) else ""
@@ -466,9 +472,11 @@ class Notebook:
         followed += await self._felt(ctx, path, text, body, felt)
         followed += await self._quote_check(ctx, "\n".join(
             e["text"] for e in edits if isinstance(e, dict) and isinstance(e.get("text"), str)))
-        return ToolResult(content=f"Saved {path}. {n} {'change' if n == 1 else 'changes'}, "
-                                  f"{len(new)} lines now.{followed} The changed part, with "
-                                  f"its new anchors:\n\n{shown}",
+        said = (f"Saved {path}. {n} {'change' if n == 1 else 'changes'}, {len(new)} lines "
+                f"now.{followed} The changed part, with its new anchors:\n\n")
+        if ctx.max_output_tokens:
+            shown = _shown_to(shown, said, path, len(new), int(ctx.max_output_tokens))
+        return ToolResult(content=said + shown,
                           display={"path": path, "bytes": len(body), "changes": n})
 
     def _shrunk(self, path: str, old: str | None, now: str) -> str:
@@ -524,6 +532,8 @@ class Notebook:
         query: Annotated[str, 'The words to search for. A note matches when it holds '
                               'any of them; "quoted words" match as a phrase.'],
         limit: Annotated[int, "The most notes."] = 10,
+        part: Annotated[int | None, "Which part of a long result, from 1. The `later:` "
+                                    "line names the next."] = None,
     ) -> ToolResult:
         """Search your notes by word over paths, summaries and text: a note matches when
         it holds any word of the query, the notes with the most and rarest of them first;
@@ -552,6 +562,10 @@ class Notebook:
                 f"{self.tag(h['path'])}{self._heads(h['path'])}"
                 + "".join(f"\n{x}" for x in self._found(h["path"], h["terms"]))
                 for h in hits)
+            content, display["part"], display["parts"] = parts.read(
+                content, part, ctx,
+                call=f"notebook__search(query={json.dumps(query)}, limit={limit}",
+                cap=parts.WHOLE)
         else:
             content = f"No note contains {query!r}."
         return ToolResult(content=content, display=display)
@@ -562,10 +576,12 @@ class Notebook:
         ctx: ToolContext,
         folder: Annotated[str | None, "Only notes under this folder, such as "
                                       "people."] = None,
+        part: Annotated[int | None, "Which part of a long list, from 1. The `later:` line "
+                                    "names the next."] = None,
     ) -> ToolResult:
         """List your notes, each with the day it last changed, its summary and its head
         lines ([keys: ...], [class], or [no keys]), all or one folder. A note without a
-        tag is yours."""
+        tag is yours. A long list comes in parts."""
         limit = await folder_of(ctx)
         if limit:
             if folder:
@@ -583,7 +599,9 @@ class Notebook:
             if limit or folder:
                 return ToolResult(content=f"{folder} is empty. Write whatever you want in it.")
             return ToolResult(content="Your notebook is empty. Write whatever you want in it.")
-        return ToolResult(content="\n".join(lines), display={"count": len(lines)})
+        text, k, n = parts.read("\n".join(lines), part, ctx, call="notebook__list(" + (
+            f"folder={json.dumps(folder)}" if folder else ""), cap=parts.WHOLE)
+        return ToolResult(content=text, display={"count": len(lines), "part": k, "parts": n})
 
     @tool(read_only=False, destructive=True)
     async def delete(
@@ -657,15 +675,15 @@ class Notebook:
         self,
         ctx: ToolContext,
         path: Annotated[str, "The note's path, also of a deleted note."],
-        before: Annotated[int | None, "Only versions older than this one: the next "
-                                      "page."] = None,
+        part: Annotated[int | None, "Which part of a long list, from 1. The `later:` line "
+                                    "names the next."] = None,
     ) -> ToolResult:
         """List the earlier texts of one note, newest first: each change keeps the text the
         note had, also after the note is deleted. The texts from before {{username}}
         deleted the note or its folder are {{username}}'s and left out, until {{username}}
         restores it. Each as `version
         3, from Tue 10 Nov 14:02, 1,204 characters: "<the line that changed>"`;
-        notebook__read_version reads one. Example:
+        notebook__read_version reads one. A long list comes in parts. Example:
         notebook__list_versions(path="people/noor.md")."""
         try:
             p, path = self._place(path, await folder_of(ctx))
@@ -674,7 +692,7 @@ class Notebook:
         if p.is_dir():
             return _folder(path)
         root, tz = self.root.resolve(), zone(self.cfg)
-        page = versions(root, path, before=before, agent=True)
+        page = versions(root, path, agent=True, size=None)
         line = user_line(root, path)
         lines = [f"version {v['id']}, from {when(v['at'], tz)}, {v['size']:,} characters: "
                  f"\"{v['change']}\"" for v in page["versions"]]
@@ -683,22 +701,25 @@ class Notebook:
                             f"version(path=\"{path}\", version=<n>) reads one:")
         elif not line:
             lines.append(f"The notebook keeps no earlier text of {path}.")
-        if page["next"]:
-            lines.append(f"Older ones: notebook__list_versions(path=\"{path}\", "
-                         f"before={page['next']}).")
+        after = []
         if line:
-            lines.append(self.cfg.substitute(
+            after.append(self.cfg.substitute(
                 f"{{{{username}}}} deleted {path} on {when(str(_kept_at(line)), tz)}, so its "
                 f"texts from before then are {{{{username}}}}'s."))
         gone = [e for e in trashed(root) if _inside(path, e["path"])]
         if (now := page["current"]) is not None:
-            lines.append(f"Its text now is version {now['id']}, from "
+            after.append(f"Its text now is version {now['id']}, from "
                          f"{when(now['at'], tz)}: notebook__read shows it.")
-        elif before is None and gone and gone[0]["by"] == "agent" and not p.exists():
-            lines.append(f"{path} itself is in the trash: {_read_deleted(gone[0])} "
+        elif gone and gone[0]["by"] == "agent" and not p.exists():
+            after.append(f"{path} itself is in the trash: {_read_deleted(gone[0])} "
                          f"reads the text it had when it was deleted.")
-        return ToolResult(content="\n".join(lines),
-                          display={"path": path, "count": len(page["versions"])})
+        display = {"path": path, "count": len(page["versions"])}
+        if not lines:
+            return ToolResult(content="\n".join(after), display=display)
+        text, display["part"], display["parts"] = parts.read(
+            "\n".join(lines), part, ctx, call=f"notebook__list_versions(path={json.dumps(path)}",
+            after=after, cap=parts.WHOLE)
+        return ToolResult(content=text, display=display)
 
     @tool()
     async def read_version(
@@ -1045,6 +1066,25 @@ def _out_of_view(ctx: ToolContext, path: str) -> str | None:
             f"turn. notebook__read shows it again; change it after that.")
 
 
+def _shown_to(shown: str, said: str, path: str, lines: int, out: int) -> str:
+    """The changed part an edit's answer shows after `said`, cut where the answer would
+    pass the turn's output room `out`, with the read that shows the rest: the result
+    backstop never cuts it in its middle."""
+    from ..backends import tokens
+    after = (f"\n\n[the changed part runs on past line {lines}: notebook__read(path="
+             f"\"{path}\", from_line={lines}) shows the rest]")
+    room = tokens.estimate(said, "tool") + tokens.estimate(after, "tool") + 2
+    cut, s, t = tokens.cut_to(shown, max(500, out - room))
+    if s >= t:
+        return shown
+    last = next((int(m[1]) for ln in reversed(cut.splitlines())
+                 if (m := re.match(r"(\d+):", ln))), None)
+    if last is None:
+        return cut
+    return cut + (f"\n\n[the changed part runs on past line {last}: notebook__read(path="
+                  f"\"{path}\", from_line={last + 1}) shows the rest]")
+
+
 def _read_deleted(entry: dict) -> str:
     """The call that reads the note of trash entry `entry` (trashed)."""
     return f"notebook__read_deleted(id=\"{entry['id']}\")"
@@ -1062,7 +1102,10 @@ def _earlier(head: str, text: str, from_line: int, ctx: ToolContext, call: str,
     body = "\n".join(lines[first - 1:]) or "(empty)"
     if ctx.max_output_tokens:
         from ..backends import tokens
-        cut, shown, total = tokens.cut_to(body, max(500, int(ctx.max_output_tokens) - 200))
+        after = (f"\n\n[lines {first} to {len(lines)} of {len(lines)}. Next part: "
+                 f"{call}, from_line={len(lines)})]")
+        room = tokens.estimate(f"{head}\n\n", "tool") + tokens.estimate(after, "tool") + 2
+        cut, shown, total = tokens.cut_to(body, max(500, int(ctx.max_output_tokens) - room))
         if shown < total:
             last = first + cut.count("\n")
             body = (cut + f"\n\n[lines {first} to {last} of {len(lines)}. Next part: "
@@ -1205,23 +1248,23 @@ def history(root: Path, rel: str, agent: bool = False) -> list[dict]:
 
 
 def versions(root: Path, rel: str, q: str = "", before: int | None = None,
-             agent: bool = False) -> dict:
+             agent: bool = False, size: int | None = VERSIONS_PAGE) -> dict:
     """A note's History, as every long text's (web/src/lib/texts.ts): {versions: [{id, at,
     by, change, size}], current, total, next}. `versions` are the texts it had before,
-    newest first, VERSIONS_PAGE a page, the next page `before` the last id; `current` is
-    the text it has now, the newest of all (null for a deleted note, when `q`, which looks
-    in the changes, misses it, or for a page after the first); `total` counts both.
-    `agent`: as its tools see it (history)."""
+    newest first, `size` a page (None: all of them, as its tool lists them in parts), the
+    next page `before` the last id; `current` is the text it has now, the newest of all
+    (null for a deleted note, when `q`, which looks in the changes, misses it, or for a
+    page after the first); `total` counts both. `agent`: as its tools see it (history)."""
     # note: reads every copy on each page; an index once a note has thousands
     every = [{k: v for k, v in r.items() if k != "text"} for r in history(root, rel, agent)]
     now = every.pop() if every and (root / rel).is_file() else None
     rows = [r for r in reversed(every)
             if (before is None or r["id"] < before) and q.lower() in r["change"].lower()]
-    page = rows[:VERSIONS_PAGE]
+    page = rows if size is None else rows[:size]
     show_now = now is not None and before is None and q.lower() in now["change"].lower()
     return {"versions": page, "current": now if show_now else None,
             "total": len(every) + (now is not None),
-            "next": page[-1]["id"] if len(rows) > VERSIONS_PAGE else None}
+            "next": page[-1]["id"] if len(rows) > len(page) else None}
 
 
 def trashed(root: Path) -> list[dict]:

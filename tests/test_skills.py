@@ -174,6 +174,29 @@ async def test_read_guide_shows_the_guide_and_its_notes_loaded_or_not(store, cfg
     assert (await meta.load(ctx, names=["Web"])).is_error
 
 
+async def test_a_long_guide_reads_in_parts_each_whole_in_the_room(store, cfg):
+    """A guide with long notes ran past the room and the result backstop cut its middle
+    out (20 of 29 reads in a week)."""
+    from dataclasses import replace
+
+    from parts_fixtures import ROOM, joined
+    reg = build(Services(cfg=cfg))
+    meta = reg.skills["skills"]
+    cid = await conversations.create(store)
+    ctx = ToolContext(conversation_id=cid, turn_id="t", tool_call_id="x", store=store,
+                      config=cfg, emit=None)
+    (cfg.agent.notebook / "skills").mkdir(parents=True)
+    (cfg.agent.notebook / "skills" / "web.md").write_text("searx is slow at night\n" * 500)
+    whole = (await meta.read_guide(ctx, name="web")).content
+    small = replace(ctx, max_output_tokens=ROOM)
+
+    async def read(k):
+        return (await meta.read_guide(small, name="web", part=k)).content
+    got, n = await joined(read, 'skills__read_guide(name="web"')
+    assert n > 1 and "# web\n\n" + got == whole, "the parts joined are the guide"
+    assert (await read(1)).startswith("# web\npart 1 of ")
+
+
 async def test_read_guide_brings_the_live_presets_and_the_guide_names_none(store, cfg,
                                                                           monkeypatch):
     """The image guide promises each preset's prompt rules: read_guide brings the
