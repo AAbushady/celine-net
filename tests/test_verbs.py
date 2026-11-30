@@ -21,6 +21,8 @@ VERBS = {"search", "read", "list", "get", "count", "look_up", "scroll", "write",
          "draft",
          # a bug report
          "file",
+         # notes into its box (skills/notebook.py)
+         "export",
          # its coding agent's sessions
          "status", "result", "abort",
          # its shares (shares.py)

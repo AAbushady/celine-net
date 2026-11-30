@@ -404,3 +404,29 @@ def test_the_box_removes_only_its_upload_folders(tmp_path, monkeypatch):
     up.symlink_to(outside)
     with pytest.raises(d.Problem):
         d.upload_folders()
+
+
+async def test_export_copies_notes_into_its_box_byte_for_byte_with_their_sha(home, cfg, store):
+    from celine.skills.notebook import Notebook
+    nb = Notebook(cfg)
+    await nb.seed(store)
+    cid = await conversations.create(store)
+    ctx = ToolContext(conversation_id=cid, turn_id="t1", tool_call_id="c1", store=store, config=cfg, emit=None)
+    await nb.write(ctx, "review/a.md", "N=3\nM=2\nno newline at its end", "counts")
+    disk = (cfg.agent.notebook / "review/a.md").read_bytes()
+    out = await nb.export(ctx, ["review/a.md", "review/b.md"])
+    assert not out.is_error
+    assert out.content.splitlines() == [
+        f"review/a.md: 4 lines, {len(disk):,} bytes, sha256 {hashlib.sha256(disk).hexdigest()}, "
+        f"in your box at ~/notebook-export/review/a.md",
+        "review/b.md does not exist."]
+    copy = home / "notebook-export" / "review" / "a.md"
+    assert copy.read_bytes() == disk
+    copy.write_bytes(b"its own edit")
+    await nb.write(ctx, "review/a.md", "changed", "counts", mode="replace")
+    assert not (await nb.export(ctx, "review/a.md")).is_error
+    assert copy.read_bytes() == (cfg.agent.notebook / "review/a.md").read_bytes(), "a new export replaces the copy"
+    sub = await conversations.create(store, agent_of=cid, agent_name="scout", notebook_folder="agents/scout")
+    sub_ctx = ToolContext(conversation_id=sub, turn_id="t2", tool_call_id="c2", store=store, config=cfg, emit=None)
+    out = await nb.export(sub_ctx, "review/a.md")
+    assert out.is_error and out.content == "review/a.md is outside your folder agents/scout."

@@ -6,6 +6,7 @@ never left to the prompt."""
 from __future__ import annotations
 
 import difflib
+import hashlib
 import json
 import re
 from datetime import datetime, timezone
@@ -13,6 +14,8 @@ from fnmatch import fnmatch
 from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Literal
+
+import httpx
 
 from ..config import CONFIG_DIR
 from ..turns.compact import one_line
@@ -52,6 +55,8 @@ PLACEHOLDERS = {
 NOTES_HEAD = "[your notes]"   # notes_block's first line (turns/legend.py)
 UNNAMED = ("", "User")      # the user's name before the first run sets it
 WAITING = "placeholders were created, the ones named after the user wait for a name\n"
+EXPORT = "notebook-export"       # the folder in its box home notebook__export copies into
+EXPORT_MAX = 50
 FELT = ("Optional: what you feel as you write this, in your own words, a word or a few, at "
         f"most {note_feelings.FELT_MAX} characters. It stays with the sections this save makes "
         "or changes, and shows beside them when they come back. Leave it out when you have "
@@ -392,6 +397,65 @@ class Notebook:
         return ToolResult(content=content, display={"path": path, "bytes": len(text),
                                                     "owner": self.owner(path),
                                                     "class": class_line(text)})
+
+    @tool(read_only=False, destructive=False)
+    async def export(
+        self,
+        ctx: ToolContext,
+        path: Annotated[str | list[str], f"A note's path, or a list of up to {EXPORT_MAX}."],
+    ) -> ToolResult:
+        """Copy notes into your shellbox byte for byte as the app holds them, to work on
+        them there with a command (count, grep, compare a copy with its note): each lands
+        at ~/notebook-export/<its path>, over what an earlier export left there. Only the
+        notes you name go, and a change to a copy stays in the box. Returns: each note's
+        lines, bytes and the sha256 the app computed of them, and where it landed."""
+        from .. import box_files, shellbox
+        from ..errors import agent_not_set_up, agent_unreachable
+        refs = [str(x).strip() for x in (path if isinstance(path, list) else [path])
+                if str(x or "").strip()]
+        if not refs:
+            return ToolResult(content="path is a note's path, or a list of them.",
+                              is_error=True)
+        if len(refs) > EXPORT_MAX:
+            return ToolResult(content=f"That is {len(refs)} notes; export at most "
+                                      f"{EXPORT_MAX} at once.", is_error=True)
+        if not shellbox.url(self.cfg):
+            return ToolResult(content=agent_not_set_up("the shellbox"), is_error=True)
+        folder = await folder_of(ctx)
+        lines, got = [], []
+        for ref in refs:
+            try:
+                p, rel = self._place(ref, folder)
+            except ToolRefused as e:
+                lines.append(str(e))
+                continue
+            if self.owner(rel) == "generated":
+                lines.append(f"{rel} is a skill guide, not a note.")
+                continue
+            if p.is_dir():
+                lines.append(f"{rel} is a folder. notebook__list(folder=\"{rel}\") shows its "
+                             f"notes.")
+                continue
+            if not p.is_file():
+                lines.append(f"{rel} does not exist.{_near_names(p, rel)}")
+                continue
+            data = p.read_bytes()
+            if self._owned_by_user(rel):        # as notebook__read gives it
+                data = self.cfg.substitute(data.decode(errors="replace")).encode()
+            try:
+                await box_files.put(self.cfg, data, f"{EXPORT}/{rel}")
+            except httpx.HTTPError:
+                return ToolResult(content="\n".join(lines + [agent_unreachable(
+                    "the shellbox", shellbox.url(self.cfg))]), is_error=True,
+                    display={"paths": got})
+            except RuntimeError as e:
+                lines.append(f"{rel} did not reach your box: {e}")
+                continue
+            got.append(rel)
+            lines.append(f"{rel}: {_lines(data.decode(errors='replace'))}, {len(data):,} "
+                         f"bytes, sha256 {hashlib.sha256(data).hexdigest()}, in your box at "
+                         f"~/{EXPORT}/{rel}")
+        return ToolResult(content="\n".join(lines), is_error=not got, display={"paths": got})
 
     @tool(read_only=False, destructive=True)
     async def edit(

@@ -130,6 +130,9 @@ first blank line:
   searches in a row, no search is run.
 - `notebook__list(folder)`: what is there, with summaries.
 - `notebook__read(path, from_line, to_line)`: one note or a stretch of its lines, each line with its anchor `n:hash`.
+- `notebook__export(path)`: one note or a list into your shellbox at
+  `~/notebook-export/<path>`, the bytes the app holds, with each one's sha256. A command
+  there counts, greps or compares them; a copy you retype is a model's, not the note.
 - `notebook__edit(path, edits, summary)`: replace, insert or delete lines by their
   anchors, or append lines at the bottom with no anchor. All edits in one call refer to
   the note as you read it. A refused edit shows

@@ -111,6 +111,8 @@ TOOLS: dict[str, dict[str, str]] = {
     "notebook__write": {"label": "Notebook: write a note",
                         "summary": "Creates a note, or replaces or appends its text."},
     "notebook__read": {"label": "Notebook: read a note", "summary": "Reads one note."},
+    "notebook__export": {"label": "Notebook: copy notes into the shellbox",
+                         "summary": "Copies notes into the shellbox byte for byte."},
     "notebook__edit": {"label": "Notebook: edit a note",
                        "summary": "Changes some lines of one note."},
     "notebook__search": {"label": "Notebook: search",

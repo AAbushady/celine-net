@@ -294,6 +294,9 @@ def _path(a: Args, key: str = "path") -> str:
 NOTEBOOK: dict[str, Sentence] = {
     "write": lambda a, d, r: f"Wrote the note {_path(a)}".strip(),
     "read": lambda a, d, r: f"Read the note {_path(a)}".strip(),
+    "export": lambda a, d, r: "Copied " + (
+        f"the note {refs[0]}" if len(refs := _list(a.get("path")) or [_str(a.get("path")) or ""]) == 1
+        and refs[0] else f"{len(refs)} notes") + " into its box",
     "edit": lambda a, d, r: f"Edited the note {_path(a)}".strip(),
     "search": lambda a, d, r: f"Searched the notebook for {quote(_str(a.get('query')) or '')}",
     "list": lambda a, d, r: "Listed the notebook",
