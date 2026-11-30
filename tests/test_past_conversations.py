@@ -332,3 +332,30 @@ async def test_a_dead_run_and_a_failed_chat_are_marked_a_draft_not_a_source(stor
         "run World news, failed: the server returned 502")
     assert (await skill.read(ctx, dead[:8])).content.splitlines()[0].endswith(words)
     assert "draft" not in (await skill.read(ctx, good[:8])).content.splitlines()[0]
+
+
+async def test_a_name_a_model_ended_with_a_newline_keeps_its_row_on_one_line(store):
+    """A call stored as `notebook__list_deleted` and a newline split its day's row, and a
+    line-based reader lost the row's failures (bug 147)."""
+    cfg = load()
+    cfg.timezone = "UTC"
+    skill = PastConversations(cfg)
+    a = await conversations.create(store, "Audit")
+    here = await conversations.create(store, "The check")
+
+    def chat(c):
+        m = tree.append(c, store, a, None, "user", "list the trash", "user")
+        r = tree.append(c, store, a, m["id"], "assistant", "", "model")
+        res = tree.append(c, store, a, r["id"], "tool", "no such tool", "model")
+        c.execute("INSERT INTO tool_calls(id, message_id, result_message_id, name, arguments, "
+                  "state) VALUES('t9', ?, ?, ?, '{}', 'error')",
+                  (r["id"], res["id"], "notebook__list_deleted\n"))
+    await store.write(chat)
+    ctx = ToolContext(conversation_id=here, turn_id="t", tool_call_id="x", store=store,
+                      config=cfg, emit=None)
+    day = (await skill.list_day(ctx, await _day(store, a))).content
+    [row] = [ln for ln in day.splitlines() if ln.startswith(f"- {a[:8]}")]
+    assert row.endswith("1 tool calls (notebook__list_deleted\\n), "
+                        "1 failed (notebook__list_deleted\\n)")
+    read = (await skill.read(ctx, a[:8])).content
+    assert "    call t9 notebook__list_deleted\\n error" in read

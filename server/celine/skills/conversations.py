@@ -78,15 +78,22 @@ def _job(k) -> str:
     return f", job {k['job'][:8]} {k['job_state']}" if k["job"] else ""
 
 
+def _named(name: str) -> str:
+    """A call's stored name on one line: a control character in it as its escape (a model
+    ended a name with a newline, which split its day's row in two, bug 147), so the name
+    shows as it was sent and a row stays one line."""
+    return "".join(ch if ch.isprintable() else repr(ch)[1:-1] for ch in name)
+
+
 def _calls(calls: list[dict]) -> str:
     """"5 tool calls (3 shell__run, notebook__read, web__search), 1 failed (shell__run)"."""
-    names = Counter(c["name"] for c in calls)
+    names = Counter(_named(c["name"]) for c in calls)
     failed = [c for c in calls if c["state"] in ("error", "interrupted")]
     out = f"{len(calls)} tool calls"
     if names:
         out += f" ({', '.join(f'{n} {k}' if k > 1 else n for n, k in names.most_common())})"
     if failed:
-        out += f", {len(failed)} failed ({', '.join(c['name'] for c in failed)})"
+        out += f", {len(failed)} failed ({', '.join(_named(c['name']) for c in failed)})"
     return out
 
 
@@ -516,7 +523,7 @@ class PastConversations:
         out = [f"{head}: {text}" if text else head]
         for k in i["calls"]:
             n = k["pictures"]
-            out.append(f"    call {k['id']} {k['name']} {k['state']}{_job(k)}"
+            out.append(f"    call {k['id']} {_named(k['name'])} {k['state']}{_job(k)}"
                        + (f", {'an image' if n == 1 else f'{n} images'} with its result"
                           if n else ""))
             if tools == "full":
@@ -679,7 +686,7 @@ class PastConversations:
                               ensure_ascii=False)
         except ValueError:
             args = r["arguments"]
-        text = (f"call {r['id']} {r['name']} {r['state']}{_job(r)}, conversation "
+        text = (f"call {r['id']} {_named(r['name'])} {r['state']}{_job(r)}, conversation "
                 f"{r['conversation_id'][:8]}, {self._at(r['started_at'])}"
                 f"\narguments:\n{args}\nresult:\n{r['result'] or '(none)'}"
                 + (f"\njob result:\n{r['job_result']}" if r["job_result"] else ""))
