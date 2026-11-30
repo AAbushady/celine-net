@@ -265,6 +265,8 @@ async def test_a_listen_reads_with_what_was_measured_and_the_uploaders_captions(
         "#abc123def456 A short film (Blender), 0:00 to 3:00 of 0:00-4:38",
         "Heard as music, about 92 beats a minute, 4 beats to a bar.",
         "A voice in 2:41 of it. Its words are the captions below, so they were not written down again.",
+        "What was measured is the beat and where a voice is. Instruments, mood, genre and key have no "
+        "measurement: on those, what MOSS-Music says is its word alone.",
         "What MOSS-Music says of 0:00 to 4:38: Synth pop, bright.",
         "What was heard:",
         "[0:06] (the sound gets louder: -48 to -14 dBFS)",
@@ -274,6 +276,24 @@ async def test_a_listen_reads_with_what_was_measured_and_the_uploaders_captions(
         "That is the end of what was heard."]
     out = await v.listen(_ctx(store, cfg), "https://youtu.be/x", minutes=25)
     assert out.is_error and out.content.startswith("A listen hears at most 20 minutes;")
+
+
+def test_a_description_that_disagrees_with_what_was_measured_says_where():
+    """A listening model's description gave a singer to a track with no voice in it and a tempo of its own,
+    in the same register as the measured lines (bug 146)."""
+    from celine.skills.video import _against
+    sung = ("**Genre:** Lo-fi hip hop at around 85-90 BPM. **Vocals & Lyrics:** A female vocalist, breathy and "
+            "mid-range, sings the repeated line 'I want you to be mine' over the loop.")
+    assert _against("MOSS-Music", sung, {"voice": 0, "tempo": 76.9}) == [
+        "MOSS-Music describes a voice (\"Vocals & Lyrics: A female vocalist, breathy and mid-range, sings the "
+        "repeated...\"), and no voice was measured.",
+        "MOSS-Music names about 88 beats a minute, and the measured beat is about 77."]
+    assert _against("MOSS-Music", sung, {"voice": 30, "tempo": 87.0}) == [], "a voice was measured, the tempo agrees"
+    plain = "An instrumental piece with no vocals, at 100 BPM, all guitars."
+    assert _against("MOSS-Music", plain, {"voice": 0, "tempo": 200.0}) == [
+        "MOSS-Music names about 100 beats a minute, half the measured 200."]
+    assert _against("MOSS-Music", plain, {"voice": 0, "tempo": None}) == [
+        "MOSS-Music names about 100 beats a minute, and no steady beat was measured."]
 
 
 async def test_a_listens_first_stretch_brings_the_sound_drawn_as_pictures_she_sees(store, cfg, monkeypatch):

@@ -48,6 +48,14 @@ CONTINUE_DETACHED = ("Watch {id} goes on in the background as job {job}; you get
                      "when it is done.")
 CLOCK = re.compile(r"^(?:(\d+):)?(\d{1,3}):(\d{2})$")
 SHORT_ID = re.compile(r"[0-9a-f]{4,32}")
+# what a listening model's description says of a voice and of a tempo, set against what was measured (bug 146)
+# ("voice", "lyrical" and "singing" are left out: "the piano as the primary melodic voice", "a lyrical solo piano
+# piece", "bright, singing upper-register melodies")
+VOCAL = re.compile(r"\b(?:vocals?|vocalists?|singers?|sings?|sung|lyrics?|rap(?:s|ping|per)?|choir|"
+                   r"chant(?:s|ing)?|a cappella)\b", re.I)
+NOT_THERE = re.compile(r"\b(?:no|without|absent|absence|lacks?|lacking|none|instrumental|not)\b", re.I)
+BPM = re.compile(r"\b(\d{2,3})(?:\s*(?:-|to|–)\s*(\d{2,3}))?\s*(?:bpm|beats (?:per|a) minute)", re.I)
+SENTENCE = re.compile(r"(?<=[.!?])\s+")
 # what a stretch calls the source's own captions, by their kind (the helper's CAPTIONS)
 CAPTIONS = {"uploader": "The uploader's captions", "automatic": "YouTube's automatic captions",
             "film": "The film's subtitles", "words": "The words, as Qwen3-ASR heard them"}
@@ -71,6 +79,35 @@ def seconds(text: str | None) -> float | None:
     if not m:
         raise ValueError(text)
     return int(m.group(1) or 0) * 3600 + int(m.group(2)) * 60 + int(m.group(3))
+
+
+def _against(by: str, text: str, h: dict) -> list[str]:
+    """Where a listening model's description disagrees with what was measured (h): a voice it describes, in a
+    sentence that does not say there is none, when none was measured; a tempo it names more than a tenth off the
+    measured one, or with no steady beat measured. Instruments and the rest have nothing to set it against."""
+    out = []
+    flat = " ".join(text.replace("**", "").split())
+    if not h.get("voice"):
+        said = next((s for s in SENTENCE.split(flat) if VOCAL.search(s) and not NOT_THERE.search(s)), None)
+        if said:
+            hit = VOCAL.search(said)
+            assert hit is not None
+            a = said.rfind(" ", 0, max(0, hit.start() - 25)) + 1      # a few words before the word found
+            quote, more = said[a:a + 80], a + 80 < len(said)
+            if more and " " in quote:
+                quote = quote[:quote.rfind(" ")]                    # ends on a whole word
+            quote = ("..." if a else "") + quote.rstrip() + ("..." if more else "")
+            out.append(f"{by} describes a voice (\"{quote}\"), and no voice was measured.")
+    if m := BPM.search(flat):
+        named = (int(m[1]) + int(m[2] or m[1])) / 2
+        tempo = h.get("tempo")
+        if not tempo:
+            out.append(f"{by} names about {named:.0f} beats a minute, and no steady beat was measured.")
+        elif abs(named / tempo - 1) > 0.1:
+            how = "half" if abs(named / tempo - 0.5) <= 0.05 else "twice" if abs(named / tempo - 2) <= 0.2 else ""
+            out.append(f"{by} names about {named:.0f} beats a minute, "
+                       + (f"{how} the measured {tempo:.0f}." if how else f"and the measured beat is about {tempo:.0f}."))
+    return out
 
 
 class HelperError(Exception):
@@ -477,8 +514,13 @@ class Video:
             if h.get("voice") and not h.get("words") and captions:
                 voice += " Its words are the captions below, so they were not written down again."
             out.append(voice)
-        for a in h.get("about") or []:
+        about = h.get("about") or []
+        if about:
+            out.append(f"What was measured is the beat and where a voice is. Instruments, mood, genre and key have "
+                       f"no measurement: on those, what {about[0]['by']} says is its word alone.")
+        for a in about:
             out.append(f"What {a['by']} says of {clock(a['from'])} to {clock(a['to'])}: {a['text']}")
+            out += [f"Against what was measured: {x}" for x in _against(a["by"], a["text"], h)]
         out.append("What was heard:")
         out += s["lines"] or ["(nothing in this stretch)"]
         return out
