@@ -430,3 +430,26 @@ async def test_export_copies_notes_into_its_box_byte_for_byte_with_their_sha(hom
     sub_ctx = ToolContext(conversation_id=sub, turn_id="t2", tool_call_id="c2", store=store, config=cfg, emit=None)
     out = await nb.export(sub_ctx, "review/a.md")
     assert out.is_error and out.content == "review/a.md is outside your folder agents/scout."
+
+
+async def test_a_day_listing_lands_in_its_box_as_the_results_own_bytes(home, cfg, store):
+    """A listing retyped into the box by its model lost a row, and the report blamed the
+    listing (bug 144): the app puts it there itself, every time, short or empty."""
+    from celine.skills.conversations import PastConversations
+    cfg.timezone = "UTC"
+    skill = PastConversations(cfg)
+    a = await conversations.create(store, "Groceries")
+    here = await conversations.create(store, "The review")
+    await store.write(lambda c: tree.append(c, store, a, None, "user", "buy milk", "user"))
+    day = (await store.read(lambda c: c.execute(
+        "SELECT max(created_at) FROM messages WHERE conversation_id = ?", (a,)).fetchone()[0]))[:10]
+    ctx = ToolContext(conversation_id=here, turn_id="t", tool_call_id="x", store=store, config=cfg, emit=None)
+    out = (await skill.list_day(ctx, day)).content
+    body, last = out.rsplit("\n", 1)
+    assert a[:8] in body
+    assert last == f"[the whole listing, 1 conversation, is in your box at ~/past-conversations/{day}.txt]"
+    assert (home / "past-conversations" / f"{day}.txt").read_bytes() == body.encode()
+    none = f"No run conversation of yours has messages on {day}."
+    out = (await skill.list_day(ctx, day, kind="run")).content
+    assert out == f"{none}\n[the whole listing, 0 conversations, is in your box at ~/past-conversations/{day}-run.txt]"
+    assert (home / "past-conversations" / f"{day}-run.txt").read_text() == none

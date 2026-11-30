@@ -22,7 +22,9 @@ your background runs are here too.
   that day, its message numbers that day, its turns, its tool calls by name and the ones
   that failed, its first and last line. A run's try says its try and how it ended; a try
   that failed after writing something says "(a draft, not a source)". Any other conversation whose last turn
-  failed, was interrupted or aborted says so ("last turn aborted").
+  failed, was interrupted or aborted says so ("last turn aborted"). The whole listing
+  also lands in your shellbox at `~/past-conversations/<date>[-<kind>].txt`, the result's
+  own text: count or grep that file instead of a copy you typed.
 - `past_conversations__read(conversation, start, end, tools)`: one conversation in order.
   `conversation` is its id, run:<id> for a Routine's run (routines__read lists them),
   a mission's name, or a trigger's name for its background task.

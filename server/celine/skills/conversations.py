@@ -11,6 +11,8 @@ from collections import Counter
 import datetime as dt
 from typing import Annotated, Literal
 
+import httpx
+
 from ..conversations import store as conversations, tree
 from ..core.ids import iso
 from ..turns.compact import one_line
@@ -47,6 +49,7 @@ KNOBS = (
          "How much text each match shows around the words found."),
 )
 READ_TOKENS = 8000          # one read, before the result cap
+LISTINGS = "past-conversations"     # the folder in its box home a day's listing lands in
 FRAME = 200                 # a read's head and its earlier: and later: lines
 LINE = 120                  # characters of a first or last line in the day's index
 LISTED = 50                 # conversations past_conversations__list gives at most
@@ -143,6 +146,24 @@ def _archived(row, lock: bool) -> str:
     """", archived" after the id of a conversation the user archived, while that locks
     it (`lock`, conversations/store.lock_archived): its tasks are not its own to pick up."""
     return ", archived" if lock and row["archived_at"] else ""
+
+
+async def _to_box(cfg, text: str, day: dt.date, kind: str | None, n: int) -> str:
+    """A day's whole listing, the text of a list_day result's body, into its box at
+    ~/past-conversations/<day>[-<kind>].txt, over the one there. -> the line the result
+    ends with; "" with no shellbox."""
+    from .. import box_files, shellbox
+    if not shellbox.url(cfg):
+        return ""
+    rel = f"{LISTINGS}/{day}{f'-{kind}' if kind else ''}.txt"
+    try:
+        await box_files.put(cfg, text.encode(), rel)
+    except httpx.HTTPError:
+        return "\n[the listing did not reach your box: the shellbox is not reachable]"
+    except RuntimeError as e:
+        return f"\n[the listing did not reach your box: {e}]"
+    return (f"\n[the whole listing, {n} conversation{'s' if n != 1 else ''}, is in your box "
+            f"at ~/{rel}]")
 
 
 class PastConversations:
@@ -253,7 +274,9 @@ class PastConversations:
         each after the name of who wrote it ({{username}}, or {{name}} for yours).
         The current conversation is left out of the list, and one line after it counts its
         turns and tool calls of that day. An archived one is marked: it is over, read it
-        and leave its tasks. Read one further with past_conversations__read."""
+        and leave its tasks. Read one further with past_conversations__read. The whole
+        listing also lands in your shellbox at ~/past-conversations/<date>[-<kind>].txt,
+        the bytes of this result before its last line, for a command to count or search."""
         try:
             day = dt.date.fromisoformat(str(date).strip())
         except ValueError:
@@ -268,7 +291,8 @@ class PastConversations:
             conversations.lock_archived(c)))
         of = f" {kind}" if kind else ""
         if not rows and mine is None:
-            return ToolResult(content=f"No{of} conversation of yours has messages on {day}.")
+            text = f"No{of} conversation of yours has messages on {day}."
+            return ToolResult(content=text + await _to_box(self.cfg, text, day, kind, 0))
         out = [f"{day}: {len(rows)} conversation{'s' if len(rows) != 1 else ''}" if rows
                else f"{day}: no other{of} conversation of yours has messages then"]
         for r in rows:
@@ -282,10 +306,13 @@ class PastConversations:
             out.append(f"- this conversation, left out of the list: {mine['turns']} turns, "
                        f"{_calls(mine['calls'])}")
         text = "\n".join(out)
+        saved = await _to_box(self.cfg, text, day, kind, len(rows))
         from ..backends import tokens
         # counted as the result backstop counts a tool result (turns/tools.py _capped), so
-        # the backstop never cuts rows out of its middle
-        budget = int(ctx.max_output_tokens or READ_TOKENS)
+        # the backstop never cuts rows out of its middle; the line naming the box's copy
+        # keeps its room
+        budget = int(ctx.max_output_tokens or READ_TOKENS) - \
+            (tokens.estimate(saved, "tool") + 1 if saved else 0)
         cut, shown, total = tokens.cut_to(text, budget, "tool")
         if shown < total:
             def note(listed: int) -> str:
@@ -297,7 +324,8 @@ class PastConversations:
                                       "tool")
             cut += note(sum(1 for ln in cut.splitlines()
                             if ln.startswith("- ") and not ln.startswith("- this conversation")))
-        return ToolResult(content=cut, display={"day": str(day), "conversations": len(rows)})
+        return ToolResult(content=cut + saved,
+                          display={"day": str(day), "conversations": len(rows)})
 
     @tool()
     async def list(
