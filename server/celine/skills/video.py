@@ -84,7 +84,7 @@ def seconds(text: str | None) -> float | None:
 def _against(by: str, text: str, h: dict) -> list[str]:
     """Where a listening model's description disagrees with what was measured (h): a voice it describes, in a
     sentence that does not say there is none, when none was measured; a tempo it names more than a tenth off the
-    measured one, or with no steady beat measured. Instruments and the rest have nothing to set it against."""
+    measured pulse, or with no steady pulse measured. Instruments and the rest have nothing to set it against."""
     out = []
     flat = " ".join(text.replace("**", "").split())
     if not h.get("voice"):
@@ -102,11 +102,12 @@ def _against(by: str, text: str, h: dict) -> list[str]:
         named = (int(m[1]) + int(m[2] or m[1])) / 2
         tempo = h.get("tempo")
         if not tempo:
-            out.append(f"{by} names about {named:.0f} beats a minute, and no steady beat was measured.")
+            out.append(f"{by} names about {named:.0f} beats a minute, and no steady pulse was measured.")
         elif abs(named / tempo - 1) > 0.1:
             how = "half" if abs(named / tempo - 0.5) <= 0.05 else "twice" if abs(named / tempo - 2) <= 0.2 else ""
             out.append(f"{by} names about {named:.0f} beats a minute, "
-                       + (f"{how} the measured {tempo:.0f}." if how else f"and the measured beat is about {tempo:.0f}."))
+                       + (f"{how} the measured pulse of {tempo:.0f} a minute." if how
+                          else f"and the measured pulse is {tempo:.0f} a minute."))
     return out
 
 
@@ -499,24 +500,26 @@ class Video:
 
     @staticmethod
     def _heard(s: dict, captions: bool) -> list[str]:
-        """A listen's stretch: on the first, what was measured (the beat, how much has a voice); what the
-        listening model says of the music that starts in it; then what was heard, in order."""
+        """A listen's stretch: on the first, what was measured (the pulse, how much has a voice); what the
+        listening model says of the music that starts in it; then what was heard, in order. The pulse is said as
+        its gap and its count a minute, which is what was measured: on a track whose steadiest attacks are notes
+        played faster than the beat a listener taps, a count of "beats" read as a wrong tempo (bug 146)."""
         h = s.get("heard") or {}
         out = []
         if s["from"] <= s["start"]:
             if h.get("ear") == "music":
-                beat = f", about {h['tempo']:.0f} beats a minute" if h.get("tempo") else ""
-                bar = f", {h['meter']} beats to a bar" if h.get("meter") else ""
+                beat = f", a pulse every {60 / h['tempo']:.2f} s, {h['tempo']:.0f} a minute" if h.get("tempo") else ""
+                bar = f", {h['meter']} pulses to a bar" if h.get("meter") else ""
                 out.append(f"Heard as music{beat}{bar}.")
             else:
-                out.append("Heard as sounds: no steady beat.")
+                out.append("Heard as sounds: no steady pulse.")
             voice = f"A voice in {clock(h['voice'])} of it." if h.get("voice") else "No voice in it."
             if h.get("voice") and not h.get("words") and captions:
                 voice += " Its words are the captions below, so they were not written down again."
             out.append(voice)
         about = h.get("about") or []
         if about:
-            out.append(f"What was measured is the beat and where a voice is. Instruments, mood, genre and key have "
+            out.append(f"What was measured is the pulse and where a voice is. Instruments, mood, genre and key have "
                        f"no measurement: on those, what {about[0]['by']} says is its word alone.")
         for a in about:
             out.append(f"What {a['by']} says of {clock(a['from'])} to {clock(a['to'])}: {a['text']}")

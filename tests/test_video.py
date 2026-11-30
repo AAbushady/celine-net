@@ -263,9 +263,9 @@ async def test_a_listen_reads_with_what_was_measured_and_the_uploaders_captions(
     assert h.posted[-1]["kind"] == "listen"
     assert out.content.splitlines() == [
         "#abc123def456 A short film (Blender), 0:00 to 3:00 of 0:00-4:38",
-        "Heard as music, about 92 beats a minute, 4 beats to a bar.",
+        "Heard as music, a pulse every 0.65 s, 92 a minute, 4 pulses to a bar.",
         "A voice in 2:41 of it. Its words are the captions below, so they were not written down again.",
-        "What was measured is the beat and where a voice is. Instruments, mood, genre and key have no "
+        "What was measured is the pulse and where a voice is. Instruments, mood, genre and key have no "
         "measurement: on those, what MOSS-Music says is its word alone.",
         "What MOSS-Music says of 0:00 to 4:38: Synth pop, bright.",
         "What was heard:",
@@ -287,13 +287,13 @@ def test_a_description_that_disagrees_with_what_was_measured_says_where():
     assert _against("MOSS-Music", sung, {"voice": 0, "tempo": 76.9}) == [
         "MOSS-Music describes a voice (\"Vocals & Lyrics: A female vocalist, breathy and mid-range, sings the "
         "repeated...\"), and no voice was measured.",
-        "MOSS-Music names about 88 beats a minute, and the measured beat is about 77."]
+        "MOSS-Music names about 88 beats a minute, and the measured pulse is 77 a minute."]
     assert _against("MOSS-Music", sung, {"voice": 30, "tempo": 87.0}) == [], "a voice was measured, the tempo agrees"
     plain = "An instrumental piece with no vocals, at 100 BPM, all guitars."
     assert _against("MOSS-Music", plain, {"voice": 0, "tempo": 200.0}) == [
-        "MOSS-Music names about 100 beats a minute, half the measured 200."]
+        "MOSS-Music names about 100 beats a minute, half the measured pulse of 200 a minute."]
     assert _against("MOSS-Music", plain, {"voice": 0, "tempo": None}) == [
-        "MOSS-Music names about 100 beats a minute, and no steady beat was measured."]
+        "MOSS-Music names about 100 beats a minute, and no steady pulse was measured."]
 
 
 async def test_a_listens_first_stretch_brings_the_sound_drawn_as_pictures_she_sees(store, cfg, monkeypatch):

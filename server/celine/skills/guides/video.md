@@ -32,8 +32,10 @@ one a call of yours saved (its short id, or its name in this conversation), a
 YouTube link or a `plex:` id. It needs the GPU, so it waits while
 the GPU is in use (20 minutes at most). Then `video__read` gives it a stretch at a time, as a
 watch. The first stretch starts with what was measured: whether it is music with a steady
-beat, its tempo and beats to a bar, and how much of it has a voice, counted from the sound
-itself. The lines after it each say where they come from:
+pulse, the gap between its pulses and how many come a minute, pulses to a bar, and how much
+of it has a voice, counted from the sound itself. The pulse is the steadiest repeating attack:
+the beat on a drum track, and on some tracks notes played two or three to the beat a listener
+taps. The lines after it each say where they come from:
 - `words (Qwen3-ASR)` are the words sung or spoken, written down where there is a voice, a line
   for each stretch of up to 30 seconds, timed where that stretch starts.
   `words (Qwen3-ASR, unclear)` is a stretch it could not make out (screams, a repeated sound);
@@ -41,7 +43,7 @@ itself. The lines after it each say where they come from:
 - `section (MOSS-Music)` is the listening model's part of the song (verse, chorus) with the
   words it heard; `What MOSS-Music says` is its account of the music: style, mood, instruments,
   voice. Its words are often wrong where the singing is harsh, and the tempo and key it gives
-  are its own guess; the tempo on the first line is counted from the beats. It can describe
+  are its own guess; the pulse on the first line is counted from the sound. It can describe
   instruments and a singer that are not in the track. `Against what was measured` names where
   its account disagrees with the measured voice or tempo; instruments, mood, genre and key have
   no measurement to set it against.
