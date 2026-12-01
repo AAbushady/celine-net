@@ -38,8 +38,14 @@ def _chat_with_user(c, cid: str) -> bool:
 def _to_user_from_chat(c, cid: str, to: str, reply_to: int | None) -> bool:
     """A message from a chat with the user that would go to the user: by `to`, or as a
     reply to their message or to one of hers that went to them. Her reply in the chat
-    reaches them there (turns/store.py _reply_notice), so the Intercom would show it twice."""
+    reaches them there (turns/store.py _reply_notice), so the Intercom would show it twice.
+    A reply in a bug report's thread is not one: that thread is the report's record
+    (bugreports/), where an update of the report belongs wherever it was found."""
     if not _chat_with_user(c, cid):
+        return False
+    if reply_to is not None and c.execute(
+            "SELECT 1 FROM bugreports b JOIN intercom i ON i.thread = b.thread WHERE i.id=?",
+            (reply_to,)).fetchone():
         return False
     sender = f"agent:{cid}"
     if to.strip():

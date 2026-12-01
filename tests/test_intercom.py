@@ -554,6 +554,13 @@ async def test_in_a_chat_with_the_user_her_reply_is_the_message(store, cfg):
         assert out.is_error and out.content == IN_CHAT.format(user=cfg.user), (to, reply_to)
     assert await store.read(lambda c: c.execute(
         "SELECT count(*) FROM intercom").fetchone()[0]) == before, "nothing was sent"
+    # a bug report's thread is its record: an update found in a chat goes there (bug #148)
+    await store.write(lambda c: c.execute(
+        "INSERT INTO bugreports(title, severity, what, state, created_at, thread) "
+        "VALUES('t', 'low', 'w', 'open', '2026-01-01T00:00:00.000+00:00', ?)", (mine,)))
+    out = await skill.send(ctx, "Update: fixed.", "", reply_to=theirs)
+    assert not out.is_error, out.content
+    assert (await store.read(lambda c: rows.view(c, out.display["id"])))["thread"] == mine
     assert not (await skill.send(ctx, "check the oven", "me", in_="30 min")).is_error
     mission = await conversations.create(store, "m", kind="mission")
     out = await skill.send(ToolContext(mission, "t", "k", store, cfg, None), "done?", "user")
