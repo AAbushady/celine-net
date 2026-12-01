@@ -77,6 +77,35 @@ async def test_reads_reuse_their_connections(store):
     assert store._idle.qsize() == 1, "one read at a time needs one connection"
 
 
+async def test_a_read_that_ends_after_the_store_closed_closes_its_connection(db_path):
+    """aclose() closes the idle readers once; a read still running then, or started
+    after, closes its own connection when it ends instead of leaving it open there."""
+    import sqlite3
+    import threading
+    from celine.core.store import Store
+    entered, release = threading.Event(), threading.Event()
+    held: list[sqlite3.Connection] = []
+
+    def slow(c):
+        held.append(c)
+        entered.set()
+        assert release.wait(5), "the test never let the read go on"
+        return c.execute("SELECT 1").fetchone()[0]
+
+    async with anyio.create_task_group() as tg:
+        s = Store(db_path)
+        await s.start(tg)
+        tg.start_soon(s.read, slow)
+        assert await anyio.to_thread.run_sync(entered.wait, 5)
+        await s.aclose()
+        release.set()
+    assert s._idle.qsize() == 0
+    with pytest.raises(sqlite3.ProgrammingError):
+        held[0].execute("SELECT 1")
+    assert await s.read(lambda c: c.execute("SELECT 1").fetchone()[0]) == 1
+    assert s._idle.qsize() == 0, "a read after the close kept its connection"
+
+
 async def test_the_store_says_while_its_writer_runs():
     import anyio as _anyio
     import tempfile

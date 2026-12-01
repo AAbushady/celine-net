@@ -96,11 +96,12 @@ class Store:
         self._ended: anyio.Event | None = None          # the writer thread is done
         self._closed = False
         self._loop: asyncio.AbstractEventLoop | None = None   # start() sets the writer's
-        # one read connection per worker thread, opened once (pragmas, ATTACHes) and
-        # kept: a read is a transaction on it, not a new connection
-        # idle reader connections: a read takes one and gives it back, so there are never
-        # more than reads at once (a thread-local one was left open when its thread ended)
+        # idle reader connections, opened once (pragmas, ATTACHes): a read takes one and
+        # gives it back, so there are never more than reads at once (a thread-local one
+        # was left open when its thread ended); once the store has closed, a read closes
+        # its own
         self._idle: queue.SimpleQueue[sqlite3.Connection] = queue.SimpleQueue()
+        self._idle_lock = threading.Lock()      # a give-back and aclose()'s drain
 
     async def start(self, task_group: anyio.abc.TaskGroup) -> None:
         self._conn = connect(self.db_path)
@@ -134,11 +135,12 @@ class Store:
         self._stop()
         if self._ended is not None:
             await self._ended.wait()
-        while True:
-            try:
-                self._idle.get_nowait().close()
-            except queue.Empty:
-                break
+        with self._idle_lock:
+            while True:
+                try:
+                    self._idle.get_nowait().close()
+                except queue.Empty:
+                    break
 
     async def _writer(self) -> None:
         """The writer thread's life in the task group: a cancelled group stops it."""
@@ -215,8 +217,8 @@ class Store:
                 conn = self._idle.get_nowait()
             except queue.Empty:
                 conn = connect(self.db_path)
-            conn.execute("BEGIN DEFERRED")
             try:
+                conn.execute("BEGIN DEFERRED")
                 out = fn(conn)
                 conn.execute("COMMIT")
                 return out
@@ -225,9 +227,19 @@ class Store:
                     conn.execute("ROLLBACK")
                 raise
             finally:
-                self._idle.put(conn)
+                self._give_back(conn)
 
         return await anyio.to_thread.run_sync(run)
+
+    def _give_back(self, conn: sqlite3.Connection) -> None:
+        """A read's connection back to the idle ones, or closed once the store has
+        closed: aclose() closes the idle ones once, and a read that ends after it would
+        leave its connection open there."""
+        with self._idle_lock:
+            if not self._closed:
+                self._idle.put(conn)
+                return
+        conn.close()
 
     def global_event(self, conn: sqlite3.Connection, type_: str, data: dict) -> int:
         """Inside a write: one event of the global feed, written to global_events and
