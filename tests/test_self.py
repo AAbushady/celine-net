@@ -276,7 +276,7 @@ async def test_the_legend_names_the_marks_the_code_writes(cfg):
     from celine.skills import recall
     from celine.skills import mind
     from celine.skills.notebook import NOTES_HEAD
-    from celine.turns import compact, legend
+    from celine.turns import legend
     from celine.turns.context import pictures_from, time_line
     text = legend.legend(cfg, guarded=False)
     stamp = time_line({"created_at": T0}, ZoneInfo("UTC")).strip()
@@ -284,12 +284,34 @@ async def test_the_legend_names_the_marks_the_code_writes(cfg):
     iv = {"kind": "report", "from": "agent:x", "from_name": "scout", "id": 4, "data": {}}
     from celine.skills.meta import CALL_HEAD
     from celine.skills.quotes import HEAD as QUOTE_HEAD
-    for mark in (mind.HEAD, recall.HEAD, NOTES_HEAD, QUOTE_HEAD, compact.STUB_HEAD, "[cut: ", CALL_HEAD,
+    for mark in (mind.HEAD, recall.HEAD, NOTES_HEAD, QUOTE_HEAD, CALL_HEAD,
                  "[Report from ", pictures_from("...", 1), pictures_from("...", 2)):
         assert mark.rstrip() in text, mark
     assert header(iv, "Joe", None) == "[Report from scout (#4)]\n"
     assert "<outside>" not in text and "<outside>" in legend.legend(cfg, guarded=True)
     assert "Joe" in text and "—" not in text
+
+
+async def test_the_rare_marks_say_what_to_do_where_they_stand_and_the_legend_leaves_them_out(cfg):
+    """A definition of a mark that is not in the context reads to the model as a memory
+    of one, so the legend leaves the rare marks out and each one says itself what it is."""
+    import json
+
+    from celine.skills import ToolResult
+    from celine.turns import compact, legend
+    from celine.turns.tools import _capped, _marked
+    text = legend.legend(cfg, guarded=False)
+    for mark in (compact.STUB_HEAD, "[cut: ", "shortened; the call is kept"):
+        assert mark not in text, mark
+    for name, content in (("web__fetch", "a page\nits second line"),
+                          ("browser__snapshot", "tab 1  https://example.org  Example\nhello")):
+        assert compact.stub(name, "{}", content).endswith(compact.GONE), name
+    cut = _capped(ToolResult(content="word " * 4000), {"max_output_tokens": 200}).content
+    assert "[cut: " in cut and "Page through it" in cut
+    short = compact.short_arguments(json.dumps({"text": "line\n" * 400}), "c1")
+    assert short and "read it back with past_conversations__read_tool_call" in short
+    refused = _marked(json.loads(short))
+    assert refused and "never shortens a call you send" in refused
 
 
 # ---- me__whoami ----------------------------------------------------------------------------

@@ -7,9 +7,13 @@ Everything the app inserts is marked one way, a line in square brackets: the sen
 (context.time_line), the intercom headers (intercom/render.py header), its mind block
 (skills/mind.py HEAD), its memory block (skills/recall.py HEAD), its notes (skills/notebook.py notes_block), the quote check
 (skills/quotes.py HEAD), the other chats working now
-(conversations/here.py busy), shortened and cut
-results (compact.STUB_HEAD, tools._capped), a result's pictures (context.pictures_from, "[the images from ...]") and a load that came with a call
+(conversations/here.py busy), a result's pictures (context.pictures_from, "[the images from ...]") and a load that came with a call
 (skills/meta.py CALL_HEAD).
+The rare marks say what they are and what to do where they stand, and the legend leaves
+them out: a shortened or cut result (compact.stub, tools._capped) and a shortened argument
+(compact.short_arguments, refused by tools._marked when sent back). A definition of a mark
+that is not in the context read to the model as a memory of one: it reported a cut result
+of a call it had never made.
 Outside text is the one exception: while Bastet
 is on, it comes inside <outside> tags (guard/mark.py), and the legend says so only then.
 tests/test_self.py checks that every mark named here is the one the code writes.
@@ -45,12 +49,6 @@ LINES = (
     "- [quote check] at the end of a message: words your last reply gave {{username}} "
     "that you wrote first yourself, and where you wrote them. {{username}} never wrote "
     "them.",
-    "- [earlier result, shortened to save room] and [cut: ...]: the app shortened a tool "
-    "result. Call the tool again for the whole of it.",
-    "- [N lines, about T tokens, shortened; the call is kept: ...] in an earlier call's "
-    "argument: the app sent its first line only. The call ran with the whole of it. The "
-    "app never shortens a call you make: write every argument out in full. A call that "
-    "carries this mark is refused; read the earlier call back to send its text again.",
     "- [the image from ...] and [the images from ...]: the pictures a tool result says "
     "follow it ([the image follows]), in the order the result names them: a screen your "
     "tool took, or images you looked at.",

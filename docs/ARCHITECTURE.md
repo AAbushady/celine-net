@@ -545,8 +545,10 @@ in square brackets: the send time, the intercom headers, `[your mind]`, `[your m
 `[your notes]`, shortened and cut results (`[earlier result, shortened to save room]`,
 `[cut: ...]`) and a screen. The one exception is
 outside text inside `<outside>` tags while Bastet is on. The legend under its persona
-(`turns/legend.py`) names each mark; `tests/test_self.py` checks it names the marks the
-code writes. The stored row stays bare. The agent's clock is the newest message's line, and
+(`turns/legend.py`) names the marks it reads often; `tests/test_self.py` checks it names
+the marks the code writes. The rare ones (a shortened or cut result, a shortened argument)
+say what they are and what to do where they stand, and the legend leaves them out: a
+definition of a mark that is not in the context read to the model as a memory of one. The stored row stays bare. The agent's clock is the newest message's line, and
 today's date ends its system prompt (`clock.today`).
 
 **Who wrote what.** The legend's second line says whose words the unmarked text is: the

@@ -138,7 +138,7 @@ def stub(name: str, arguments: str | None, content: str | None,
         start = one_line(" / ".join(lines[1:3] if page else lines[:2]), 300)
         return (f"{STUB_HEAD} {name}({_args(arguments, 120)})"
                 + (f" at {page.split('  ', 1)[1]}" if page else "")
-                + (f"\nBegan: {start}" if start else ""))
+                + (f"\nBegan: {start}" if start else "") + f"\n{GONE}")
     head = one_line(" / ".join(lines[:1 if name.startswith("shell__") else 2]), 300) \
         if lines else "(empty)"
     refs = refs_in(content)
@@ -158,10 +158,13 @@ def stub(name: str, arguments: str | None, content: str | None,
             more = len(kept) - MAX_CITED_LINES
             out.append("Lines you cited, kept whole:\n" + "\n".join(kept[:MAX_CITED_LINES])
                        + (f"\n(+{more} more cited lines)" if more > 0 else ""))
-    out.append(NOTE_GONE if name == "notebook__read" else
-               "The full text is no longer in view. Call the tool again, or get the "
-               "reference with chat_archive__get_messages.")
+    out.append(NOTE_GONE if name == "notebook__read" else GONE)
     return "\n".join(out)
+
+
+# the end of a result's stub: what the legend does not say (legend.py), the stub does
+GONE = ("The full text is no longer in view. Call the tool again, or get the reference "
+        "with chat_archive__get_messages.")
 
 
 # the end of a note read's stub (turns/context.py _age_notes): the note is what it was, and
