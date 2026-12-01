@@ -73,6 +73,8 @@ UNITS = {"images": "images", "music": "tracks", "video": "clips"}
 # a source picture's long edge at most, as a multiple of the long edge of what is made:
 # a 12-megapixel photo took minutes to encode for a 1024px edit and changed nothing in it
 SOURCE_SCALE = 2
+# a clip's pictures: the field of its item and the parameter it fills
+CLIP_PICTURES = tuple(zip(presets_mod.SOURCES[:2], presets_mod.IMAGES[:2]))
 SHORT = 8                   # a batch's and an image's short id: the first characters
 STOP_WAIT = 15.0            # seconds a Stop waits for the batch to settle
 WAIT_MAX = 3600.0           # seconds its call with wait=true holds its turn at most
@@ -485,15 +487,20 @@ class Batches:
         size fitted to the preset (and to the picture's shape when it has one)."""
         if not item["prompt"].strip():
             raise ImageError("The prompt is empty.")
-        if raw.get("source"):
-            got = await named_image(self.app.cfg, self.app.store, str(raw["source"]), cid,
-                                    own)
-            item["source"] = {k: got[k] for k in ("id", "sha256", "filename", "media_type")}
+        pictures = [(key, image) for key, image in CLIP_PICTURES if raw.get(key)]
+        for key, _ in pictures:
+            got = await named_image(self.app.cfg, self.app.store, str(raw[key]), cid, own)
+            item[key] = {k: got[k] for k in ("id", "sha256", "filename", "media_type")}
         name = str(raw.get("preset") or "").strip() or None
         p, pid = self._pick("video", ordered, name, "video", [],
-                            lambda q: not raw.get("source") or q.takes("image"))
+                            lambda q: all(q.takes(image) for _, image in pictures))
         if raw.get("source") and not p.takes("image"):
             raise ImageError(f"{p.label} starts from no picture: leave source out.")
+        if raw.get("source2") and not p.takes("image2"):
+            takes = [q.id for q in presets_mod.of("video").values() if q.takes("image2")]
+            raise ImageError(f"{p.label} takes no second picture: leave source2 out, or use "
+                             + (" or ".join(takes) if takes else
+                                "a preset with {{image2}} (propose_preset)") + ".")
         item.update(preset=p.id, provider=pid)
         fps = float(raw.get("fps") or p.default("fps"))
         frames = int(p.default("length"))
@@ -512,8 +519,8 @@ class Batches:
         if item.get("negative") and not p.takes("negative"):
             item.pop("negative")
         shape = None
-        if item.get("source"):
-            path = blob_path(self.app.cfg, item["source"]["sha256"])
+        if first := item.get("source") or item.get("source2"):
+            path = blob_path(self.app.cfg, first["sha256"])
             shape = image_size(path.read_bytes()) if path.exists() else None
         item["width"], item["height"] = p.fit(raw.get("width"), raw.get("height"), shape)
 
@@ -915,16 +922,21 @@ class Batches:
             values["clip"] = await comfy.upload(
                 data, f"celine-{uuid4().hex[:16]}{_CLIP_EXT.get(heard['media_type'], '.mp4')}",
                 heard["media_type"])
-        if src := item.get("source"):
-            await note("Sending the start picture to ComfyUI")
+        pictures = [(image, item[key]) for key, image in CLIP_PICTURES if item.get(key)]
+        if pictures:
+            await note("Sending " + " and ".join(
+                "the start picture" if image == "image" else "the second picture"
+                for image, _ in pictures) + " to ComfyUI")
+        for image, src in pictures:
             data, media = await self._source(src, max(item["width"], item["height"]))
-            values["image"] = await comfy.upload(
+            values[image] = await comfy.upload(
                 data, f"celine-{uuid4().hex[:16]}{_EXT.get(media, '.png')}", media)
         if p.takes("no_image"):
             values["no_image"] = "image" not in values
         graph = p.build(values)
-        if p.takes("image") and "image" not in values:      # no picture: its node goes
-            graph = presets_mod.unwire(graph, p.parameters["image"].inputs[0][0])
+        for _, image in CLIP_PICTURES:                      # no picture: its node goes
+            if p.takes(image) and image not in values:
+                graph = presets_mod.unwire(graph, p.parameters[image].inputs[0][0])
         refs = await server_mod.run_refs(comfy, graph, note, timeout)
         clip = next((r for r in refs if server_mod.is_video(r)), None)
         if clip is None:

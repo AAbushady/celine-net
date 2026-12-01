@@ -40,6 +40,9 @@ class Item(TypedDict, total=False):
                            "is: an image's short id, portrait for your portrait, or the file "
                            "name of one {{username}} attached here. Empty: from the prompt "
                            "alone."]
+    source2: Annotated[str, "A second picture, for a preset that takes one (its line in "
+                            "the guide says so), such as the frame a first-last-frame "
+                            "clip ends on; named as source is."]
     seconds: Annotated[float, "How long the clip lasts. Empty: the preset's default."]
     negative: Annotated[str, "What to keep out of it, when the preset reads a negative "
                              "prompt."]
@@ -62,6 +65,8 @@ def item_line(i: dict, cfg, lives: bool = False) -> str:
     secs = f"{length / i['fps']:.1f} s" if length and i.get("fps") else "its preset's length"
     src = f" From picture {i['source']['id'][:SHORT]}." if i.get("source") else \
         f" Sound for clip {i['sound_for']['id'][:SHORT]}." if i.get("sound_for") else ""
+    if i.get("source2"):
+        src += f" Second picture {i['source2']['id'][:SHORT]}."
     if i["state"] != "done":
         return (f"{n}. {label}, {size}, {secs}, seed {i['seed']}: "
                 f"{i.get('note') or i['state']}.{src}")
@@ -383,7 +388,8 @@ class VideoGenerator(Generator):
     ) -> ToolResult:
         """Propose a video preset of your own: a ComfyUI workflow with the app's
         placeholders ({{prompt}}, {{negative}}, {{seed}}, {{width:1280}}, {{height:704}},
-        {{length:121}}, {{fps:24}}, {{image}} for a start picture) and its texts. Checked at
+        {{length:121}}, {{fps:24}}, {{image}} for a start picture, {{image2}} for a second
+        one, such as the frame it ends on) and its texts. Checked at
         once as Settings checks an uploaded workflow and an edit; then it waits until
         {{username}} approves it, and is saved as one of {{username}}'s presets, on, at the
         end of the Video generation list. With replaces, it replaces a preset you proposed

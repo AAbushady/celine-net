@@ -7,7 +7,10 @@ description: Makes short video clips with ComfyUI, from a prompt or from a pictu
 `video_generator__generate` makes a batch: a list of items, each one clip. An item has a
 `prompt`; with `source` the clip starts from that picture (named as an image edit's
 source is: an image's short id, `portrait`, or the file name of one {{username}}
-attached here), and the prompt says what moves. `seconds` sets its length, the preset's
+attached here), and the prompt says what moves. A preset that takes a second picture
+says so in its line below; `source2` names it the same way, such as the frame a
+first-last-frame clip ends on. A picture in your box gets a short id when shell__send
+sends it. `seconds` sets its length, the preset's
 default when left out. `count` makes that many clips of each item, each with its own
 seed. The call returns at once with the batch id and one slot per clip. A clip takes
 minutes on the GPU; the clips are made one after the other, and each appears in this

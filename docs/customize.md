@@ -219,7 +219,9 @@ each input the app fills, and upload it. The placeholders are `{{prompt}}`, `{{s
 `{{negative}}`, `{{model:file}}`, `{{mode:value}}` for images and `{{style}}`, `{{seed}}`,
 `{{lyrics}}`, `{{duration:30}}`, `{{instrumental:true}}` for music, and for video
 `{{prompt}}`, `{{seed}}`, `{{width:1280}}`, `{{height:704}}`, `{{length:121}}`, `{{fps:24}}`,
-`{{image}}` (a start picture: its node goes when there is none) and `{{no_image}}` (true
+`{{image}}` (a start picture: its node goes when there is none), `{{image2}}` (a second
+picture, such as the frame a first-last-frame clip ends on; its node goes the same way) and
+`{{no_image}}` (true
 when the clip has no start picture, for a switch or a bypass); a workflow with `{{clip}}`
 (the LoadVideo file of the agent's clip it makes the sound for) is a sound preset, which
 takes `{{prompt}}`, `{{seed}}`, `{{length:121}}` and `{{fps:24}}` from that clip; after the

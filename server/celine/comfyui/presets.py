@@ -94,6 +94,9 @@ PARAMETERS: dict[str, dict[str, tuple[str, str, str]]] = {
         "fps": ("number", "Frames per second", "How fast the frames play."),
         "image": ("image", "Start image", "The picture the clip starts from; its node goes "
                                           "when there is none."),
+        "image2": ("image", "Second image", "Another picture the clip takes, such as the "
+                                            "frame it ends on in a first-last-frame "
+                                            "workflow; its node goes when there is none."),
         "no_image": ("boolean", "No start image", "The app sets it true when the clip has no "
                                                   "start image, for a workflow that switches "
                                                   "its picture nodes off."),
@@ -584,6 +587,9 @@ def docs(p: Preset, first: bool) -> str:
         if p.takes("image"):
             facts.append("Starts from a picture when given `source`, else from the prompt "
                          "alone.")
+        if p.takes("image2"):
+            facts.append("Takes a second picture as `source2`; what it does with it is in "
+                         "its text below.")
     else:
         if "duration" in p.parameters:
             facts.append(f"Duration: {p.default('duration'):g} s by default.")

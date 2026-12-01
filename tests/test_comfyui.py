@@ -487,6 +487,57 @@ async def test_an_ltx_clip_switches_its_picture_nodes_off_without_a_picture(app,
     assert not any(f["key"] == "default.no_image" for f in presets.fields(ltx))
 
 
+async def test_a_clip_takes_a_second_picture_where_its_preset_has_one(app, store):
+    """Bug #149: a first-last-frame workflow takes its end frame through {{image2}}. With
+    source2 both pictures go up, each into its own node; without it the end frame's node
+    goes; source2 to a preset without {{image2}} fails naming the presets that take one."""
+    import tomllib
+    folder = presets.folder("video")
+    data = tomllib.loads((folder / "wan2.2-5b.toml").read_text(encoding="utf-8"))
+    wf = json.loads((folder / "wan2.2-5b.json").read_text(encoding="utf-8"))
+    wf["21"] = {"class_type": "LoadImage", "inputs": {"image": "end.png"}}
+    wf["8"]["inputs"]["end_image"] = ["21", 0]
+    data["parameters"]["image2"] = {"inputs": [["21", "image"]]}
+    presets.save("video", "wan2.2-5b", data, wf, "edited")
+    wan = presets.of("video")["wan2.2-5b"]
+    assert "Takes a second picture as `source2`" in presets.docs(wan, True)
+    assert "image2" not in [x["name"] for x in presets.view(wan)["parameters"]]
+
+    cid = await conversations.create(store)
+    made_ctx, _ = await _call(store, cid, "i1")
+    pic = ImageGenerator(app.cfg)
+    pic.app = app
+    await pic.generate(made_ctx, items=[{"prompt": "a room"}], wait=True)
+    [ib] = await batches_mod.list_batches(store, "images", conversation=cid)
+    src = ib["items"][0]["attachment"]["id"][:8]
+    skill = VideoGenerator(app.cfg)
+    skill.app = app
+
+    ctx, _ = await _call(store, cid, "v1", "video_generator__generate")
+    r = await skill.generate(ctx, items=[{"prompt": "The light moves.", "source": src,
+                                          "source2": src}], wait=True)
+    assert not r.is_error and f"Second picture {src}." in r.content, r.content
+    g = app.fake.graphs[-1]
+    assert g["7"]["inputs"]["image"] == g["21"]["inputs"]["image"] == "celine-src.png"
+    assert g["8"]["inputs"]["start_image"] == ["7", 0]
+    assert g["8"]["inputs"]["end_image"] == ["21", 0]
+
+    ctx, _ = await _call(store, cid, "v2", "video_generator__generate")
+    r = await skill.generate(ctx, items=[{"prompt": "The light moves.", "source": src}],
+                             wait=True)
+    assert not r.is_error, r.content
+    g = app.fake.graphs[-1]
+    assert "21" not in g and "end_image" not in g["8"]["inputs"], "no end frame: its node goes"
+    assert g["8"]["inputs"]["start_image"] == ["7", 0]
+
+    ctx, _ = await _call(store, cid, "v3", "video_generator__generate")
+    r = await skill.generate(ctx, items=[{"prompt": "The light moves.", "source": src,
+                                          "source2": src, "preset": "ltx2.3-22b"}],
+                             wait=True)
+    assert "takes no second picture: leave source2 out, or use wan2.2-5b." in r.content, \
+        r.content
+
+
 async def test_a_clip_gets_its_sound_as_a_new_clip_and_the_silent_one_stays(app, store,
                                                                           monkeypatch):
     """video_generator__add_sound: the clip goes up to a sound preset, its picture as it was;
