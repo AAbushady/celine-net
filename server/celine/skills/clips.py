@@ -270,7 +270,7 @@ class VideoGenerator(Generator):
                 lines.append(attachments.cleared_line(self.cfg, "video", row["id"],
                                                       row["life_at"], ""))
                 continue
-            item = await batches_mod.clip_item(ctx.store, got["id"])
+            item = await batches_mod.made_item(ctx.store, got["id"])
             if frames is not None:
                 lines += await self._sampled(ctx, got["id"], row, item or {}, frames,
                                              len(done), shown, sees, llm, question)

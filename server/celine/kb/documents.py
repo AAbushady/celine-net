@@ -1321,16 +1321,18 @@ class DocumentsKB:
 
     def add_file(self, src: Path, name: str, *, folder: str = "",
                  title: str | None = None, description: str | None = None,
-                 mode: str | None = None, move: bool = True) -> dict[str, Any]:
+                 mode: str | None = None, move: bool = True, once: bool = True,
+                 author: str = "user") -> dict[str, Any]:
         """A file into the Documents folder, chunked or full_file (`mode`; None: the
-        default for its kind and size). The same content twice is refused with the
-        item that has it (`existing`). Returns {"item": Item, "existing": bool}."""
+        default for its kind and size). With `once`, the same content twice is refused
+        with the item that has it (`existing`); without, it is copied again. `author`:
+        as write's. Returns {"item": Item, "existing": bool}."""
         if mode is not None and mode not in MODES:
             raise ValueError(f"The mode is chunked or full_file, not {mode!r}.")
         sha = sha256_file(src)
         dup = self.file.read_sync(lambda c: c.execute(
             "SELECT id FROM items WHERE sha256 = ? ORDER BY id LIMIT 1", (sha,)).fetchone())
-        if dup is not None and (self.root / self.item(dup[0])["path"]).is_file():
+        if once and dup is not None and (self.root / self.item(dup[0])["path"]).is_file():
             if move:
                 src.unlink(missing_ok=True)
             return {"item": self.item(dup[0]), "existing": True}
@@ -1360,6 +1362,7 @@ class DocumentsKB:
                 return r[0]
             iid = self._insert(conn, rel, sha, int(st.st_mtime * 1000), st.st_size, now_ms(),
                                mode)
+            conn.execute("UPDATE items SET author = ? WHERE id = ?", (author, iid))
             if title or description:
                 conn.execute("UPDATE items SET user_title = ?, user_description = ? "
                              "WHERE id = ?", ((title or "").strip() or None,

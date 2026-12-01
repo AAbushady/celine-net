@@ -284,6 +284,8 @@ USER_DOCUMENTS: dict[str, Sentence] = {
     "list": lambda a, d, r: "Listed your documents",
     "write": lambda a, d, r: f"Wrote the document "
         f"{_str(d.get('path')) or _str(a.get('path')) or ''}".strip(),
+    "add_file": lambda a, d, r: f"Added the document "
+        f"{_str(d.get('path')) or _str(a.get('path')) or ''}".strip(),
 }
 
 

@@ -156,6 +156,10 @@ TOOLS: dict[str, dict[str, str]] = {
     "user_documents__write": {"label": "Documents: write",
                               "summary": "Puts a text file into your Documents, or replaces "
                                          "one {{name}} wrote."},
+    "user_documents__add_file": {"label": "Documents: add a file",
+                                 "summary": "Puts a copy of a picture, track, clip or other "
+                                            "file into your Documents, with a note of where it "
+                                            "came from."},
     "past_conversations__search": {"label": "Past chats: search",
                                    "summary": "Word search over your earlier chats "
                                               "with {{name}}."},

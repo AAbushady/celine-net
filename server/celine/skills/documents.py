@@ -446,3 +446,104 @@ class UserDocuments:
         return ToolResult(content=f"Wrote {out['path']} ({len(stored):,} characters), "
                                   f"document {it['id']}.",
                           display={"path": out["path"], "item": it["id"]})
+
+    @tool(read_only=False, destructive=False)
+    async def add_file(self, ctx: ToolContext,
+                       file: Annotated[str, "A short id like f5ef648c: an image, track or clip "
+                                            "you made, a file on your own message or saved by "
+                                            "one of your calls (shell__send gives a file in "
+                                            "your box one), or one {{username}} attached "
+                                            "here."],
+                       path: Annotated[str, "Where in Documents, such as pictures/dusk.png. "
+                                            "Folders are created as needed; the file's own "
+                                            "ending is added to a path with another."],
+                       note: Annotated[str, "A line of your own for its note: what it is, why "
+                                            "it is there."] = "") -> ToolResult:
+        """Put a copy of a file into {{username}}'s Documents: a picture, a track, a clip or
+        any file you may send on. Beside it goes its note, the same path with .md added,
+        saying where it came from, from the app's own record: who made it and when, and
+        for what you made with a preset, the preset, model, LoRAs, seed, prompt and the
+        pictures it started from. A file already at the path stays: the copy takes the next
+        free name. Returns: both paths and the document's id."""
+        from pathlib import PurePosixPath
+        from .. import attachments
+        from ..comfyui.batches import made_item
+        try:
+            k = self._kb()
+        except RuntimeError as e:
+            return ToolResult(content=str(e), is_error=True)
+        if ctx.store is None:
+            return ToolResult(content="Only a conversation can take a file.", is_error=True)
+        row = await attachments.agent_file(ctx.store, file, ctx.conversation_id, self.cfg)
+        if isinstance(row, str):
+            return ToolResult(content=row, is_error=True)
+        got = await attachments.get(ctx.store, row["id"])
+        src = attachments.blob_path(self.cfg, got["sha256"]) if got else None
+        if src is None or not src.exists():
+            return ToolResult(content=f"The file of {row['filename']} is no longer stored.",
+                              is_error=True)
+        want = PurePosixPath(path.strip().strip("/") or row["filename"])
+        ext = PurePosixPath(row["filename"]).suffix
+        if ext and want.suffix.lower() != ext.lower():
+            want = want.with_name(want.name + ext)
+        folder = "" if str(want.parent) == "." else str(want.parent)
+        try:
+            out = await anyio.to_thread.run_sync(lambda: k.add_file(
+                src, want.name, folder=folder, move=False, once=False, author="celine"))
+        except ValueError as e:                 # DocumentsPathError among them
+            return ToolResult(content=str(e), is_error=True)
+        except OSError as e:
+            return ToolResult(content=f"{want} cannot be written: {e.strerror or e}.",
+                              is_error=True)
+        it = out["item"]
+        text = _origin(self.cfg, it["path"], row, got, await made_item(ctx.store, row["id"]),
+                       note)
+        try:
+            noted = await anyio.to_thread.run_sync(
+                lambda: k.write(f"{it['path']}.md", text, author="celine"))
+        except (ValueError, OSError) as e:
+            return ToolResult(content=f"Added {it['path']}, document {it['id']}; its note "
+                                      f"was not written: {e}.", is_error=True,
+                              display={"path": it["path"], "item": it["id"]})
+        return ToolResult(content=f"Added {it['path']}, document {it['id']}, and its note "
+                                  f"{noted['path']}.",
+                          display={"path": it["path"], "item": it["id"]})
+
+
+def _origin(cfg, path: str, row: dict, got: dict, item: dict | None, note: str) -> str:
+    """A copied file's note: where it came from, from the attachment and the batch item
+    that made it."""
+    from datetime import datetime
+    from ..clock import zone
+    from ..comfyui import presets
+    name = getattr(cfg, "name", None) or "the agent"
+    at = datetime.fromisoformat(got["created_at"]).astimezone(zone(cfg)).strftime(
+        "%-d %b %Y, %H:%M")
+    lines = [f"# {path.rsplit('/', 1)[-1]}", ""]
+    if item is not None:
+        kind = {"image": "images", "audio": "music", "video": "video"}.get(row["kind"], "")
+        p = presets.of(kind).get(item.get("preset", "")) if kind else None
+        lines.append(f"- Made by {name} on {at}, with the preset "
+                     f"{p.label if p else item.get('preset')} on ComfyUI "
+                     f"({item.get('provider')}).")
+        for key, label in (("title", "Title"), ("prompt", "Prompt"), ("style", "Style"),
+                           ("lyrics", "Lyrics"), ("negative", "Negative prompt"),
+                           ("model", "Model"), ("seed", "Seed")):
+            if item.get(key) not in (None, ""):
+                lines.append(f"- {label}: {item[key]}")
+        if item.get("loras"):
+            lines.append(f"- LoRAs: {', '.join(item['loras'])}")
+        if item.get("width") and item.get("height"):
+            lines.append(f"- Size: {item['width']}x{item['height']}")
+        for key, label in (("source", "Started from"), ("source2", "Second picture"),
+                           ("sound_for", "Sound for the clip")):
+            if item.get(key):
+                lines.append(f"- {label}: {item[key]['filename']} ({item[key]['id'][:8]})")
+    elif row["role"] == "assistant":
+        lines.append(f"- {name}'s file {row['filename']}, from {name}'s own message or "
+                     f"call on {at}.")
+    else:
+        lines.append(f"- {cfg.user}'s file {row['filename']}, attached on {at}.")
+    if note.strip():
+        lines += ["", note.strip()]
+    return "\n".join(lines) + "\n"

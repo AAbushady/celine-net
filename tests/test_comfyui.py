@@ -538,6 +538,60 @@ async def test_a_clip_takes_a_second_picture_where_its_preset_has_one(app, store
         r.content
 
 
+async def test_a_made_image_goes_into_documents_with_its_note(app, store, tmp_path,
+                                                             monkeypatch):
+    """user_documents__add_file: a copy of an image it made lands at the path it gave, its
+    ending added, credited to it, with its note beside it from the batch's record and its
+    own line; the same picture again is a second copy, never one replaced; a folder it may
+    not write in refuses with the reason."""
+    import errno
+    from types import SimpleNamespace
+    from chat_fixtures import until_sync
+    from celine.kb import KBs
+    from celine.settings import general
+    from celine.skills.documents import UserDocuments
+    kbs = KBs(SimpleNamespace(data_dir=tmp_path, problems=[], kb={
+        "documents": {"kind": "documents", "title": "Documents", "chunk_over_kb": 0}},
+        r=lambda key: general.value({}, key)), lambda *a: None)
+    kb = kbs.documents()
+    kb.describer = lambda system, user: ("A picture.", "fake")
+    app.kbs = kbs
+    cid = await conversations.create(store)
+    made_ctx, _ = await _call(store, cid, "i1")
+    pic = ImageGenerator(app.cfg)
+    pic.app = app
+    await pic.generate(made_ctx, items=[{"prompt": "a lamp at dusk", "seed": 7}], wait=True)
+    [b] = await batches_mod.list_batches(store, "images", conversation=cid)
+    aid = b["items"][0]["attachment"]["id"][:8]
+    docs = UserDocuments(app.cfg)
+    docs.app = app
+    ctx, _ = await _call(store, cid, "d1", "user_documents__add_file")
+
+    r = await docs.add_file(ctx, file=aid, path="shelf/me/dusk", note="For the shelf.")
+    assert not r.is_error, r.content
+    assert r.content.startswith("Added shelf/me/dusk.png, document ")
+    assert (kb.root / "shelf/me/dusk.png").read_bytes()[:4] == b"\x89PNG"
+    assert kb.find_path("shelf/me/dusk.png")["author"] == "celine"
+    note = (kb.root / "shelf/me/dusk.png.md").read_text()
+    assert note.startswith("# dusk.png\n\n- Made by ") and "with the preset" in note
+    assert "- Prompt: a lamp at dusk\n" in note and "- Seed: 7\n" in note
+    assert note.endswith("\n\nFor the shelf.\n")
+
+    again = await docs.add_file(ctx, file=aid, path="shelf/me/dusk.png")
+    assert not again.is_error and again.content.startswith("Added shelf/me/dusk (2).png"), \
+        again.content
+    assert (kb.root / "shelf/me/dusk.png.md").read_text() == note, "the first note stays"
+
+    def read_only(*_a, **_k):
+        raise OSError(errno.EROFS, "Read-only file system")
+    monkeypatch.setattr(type(kb), "add_file", read_only)
+    shut = await docs.add_file(ctx, file=aid, path="shelf/other/dusk.png")
+    assert shut.is_error and shut.content == ("shelf/other/dusk.png cannot be written: "
+                                              "Read-only file system.")
+    until_sync(lambda: not kbs.tasks.running("documents", "documents")
+               and not kbs.tasks.running("documents", "describe"), 15)
+
+
 async def test_a_clip_gets_its_sound_as_a_new_clip_and_the_silent_one_stays(app, store,
                                                                           monkeypatch):
     """video_generator__add_sound: the clip goes up to a sound preset, its picture as it was;

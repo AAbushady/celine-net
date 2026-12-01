@@ -143,9 +143,9 @@ async def get(store, bid: str) -> dict | None:
     return await store.read(fn)
 
 
-async def clip_item(store, aid: str) -> dict | None:
-    """The item of a video batch that made the clip `aid` (its stills under `frames`), as
-    stored; None for none."""
+async def made_item(store, aid: str) -> dict | None:
+    """The item of the batch that made the image, track or clip `aid` (a clip's stills
+    under `frames`), as stored; None for none."""
     def fn(c: sqlite3.Connection) -> dict | None:
         r = c.execute("SELECT mb.items FROM attachments a JOIN media_batches mb ON "
                       "mb.id = a.batch_id WHERE a.id = ?", (aid,)).fetchone()
@@ -532,7 +532,7 @@ class Batches:
         if not item["prompt"].strip():
             raise ImageError("The prompt is empty.")
         aid = str(raw["clip"])
-        src = await clip_item(self.app.store, aid)
+        src = await made_item(self.app.store, aid)
         att = (src or {}).get("attachment") or {}
         if src is None or not att.get("sha256") or not src.get("length") or not src.get("fps"):
             raise ImageError(f"There is no clip {aid[:SHORT]}.")

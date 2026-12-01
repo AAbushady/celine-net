@@ -641,8 +641,8 @@ async def get(store, aid: str) -> dict | None:
         r = c.execute(
             "SELECT a.id, a.message_id, a.filename, a.kind, a.sha256, b.bytes, "
             "b.media_type, a.description, a.described_by, a.described_for, a.batch_id, "
-            "a.life, a.life_at FROM attachments a JOIN blobs b ON b.sha256 = a.sha256 "
-            "WHERE a.id=?", (aid,)).fetchone()
+            "a.life, a.life_at, a.created_at FROM attachments a JOIN blobs b ON "
+            "b.sha256 = a.sha256 WHERE a.id=?", (aid,)).fetchone()
         return dict(r) if r else None
 
     return await store.read(fn)

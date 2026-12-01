@@ -36,6 +36,10 @@ it gives its description, and the image itself when your model sees images.
    A file {{username}} put there stays theirs: write to a new path. What you found on
    the web goes in as facts in your own words: no citation marks, no "according to", no
    list of sources or links.
+5. `user_documents__add_file(file, path, note)`: a copy of a picture, track or clip you
+   made (or any file you may send on) into the drawer, with its note beside it (the path
+   with .md added): who made it, when, and how, from the app's record, then your line.
+   A folder that is not yours to write in refuses it.
 
 `celine export` puts its exports into the folder `exports/`.
 
