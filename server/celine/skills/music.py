@@ -15,9 +15,10 @@ from ..comfyui import batches as batches_mod, life, presets as presets_mod
 from ..core.ids import when
 from . import ToolContext, ToolResult, guide, tool, described
 from .images import (LABEL, NODE, NODE_SEARCH, PRESET_PART, PROPOSE_WHY, REPLACES, REPORTS,
-                     VALUES, WAIT, WORKFLOW, Generator, batch_generate, batch_keep,
-                     batch_read, batch_stop, node_look_up, preset_propose, preset_read, took,
-                     settled_head)
+                     TEMPLATE_NAME, TEMPLATE_PART, TEMPLATE_SEARCH, VALUES, WAIT, WORKFLOW,
+                     Generator, batch_generate, batch_keep, batch_read, batch_stop, node_look_up,
+                     preset_propose, preset_read, settled_head, template_list, template_read,
+                     took)
 
 SHORT = batches_mod.SHORT
 TRACKS_LISTED = 40          # the newest tracks list_tracks shows
@@ -219,6 +220,32 @@ class MusicGenerator(Generator):
         Example: music_generator__look_up_node(node="SaveAudio"). Returns: the node, or
         one line per class."""
         return await node_look_up(self.app, "music", node, search)
+
+    @tool(open_world=True)
+    async def list_templates(
+        self,
+        ctx: ToolContext,
+        search: Annotated[str, TEMPLATE_SEARCH] = "",
+    ) -> ToolResult:
+        """List ComfyUI's own workflow templates that run on this machine, to make a preset
+        of: each with its models, what it does and its tags. Most of what ComfyUI can do has
+        a template, so look here first. Example:
+        music_generator__list_templates(search="speech"). Returns: one line per template."""
+        return await template_list(self.app, "music", search)
+
+    @tool(open_world=True)
+    async def read_template(
+        self,
+        ctx: ToolContext,
+        name: Annotated[str, TEMPLATE_NAME],
+        part: Annotated[int | None, TEMPLATE_PART] = None,
+    ) -> ToolResult:
+        """Read one of ComfyUI's templates as a workflow in API format, to make a preset of:
+        where its own values went (each a place for a placeholder), the files it reads and
+        saves, the model files this ComfyUI lacks with where each comes from, and the
+        workflow. Put the placeholders in, name files this ComfyUI has or ask for the ones
+        it lacks, and propose it. Returns: the head and the workflow, a long one in parts."""
+        return await template_read(self.app, ctx, "music", name, part)
 
     @tool(read_only=False, destructive=False, open_world=True)
     async def propose_preset(

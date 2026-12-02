@@ -634,6 +634,180 @@ async def test_a_clip_moves_to_a_track_from_the_second_it_is_given(app, store, m
     assert last["items"][0]["preset"] == "wan2.2-5b", "no track: a preset without one"
 
 
+# ---- ComfyUI's templates (comfyui/templates.py) ---------------------------------------------
+
+def _spec(*required: tuple) -> dict:
+    return {"input": {"required": dict(required)}, "input_order": {"required": [n for n, _ in required]}}
+
+
+TEMPLATE_INFO = {
+    "CheckpointLoaderSimple": _spec(("ckpt_name", [["base.safetensors"]])),
+    "LoraLoaderModelOnly": _spec(("model", ["MODEL", {}]), ("lora_name", [["style.safetensors"]]),
+                                 ("strength_model", ["FLOAT", {"default": 1.0}])),
+    "CLIPTextEncode": _spec(("text", ["STRING", {"multiline": True}]), ("clip", ["CLIP", {}])),
+    "KSampler": _spec(("model", ["MODEL", {}]),
+                      ("seed", ["INT", {"default": 0, "control_after_generate": True}]),
+                      ("steps", ["INT", {"default": 20}]), ("cfg", ["FLOAT", {"default": 8.0}]),
+                      ("sampler_name", [["euler", "dpmpp_2m"]]), ("scheduler", [["normal", "karras"]]),
+                      ("positive", ["CONDITIONING", {}]), ("negative", ["CONDITIONING", {}]),
+                      ("latent_image", ["LATENT", {}]), ("denoise", ["FLOAT", {"default": 1.0}]),
+                      ("shift", ["FLOAT", {"default": 3.0}])),
+    "LoadImage": _spec(("image", [["a.png"], {"image_upload": True}])),
+    "ResizeImageMaskNode": _spec(
+        ("input", ["COMFY_MATCHTYPE_V3", {}]),
+        ("resize_type", ["COMFY_DYNAMICCOMBO_V3", {"options": [
+            {"key": "scale dimensions", "inputs": {"required": {"width": ["INT", {}],
+                                                                "height": ["INT", {}]}}},
+            {"key": "scale by multiplier", "inputs": {"required": {"multiplier": ["FLOAT", {}]}}}]}]),
+        ("scale_method", ["COMBO", {"options": ["lanczos", "area"]}])),
+    "VAEEncode": _spec(("pixels", ["IMAGE", {}]), ("vae", ["VAE", {}])),
+    "VAEDecode": _spec(("samples", ["LATENT", {}]), ("vae", ["VAE", {}])),
+    "SaveImage": _spec(("images", ["IMAGE", {}]), ("filename_prefix", ["STRING", {}])),
+    "ImageCompare": _spec(("compare_view", ["IMAGECOMPARE", {"socketless": True}])),
+}
+
+
+def _template_page() -> dict:
+    """An invented template as ComfyUI's page saves it: a bypassed LoRA and a reroute between the model
+    and the sampler, the page's own primitive on the seed, a subgraph holding the prompt's encoder with the
+    prompt on its node, a resize by a dynamic choice, a note and a page view."""
+    def n(nid, typ, inputs=(), outputs=(), widgets=None, mode=0, **kw):
+        return {"id": nid, "type": typ, "mode": mode, "inputs": list(inputs), "outputs": list(outputs),
+                "widgets_values": widgets if widgets is not None else [], **kw}
+    links = [[1, 1, 0, 2, 0, "MODEL"], [4, 2, 0, 3, 0, "MODEL"], [5, 3, 0, 4, 0, "MODEL"],
+             [6, 10, 0, 4, 1, "CONDITIONING"], [7, 5, 0, 4, 2, "CONDITIONING"],
+             [8, 6, 0, 4, 3, "LATENT"], [9, 9, 0, 4, 4, "INT"], [10, 1, 1, 5, 0, "CLIP"],
+             [11, 7, 0, 6, 0, "IMAGE"], [12, 1, 2, 6, 1, "VAE"], [13, 8, 0, 7, 0, "IMAGE"],
+             [14, 1, 1, 10, 0, "CLIP"], [15, 4, 0, 13, 0, "LATENT"], [16, 1, 2, 13, 1, "VAE"],
+             [17, 13, 0, 14, 0, "IMAGE"]]
+    nodes = [
+        n(1, "CheckpointLoaderSimple", widgets=["base.safetensors"]),
+        n(2, "LoraLoaderModelOnly", [{"name": "model", "type": "MODEL", "link": 1}],
+          [{"name": "MODEL", "type": "MODEL", "links": [4]}], ["fancy.safetensors", 0.7], mode=4,
+          properties={"models": [{"name": "fancy.safetensors", "url": "https://example.org/fancy",
+                                  "directory": "loras"}]}),
+        n(3, "Reroute", [{"name": "", "type": "*", "link": 4}], [{"name": "", "type": "*", "links": [5]}]),
+        n(4, "KSampler", [{"name": "model", "type": "MODEL", "link": 5},
+                          {"name": "positive", "type": "CONDITIONING", "link": 6},
+                          {"name": "negative", "type": "CONDITIONING", "link": 7},
+                          {"name": "latent_image", "type": "LATENT", "link": 8},
+                          {"name": "seed", "type": "INT", "widget": {"name": "seed"}, "link": 9}],
+          [{"name": "LATENT", "type": "LATENT", "links": [15]}],
+          [123, "randomize", 25, 6.5, "dpmpp_2m", "karras", 0.8]),
+        n(5, "CLIPTextEncode", [{"name": "clip", "type": "CLIP", "link": 10}],
+          [{"name": "CONDITIONING", "type": "CONDITIONING", "links": [7]}], ["blurry"]),
+        n(6, "VAEEncode", [{"name": "pixels", "type": "IMAGE", "link": 11},
+                           {"name": "vae", "type": "VAE", "link": 12}]),
+        n(7, "ResizeImageMaskNode", [{"name": "input", "type": "IMAGE,MASK", "link": 13}],
+          widgets=["scale dimensions", 640, 480, "lanczos"]),
+        n(8, "LoadImage", widgets=["photo.png", "image"]),
+        n(9, "PrimitiveNode", outputs=[{"name": "INT", "type": "INT", "links": [9]}],
+          widgets=[777, "fixed"]),
+        n(10, "sg-one", [{"name": "clip", "type": "CLIP", "link": 14},
+                         {"name": "text", "label": "prompt", "type": "STRING", "widget": {"name": "text"},
+                          "link": None}],
+          [{"name": "CONDITIONING", "type": "CONDITIONING", "links": [6]}], ["a red fox in snow"]),
+        n(11, "Note", widgets=["Load the models first."]),
+        n(12, "ImageCompare", widgets=[{"a": 1}]),
+        n(13, "VAEDecode", [{"name": "samples", "type": "LATENT", "link": 15},
+                            {"name": "vae", "type": "VAE", "link": 16}]),
+        n(14, "SaveImage", [{"name": "images", "type": "IMAGE", "link": 17}], widgets=["fox"])]
+    sub = {"id": "sg-one", "inputs": [{"name": "clip", "type": "CLIP", "linkIds": [101]},
+                                      {"name": "text", "type": "STRING", "linkIds": [102]}],
+           "outputs": [{"name": "CONDITIONING", "type": "CONDITIONING", "linkIds": [103]}],
+           "nodes": [n(50, "CLIPTextEncode", [{"name": "text", "type": "STRING", "widget": {"name": "text"},
+                                               "link": 102},
+                                              {"name": "clip", "type": "CLIP", "link": 101}],
+                       [{"name": "CONDITIONING", "type": "CONDITIONING", "links": [103]}], [""])],
+           "links": [{"id": 101, "origin_id": -10, "origin_slot": 0, "target_id": 50, "target_slot": 1},
+                     {"id": 102, "origin_id": -10, "origin_slot": 1, "target_id": 50, "target_slot": 0},
+                     {"id": 103, "origin_id": 50, "origin_slot": 0, "target_id": -20, "target_slot": 0}]}
+    return {"nodes": nodes, "links": links, "definitions": {"subgraphs": [sub]}}
+
+
+def test_a_template_comes_out_in_api_format_as_its_page_runs_it():
+    """comfyui/templates.api: widget values named by the class's inputs (a seed's "after generate" and an
+    upload's value passed over, a dynamic choice with its option's inputs, a widget newer than the
+    template at its default), a subgraph's node under its node's id with the value on its node, a bypassed
+    node and a reroute passed through, the page's primitive's value in its place, notes gone and the
+    page's view left out and named."""
+    from celine.comfyui import templates as templates_mod
+    res = templates_mod.api(_template_page(), TEMPLATE_INFO)
+    assert res.problems == []
+    assert set(res.graph) == {"1", "4", "5", "6", "7", "8", "10:50", "13", "14"}
+    assert res.graph["4"] == {"class_type": "KSampler", "inputs": {
+        "seed": 777, "steps": 25, "cfg": 6.5, "sampler_name": "dpmpp_2m", "scheduler": "karras",
+        "denoise": 0.8, "shift": 3.0, "model": ["1", 0], "positive": ["10:50", 0],
+        "negative": ["5", 0], "latent_image": ["6", 0]}}
+    assert res.graph["10:50"]["inputs"] == {"text": "a red fox in snow", "clip": ["1", 1]}
+    assert res.graph["7"]["inputs"] == {"resize_type": "scale dimensions", "resize_type.width": 640,
+                                        "resize_type.height": 480, "scale_method": "lanczos",
+                                        "input": ["8", 0]}
+    assert res.graph["8"]["inputs"] == {"image": "photo.png"}
+    assert res.placed == {"prompt": ["10:50 text"]}
+    assert res.left_out == ["12 (ImageCompare)"]
+    assert templates_mod.missing_files(res, TEMPLATE_INFO) == [], "the bypassed LoRA's file is not asked"
+
+    page = _template_page()
+    page["nodes"][1]["mode"] = 0                        # the LoRA on: its file is one ComfyUI lacks
+    res = templates_mod.api(page, TEMPLATE_INFO)
+    assert res.graph["4"]["inputs"]["model"] == ["2", 0], "through the reroute"
+    assert templates_mod.missing_files(res, TEMPLATE_INFO) == [
+        {"name": "fancy.safetensors", "url": "https://example.org/fancy", "directory": "loras"}]
+    del TEMPLATE_INFO["VAEEncode"]
+    try:
+        res = templates_mod.api(_template_page(), TEMPLATE_INFO)
+        assert "Node 6 is VAEEncode, which this ComfyUI does not have." in res.problems
+    finally:
+        TEMPLATE_INFO["VAEEncode"] = _spec(("pixels", ["IMAGE", {}]), ("vae", ["VAE", {}]))
+
+
+async def test_the_templates_are_listed_and_one_is_read_as_a_workflow(app, store):
+    """list_templates lists the ones that run here, by words; read_template gives one in API format with
+    where its values went, the files it reads and saves and those ComfyUI lacks, in parts when long."""
+    from celine.comfyui import proposals, templates as templates_mod
+    templates_mod._index.clear()
+    proposals._infos.clear()
+    page = _template_page()
+    page["nodes"][1]["mode"] = 0
+    index = [{"type": "image", "title": "Image", "templates": [
+        {"name": "image_fox", "title": "Fox in snow", "description": "A fox from a photo.",
+         "tags": ["Image to Image"], "models": ["Base"], "size": 7 * 2 ** 30,
+         "io": {"inputs": [{"nodeId": 8, "nodeType": "LoadImage", "mediaType": "image"}],
+                "outputs": [{"nodeId": 14, "nodeType": "SaveImage", "mediaType": "image"}]}},
+        {"name": "api_fox_cloud", "title": "Fox in the cloud", "openSource": False},
+        {"name": "image_paid", "title": "Paid fox", "openSource": False}]},
+        {"type": "video", "title": "Video", "templates": [{"name": "video_owl", "title": "Owl"}]}]
+    app.fake.answer["/templates/index.json"] = httpx.Response(200, json=index)
+    app.fake.answer["/templates/image_fox.json"] = httpx.Response(200, json=page)
+    app.fake.answer["/object_info"] = httpx.Response(200, json=TEMPLATE_INFO)
+    cid = await conversations.create(store)
+    ctx, _ = await _call(store, cid, "t1", "image_generator__list_templates")
+    skill = ImageGenerator(app.cfg)
+    skill.app = app
+
+    r = await skill.list_templates(ctx, search="fox")
+    assert not r.is_error, r.content
+    assert "- `image_fox`: Fox in snow (Base, 7 GB of models). A fox from a photo." in r.content
+    assert "cloud" not in r.content and "Paid" not in r.content and "Owl" not in r.content
+    r = await skill.list_templates(ctx, search="owl")
+    assert "`video_owl`" in r.content, "no image one holds it: any kind's"
+
+    r = await skill.read_template(ctx, name="image_fox")
+    assert not r.is_error, r.content
+    assert "Where the template's own values went, each a place for a placeholder: prompt: 10:50 text." \
+        in r.content
+    assert "It reads: image at node 8 (LoadImage)." in r.content
+    assert "It saves: image at node 14 (SaveImage)." in r.content
+    assert ("Files it names that this ComfyUI lacks, each for request_model under its folder: "
+            "fancy.safetensors (loras) from https://example.org/fancy.") in r.content
+    assert "Left out, as they only show on ComfyUI's page: 12 (ImageCompare)." in r.content
+    assert '"class_type": "KSampler"' in r.content and '"10:50"' in r.content
+    r = await skill.read_template(ctx, name="image_owl")
+    assert r.is_error and r.content == ("There is no template 'image_owl' that runs here: "
+                                        "list_templates lists them.")
+
+
 async def test_a_made_image_goes_into_documents_with_its_note(app, store, tmp_path,
                                                              monkeypatch):
     """user_documents__add_file: a copy of an image it made lands at the path it gave, its

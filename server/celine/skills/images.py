@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import types
 import typing
+
+import httpx
 from collections.abc import Callable
 from typing import Annotated, Literal, Required, TypedDict
 
@@ -312,6 +314,87 @@ async def node_look_up(app, kind: str, node: str, search: str) -> ToolResult:
     return ToolResult(content=text, is_error=bad)
 
 
+async def template_list(app, kind: str, search: str) -> ToolResult:
+    """ComfyUI's templates of the kind that run here, or of any kind, that hold every word."""
+    from ..comfyui import templates as templates_mod
+    if app is None:
+        return ToolResult(content=OFF[kind], is_error=True)
+    pid = proposals.role_provider(app, kind)
+    if pid is None:
+        return ToolResult(content=OFF[kind], is_error=True)
+    comfy = proposals._comfy(app, pid)
+    try:
+        found = await templates_mod.index(comfy)
+    except presets_mod.ImageError as e:
+        return ToolResult(content=str(e), is_error=True)
+    except httpx.HTTPError as e:
+        return ToolResult(content=f"The comfy helper did not answer ({type(e).__name__}).",
+                          is_error=True)
+    finally:
+        await comfy.close()
+    words = [w for w in (search or "").lower().split() if w]
+    hits = [t for t in found if templates_mod.matches(t, kind, words)]
+    if not hits and words:
+        hits = [t for t in found if templates_mod.matches(t, "", words)]
+    if not hits:
+        return ToolResult(content=f"No template holds {search!r}.", is_error=True)
+    head = (f"{len(hits)} of ComfyUI's templates" + (f" hold {search!r}" if words else "")
+            + (f", the first {templates_mod.SHOWN}" if len(hits) > templates_mod.SHOWN else "")
+            + f". {proposals.SKILL[kind]}__read_template reads one as a workflow.")
+    return ToolResult(content="\n".join([head] + [templates_mod.line(t)
+                                                   for t in hits[:templates_mod.SHOWN]]))
+
+
+async def template_read(app, ctx: ToolContext, kind: str, name: str,
+                        part: int | None) -> ToolResult:
+    """One of ComfyUI's templates in API format, with where its own values went, the files
+    it reads and saves, and the model files this ComfyUI lacks."""
+    import json as json_mod
+    from ..comfyui import templates as templates_mod
+    if app is None:
+        return ToolResult(content=OFF[kind], is_error=True)
+    pid = proposals.role_provider(app, kind)
+    if pid is None:
+        return ToolResult(content=OFF[kind], is_error=True)
+    comfy = proposals._comfy(app, pid)
+    try:
+        info = await proposals._all(app, kind)
+        entry, res = await templates_mod.read(comfy, name, info)
+    except presets_mod.ImageError as e:
+        return ToolResult(content=str(e), is_error=True)
+    except httpx.HTTPError as e:
+        return ToolResult(content=f"The comfy helper did not answer ({type(e).__name__}).",
+                          is_error=True)
+    finally:
+        await comfy.close()
+    skill = proposals.SKILL[kind]
+    head = [templates_mod.line(entry).removeprefix("- "),
+            f"Its workflow in API format below, {len(res.graph)} nodes, the way "
+            f"{skill}__propose_preset takes one once its placeholders are in."]
+    if res.placed:
+        head.append("Where the template's own values went, each a place for a placeholder: "
+                    + "; ".join(f"{label}: {', '.join(at)}" for label, at in res.placed.items())
+                    + ".")
+    io = entry.get("io") or {}
+    for what, key in (("It reads", "inputs"), ("It saves", "outputs")):
+        got = [f"{x.get('mediaType') or 'a file'} at node {x.get('nodeId')} ({x.get('nodeType')})"
+               for x in io.get(key) or [] if str(x.get("nodeId")) in res.graph]
+        if got:
+            head.append(f"{what}: {'; '.join(got)}.")
+    lacks = templates_mod.missing_files(res, info)
+    if lacks:
+        head.append("Files it names that this ComfyUI lacks, each for request_model under its "
+                    "folder: " + "; ".join(f"{f['name']} ({f['directory']}) from {f['url']}"
+                                           for f in lacks) + ".")
+    if res.left_out:
+        head.append(f"Left out, as they only show on ComfyUI's page: {', '.join(res.left_out)}.")
+    if res.problems:
+        head.append("What could not be placed, to set by hand: " + " ".join(res.problems))
+    out, _, _ = parts.read(json_mod.dumps(res.graph, indent=1, ensure_ascii=False), part, ctx,
+                           head=head, call=f"{skill}__read_template(name=\"{entry['name']}\"")
+    return ToolResult(content=out, display={"template": entry["name"]})
+
+
 async def preset_propose(app, ctx: ToolContext, kind: str, label: str, workflow, values,
                          replaces: str, why: str) -> ToolResult:
     if app is None:
@@ -323,6 +406,10 @@ async def preset_propose(app, ctx: ToolContext, kind: str, label: str, workflow,
 
 
 PRESET_PART = ("Which part of a long preset, from 1; the head says how many. Default 1.")
+TEMPLATE_SEARCH = ("Words: the templates whose name, title, description, tags or models hold them "
+                   "all, like \"lip sync\". Empty: every one of this kind.")
+TEMPLATE_NAME = "A template's name from list_templates, like \"video_wan2_2_14B_s2v\"."
+TEMPLATE_PART = "Which part of a long workflow, from 1; the head says how many. Default 1."
 NODE = "A node's class name, like \"KSampler\": its inputs and outputs."
 NODE_SEARCH = ("Words: the node classes whose name, display name or category hold them all, "
                "like \"lora loader\".")
@@ -834,6 +921,32 @@ class ImageGenerator(Generator):
         Example: image_generator__look_up_node(search="lora loader"). Returns: the node,
         or one line per class."""
         return await node_look_up(self.app, "images", node, search)
+
+    @tool(open_world=True)
+    async def list_templates(
+        self,
+        ctx: ToolContext,
+        search: Annotated[str, TEMPLATE_SEARCH] = "",
+    ) -> ToolResult:
+        """List ComfyUI's own workflow templates that run on this machine, to make a preset
+        of: each with its models, what it does and its tags. Most of what ComfyUI can do has
+        a template, so look here first. Example:
+        image_generator__list_templates(search="upscale"). Returns: one line per template."""
+        return await template_list(self.app, "images", search)
+
+    @tool(open_world=True)
+    async def read_template(
+        self,
+        ctx: ToolContext,
+        name: Annotated[str, TEMPLATE_NAME],
+        part: Annotated[int | None, TEMPLATE_PART] = None,
+    ) -> ToolResult:
+        """Read one of ComfyUI's templates as a workflow in API format, to make a preset of:
+        where its own values went (each a place for a placeholder), the files it reads and
+        saves, the model files this ComfyUI lacks with where each comes from, and the
+        workflow. Put the placeholders in, name files this ComfyUI has or ask for the ones
+        it lacks, and propose it. Returns: the head and the workflow, a long one in parts."""
+        return await template_read(self.app, ctx, "images", name, part)
 
     @tool(read_only=False, destructive=False, open_world=True)
     async def propose_preset(

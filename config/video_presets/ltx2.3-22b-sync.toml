@@ -9,7 +9,7 @@
 label = "LTX 2.3 22B lip sync"
 family = "LTX"
 workflow = "ltx2.3-22b-sync.json"
-good_at = "A clip that moves to a track you give it: a face singing or talking with its mouth on the words, a body moving on the beat. The track is the clip's sound."
+good_at = "A clip that moves to a track you give it: a mouth that moves while the voice sings or talks and rests in its pauses, phrase by phrase rather than syllable by syllable, and a body that moves on the beat. The track is the clip's sound."
 prompting = """
 Give the track as `track` (a track's short id, or an audio file in your box) and where in it
 the clip starts as `track_start`, in seconds. A voice alone, such as a vocal stem, gives the
@@ -17,7 +17,8 @@ closest lip sync: under a full mix the mouth can follow the drums. The clip last
 cut from the track at `track_start`.
 
 Write the prompt as one paragraph of plain sentences, then four labelled lines:
-1. Who sings or talks, to whom, and how: "she sings to the camera, eyes half closed, swaying on the beat"
+1. Who sings or talks, to whom, and how, with her lips forming each word and her mouth closing between
+   lines: "she sings to the camera, her lips shaping every word, her mouth closed in the pauses"
 2. scene: the place and the light
 3. character: what the singer looks like
 4. action: what the body does while the mouth moves
@@ -27,7 +28,7 @@ Keep the face large and turned to the camera: a mouth in a wide shot, in profile
 microphone has little to sync. From a picture (`source`), the picture sets the face, the place
 and the light, so say what moves. Do not describe the sound: the track is the sound.
 """
-example = "She sings straight into the camera, close and intimate, eyes half closed on the long notes, shoulders swaying on the beat.\n\nscene: a dark stage, one spotlight from above, haze in the beam\ncharacter: a woman with short black hair and a silver jacket\naction: she sings, hands loose at her sides, a small smile between lines\ncamera: fixed on her face and shoulders, a slow push-in"
+example = "She sings straight into the camera, close and intimate, her lips shaping every word and her mouth closed in the pauses, eyes half closed on the long notes, shoulders swaying on the beat.\n\nscene: a dark stage, one spotlight from above, haze in the beam\ncharacter: a woman with short black hair and a silver jacket\naction: she sings, hands loose at her sides, a small smile between lines\ncamera: fixed on her face and shoulders, a slow push-in"
 
 [size]
 step = 64

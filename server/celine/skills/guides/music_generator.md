@@ -30,6 +30,12 @@ GPU is free, and answer.
 When to use: {{username}} asks you to compose music, make an instrumental or an
 ambient background, or write a song, or you want to make music for yourself.
 
+ComfyUI comes with templates, ready workflows for most of what it can do (songs, speech, sound
+for a video): `music_generator__list_templates` finds them and `music_generator__read_template`
+gives one as a workflow in API format, with where its own values went, each a place for a
+placeholder, and the model files it needs that ComfyUI lacks. Start there before writing a
+workflow from nothing.
+
 A preset of your own: `music_generator__read_preset` shows a preset's values and workflow
 with its placeholders, `music_generator__look_up_node` what ComfyUI says of a node, and
 `music_generator__propose_preset` sends yours to {{username}}, checked at once; approved,

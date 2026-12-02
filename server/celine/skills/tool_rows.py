@@ -428,6 +428,9 @@ def _node(a, d, r):
 PRESETS: dict[str, Sentence] = {
     "read_preset": lambda a, d, r: f"Read the preset {_path(a, 'preset')}".strip(),
     "look_up_node": _node,
+    "list_templates": lambda a, d, r: (f"Looked for templates {quote(_str(a.get('search')))}"
+                                       if _str(a.get("search")) else "Listed the templates"),
+    "read_template": lambda a, d, r: f"Read the template {_path(a, 'name')}".strip(),
     "propose_preset": lambda a, d, r: "Proposed the preset" +
         (f" {quote(_str(a.get('label')))}" if _str(a.get("label")) else ""),
 }

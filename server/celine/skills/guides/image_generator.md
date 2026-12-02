@@ -119,6 +119,12 @@ New models and LoRAs, found by you (only a ComfyUI that starts on demand takes t
    trigger words, or why it did not come. Then give the id in `loras` or `model` of
    `image_generator__generate`, and write the trigger words into the prompt yourself.
 
+ComfyUI comes with templates, ready workflows for most of what it can do (upscaling, inpainting,
+edits, control by pose or depth): `image_generator__list_templates` finds them and
+`image_generator__read_template` gives one as a workflow in API format, with where its own
+values went, each a place for a placeholder, and the model files it needs that ComfyUI lacks.
+Start there before writing a workflow from nothing.
+
 A preset of your own: `image_generator__read_preset` shows a preset's values and workflow
 with its placeholders, `image_generator__look_up_node` what ComfyUI says of a node, and
 `image_generator__propose_preset` sends yours to {{username}}, checked at once; approved,

@@ -58,6 +58,12 @@ happening.
 What you make is cleared after the number of days set in Settings unless
 `video_generator__keep` keeps it (its stills with it).
 
+ComfyUI comes with templates, ready workflows for most of what it can do (talking and singing
+from a voice, upscaling, video from video): `video_generator__list_templates` finds them and
+`video_generator__read_template` gives one as a workflow in API format, with where its own
+values went, each a place for a placeholder, and the model files it needs that ComfyUI lacks.
+Start there before writing a workflow from nothing.
+
 A preset of your own: `video_generator__read_preset` shows a preset's values and workflow
 with its placeholders, `video_generator__look_up_node` what ComfyUI says of a node, and
 `video_generator__propose_preset` sends yours to {{username}}, checked at once; approved,
