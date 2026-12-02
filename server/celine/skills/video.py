@@ -433,6 +433,15 @@ class Video:
         return await self._stretch(ctx, id.strip().lstrip("#"), where)
 
     @staticmethod
+    def _captions_head(s: dict, cap: dict) -> str:
+        """The captions' name and how many lines all of the watch has: a forced track of 2 lines in a 115-minute
+        film read as the film's words, stretch after empty stretch, and nothing said how few there were (bugs 150,
+        151)."""
+        n = cap["count"]
+        return (f"{CAPTIONS.get(cap['kind'], 'Captions')}, {n} line{'' if n == 1 else 's'} in all "
+                f"{clock(s['end'] - s['start'])} of it:")
+
+    @staticmethod
     def _nothing(s: dict) -> str:
         """The line of a stretch with nothing in it. One the watch has not reached says so: read while the watch
         went on, it came back empty and was full an hour later (bug 81)."""
@@ -460,8 +469,7 @@ class Video:
         lines = [head]
         images: list[str] = []
         cap = s.get("captions")
-        said = [f"{CAPTIONS.get(cap['kind'], 'Captions')}:", *(cap["lines"] or ["(none in this stretch)"])] \
-            if cap else []
+        said = [self._captions_head(s, cap), *(cap["lines"] or ["(none in this stretch)"])] if cap else []
         if not cap and s.get("captions_missing"):
             said = [f"No captions: YouTube did not give them ({s['captions_missing']})."]
         if s["mode"] == "omni":

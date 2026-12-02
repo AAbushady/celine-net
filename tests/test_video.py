@@ -77,17 +77,17 @@ class Helper:
                 if self.missing:
                     out["captions_missing"] = self.missing
                 if self.words is not None:
-                    out["captions"] = {"kind": "words", "lines": self.words}
+                    out["captions"] = {"kind": "words", "count": len(self.words), "lines": self.words}
             elif self.mode == "listen":
                 out.update(end=278, next=None, duration=278, lines=[
                     "[0:06] (the sound gets louder: -48 to -14 dBFS)",
                     "[0:26-0:58] section (MOSS-Music): verse. Words it heard: the night is long and wide"],
                     heard={"ear": "music", "tempo": 92.3, "meter": 4, "voice": 161, "words": False,
                            "about": [{"from": 0, "to": 278, "by": "MOSS-Music", "text": "Synth pop, bright."}]},
-                    captions={"kind": "uploader", "lines": ["[0:26] The night is long and wide"]},
+                    captions={"kind": "uploader", "count": 1, "lines": ["[0:26] The night is long and wide"]},
                     pictures=self.pictures if at == 0 else [])
             else:
-                out.update(lines=[], captions={"kind": "film", "lines": ["[0:23] You're a jerk, Thom."]},
+                out.update(lines=[], captions={"kind": "film", "count": 2, "lines": ["[0:23] You're a jerk, Thom."]},
                            sheets=[{"n": 0, "from": 0, "to": 60}, {"n": 1, "from": 60, "to": 120}])
             return httpx.Response(200, json=out)
         if method == "GET" and path.startswith("/jobs/abc123def456/sheets/"):
@@ -188,7 +188,18 @@ async def test_a_watch_with_no_captions_reads_with_the_words_written_down_under_
     h = Helper()
     h.words = ["[0:04] Keep the lamp lit until the boats are in."]
     out = (await _video(cfg, h).read(_ctx(store, cfg), "abc123def456")).content.splitlines()
-    assert out[3:5] == ["The words, as Qwen3-ASR heard them:", "[0:04] Keep the lamp lit until the boats are in."]
+    assert out[3:5] == ["The words, as Qwen3-ASR heard them, 1 line in all 10:00 of it:",
+                        "[0:04] Keep the lamp lit until the boats are in."]
+
+
+def test_the_captions_say_how_many_lines_all_of_the_watch_has():
+    """Bugs 150, 151: a forced track of 2 lines in a 115-minute film read as the film's words, stretch after empty
+    stretch; the name of a stretch's captions counts the lines of the whole watch, so the first read says it."""
+    film = {"kind": "film", "count": 2, "lines": []}
+    assert Video._captions_head({"start": 0, "end": 6907}, film) == "The film's subtitles, 2 lines in all 1:55:07 of it:"
+    words = {"kind": "words", "count": 1, "lines": ["[1:04] Okay."]}
+    assert Video._captions_head({"start": 60, "end": 180}, words) == \
+        "The words, as Qwen3-ASR heard them, 1 line in all 2:00 of it:"
 
 
 async def test_a_watch_that_stopped_early_goes_on_under_its_id_from_where_its_log_ends(store, cfg):
@@ -252,7 +263,8 @@ async def test_the_stills_way_brings_captions_and_a_sheet_a_minute_as_images(sto
     v = _video(cfg, Helper(mode="stills"))
     out = await v.read(_ctx(store, cfg), "abc123def456")
     assert out.images == ["att1", "att2"] and saved == ["abc123def456-0000.jpg", "abc123def456-0001.jpg"]
-    assert "The film's subtitles:\n[0:23] You're a jerk, Thom.\nStills 0:00 to 1:00" in out.content
+    assert "The film's subtitles, 2 lines in all 10:00 of it:\n[0:23] You're a jerk, Thom.\nStills 0:00 to 1:00" \
+        in out.content
     assert "Stills 0:00 to 1:00, one every 5 seconds, each with its time:" in out.content
 
 
@@ -271,7 +283,7 @@ async def test_a_listen_reads_with_what_was_measured_and_the_uploaders_captions(
         "What was heard:",
         "[0:06] (the sound gets louder: -48 to -14 dBFS)",
         "[0:26-0:58] section (MOSS-Music): verse. Words it heard: the night is long and wide",
-        "The uploader's captions:",
+        "The uploader's captions, 1 line in all 4:38 of it:",
         "[0:26] The night is long and wide",
         "That is the end of what was heard."]
     out = await v.listen(_ctx(store, cfg), "https://youtu.be/x", minutes=25)

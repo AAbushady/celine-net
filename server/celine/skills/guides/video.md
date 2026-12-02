@@ -52,7 +52,8 @@ taps. The lines after it each say where they come from:
 
 Captions: a stretch carries the source's own captions under their name: the uploader's
 captions, YouTube's automatic captions (a machine's, with its mistakes) or the film's
-subtitles. When a song has the uploader's captions, they are its words and they are not
+subtitles. The name says how many lines all of the watch has, so a count far below a line a
+minute for a film with talk in it means most of its words are not there. When a song has the uploader's captions, they are its words and they are not
 written down again. A watch with none of these gets the words written down from its sound
 before it starts (a few minutes more for a whole film): they come under "The words, as
 Qwen3-ASR heard them", a line for each stretch of up to 20 seconds, timed where it starts.
