@@ -491,9 +491,11 @@ class Batches:
         for key, _ in pictures:
             got = await named_image(self.app.cfg, self.app.store, str(raw[key]), cid, own)
             item[key] = {k: got[k] for k in ("id", "sha256", "filename", "media_type")}
+        track = str(raw.get("track") or "").strip()
         name = str(raw.get("preset") or "").strip() or None
         p, pid = self._pick("video", ordered, name, "video", [],
-                            lambda q: all(q.takes(image) for _, image in pictures))
+                            lambda q: all(q.takes(image) for _, image in pictures)
+                            and q.takes("audio") == bool(track))
         if raw.get("source") and not p.takes("image"):
             raise ImageError(f"{p.label} starts from no picture: leave source out.")
         if raw.get("source2") and not p.takes("image2"):
@@ -501,6 +503,14 @@ class Batches:
             raise ImageError(f"{p.label} takes no second picture: leave source2 out, or use "
                              + (" or ".join(takes) if takes else
                                 "a preset with {{image2}} (propose_preset)") + ".")
+        if track and not p.takes("audio"):
+            takes = [q.id for q in presets_mod.of("video").values() if q.takes("audio")]
+            raise ImageError(f"{p.label} moves to no track: leave track out, or use "
+                             + (" or ".join(takes) if takes else
+                                "a preset with {{audio}} (propose_preset)") + ".")
+        if p.takes("audio") and not track:
+            raise ImageError(f"{p.label} moves to a track: give track, a track's short id or "
+                             f"an audio file in your box.")
         item.update(preset=p.id, provider=pid)
         fps = float(raw.get("fps") or p.default("fps"))
         frames = int(p.default("length"))
@@ -518,11 +528,46 @@ class Batches:
         item.update(length=max(5, frames), fps=fps)
         if item.get("negative") and not p.takes("negative"):
             item.pop("negative")
+        if track:
+            await self._track(item, track, raw.get("track_start"), cid)
         shape = None
         if first := item.get("source") or item.get("source2"):
             path = blob_path(self.app.cfg, first["sha256"])
             shape = image_size(path.read_bytes()) if path.exists() else None
         item["width"], item["height"] = p.fit(raw.get("width"), raw.get("height"), shape)
+
+    async def _track(self, item: dict, ref: str, start: Any, cid: str | None) -> None:
+        """The track a clip moves to (`ref`, a file of its own as shell__get_file names one)
+        and the second it starts at in it, checked against the track's length when ffprobe
+        reads it: the clip's window lies inside the track."""
+        from . import frames
+        if start is None:
+            start = 0.0
+        if isinstance(start, bool) or not isinstance(start, (int, float)) or start < 0:
+            raise ImageError("track_start is the second the clip starts at in its track, "
+                             "a number from 0.")
+        row = await life.own(self.app.cfg, self.app.store, ref, cid)
+        if isinstance(row, str):
+            raise ImageError(row)
+        if not str(row.get("media_type") or "").startswith("audio/"):
+            raise ImageError(f"{row['filename']} is not a sound file: track is a track or an "
+                             f"audio file, like a WAV, MP3 or FLAC.")
+        path = blob_path(self.app.cfg, row["sha256"])
+        if not path.exists():
+            raise ImageError(f"The file of {row['filename']} is no longer stored.")
+        lasts = None
+        try:
+            data = await anyio.to_thread.run_sync(path.read_bytes)
+            lasts = await frames.lasts(data, _suffix(row["filename"]))
+        except frames.FramesError:
+            pass                        # its length unread: ComfyUI cuts what it has
+        clip = (item["length"] - 1) / item["fps"]
+        if lasts is not None and start + clip > lasts:
+            raise ImageError(f"{row['filename']} lasts {lasts:.1f} s: from {start:g} s it has "
+                             f"{max(lasts - start, 0):.1f} s, and the clip lasts {clip:.1f} s. "
+                             f"Start it sooner, or make the clip shorter.")
+        item["track"] = {k: row[k] for k in ("id", "sha256", "filename", "media_type")}
+        item["track_start"] = float(start)
 
     async def _sound_slot(self, item: dict, raw: dict, ordered) -> None:
         """A clip's sound: one of its clips (`clip`, its attachment's id) keeps its picture,
@@ -931,6 +976,16 @@ class Batches:
             data, media = await self._source(src, max(item["width"], item["height"]))
             values[image] = await comfy.upload(
                 data, f"celine-{uuid4().hex[:16]}{_EXT.get(media, '.png')}", media)
+        if track := item.get("track"):
+            await note("Sending the track to ComfyUI")
+            path = blob_path(self.app.cfg, track["sha256"])
+            if not path.exists():
+                raise ImageError(f"The file of {track['filename']} is no longer stored.")
+            data = await anyio.to_thread.run_sync(path.read_bytes)
+            values["audio"] = await comfy.upload(
+                data, f"celine-{uuid4().hex[:16]}.{_suffix(track['filename'])}",
+                track["media_type"])
+            values["audio_start"] = item.get("track_start", 0.0)
         if p.takes("no_image"):
             values["no_image"] = "image" not in values
         graph = p.build(values)
@@ -1151,6 +1206,13 @@ async def _free(comfy: server_mod.Comfy) -> None:
 
 ITEM_KEYS = ("prompt", *presets_mod.SOURCES, "preset", "negative", "width", "height", "seed",
              "model", "loras", "variant")
+
+
+def _suffix(filename: str) -> str:
+    """A sound file's ending as ComfyUI and ffprobe read it ("mp3"): letters and digits
+    only, wav when it has none."""
+    end = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
+    return re.sub(r"[^a-z0-9]", "", end)[:5] or "wav"
 
 
 def _int(v: Any, positive: bool = True) -> int | None:

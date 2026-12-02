@@ -1,0 +1,70 @@
+# A clip that moves to a track the agent gives it, with LTX-2.3 22B dev in GGUF Q5_K_M: ltx2.3-22b's workflow, where
+# the sound is not made but given, as in ComfyUI's own LTX-2.3 image and audio to video template. The track (node 48)
+# is cut to the clip's window (node 50: from `audio_start`, (length - 1) / fps seconds as node 49 works it out),
+# encoded with the model's audio VAE (node 51) and held as it is through both passes by a noise mask of 0 (nodes 52,
+# 53), so only the picture is made, timed to what is heard: a mouth on the words, a body on the beat. The clip keeps
+# the cut track itself as its sound (node 38), not the audio VAE's copy of it. Everything else is ltx2.3-22b's: the
+# start picture (node 12, or the blank of node 13 with `no_image`), 20 steps at half size with CFG 4, the x2 latent
+# upscaler and 3 steps at full size with the distilled LoRA, the MP4 (node 39) and its four stills (node 47).
+label = "LTX 2.3 22B lip sync"
+family = "LTX"
+workflow = "ltx2.3-22b-sync.json"
+good_at = "A clip that moves to a track you give it: a face singing or talking with its mouth on the words, a body moving on the beat. The track is the clip's sound."
+prompting = """
+Give the track as `track` (a track's short id, or an audio file in your box) and where in it
+the clip starts as `track_start`, in seconds. A voice alone, such as a vocal stem, gives the
+closest lip sync: under a full mix the mouth can follow the drums. The clip lasts `seconds`,
+cut from the track at `track_start`.
+
+Write the prompt as one paragraph of plain sentences, then four labelled lines:
+1. Who sings or talks, to whom, and how: "she sings to the camera, eyes half closed, swaying on the beat"
+2. scene: the place and the light
+3. character: what the singer looks like
+4. action: what the body does while the mouth moves
+5. camera: fixed, or one slow move
+
+Keep the face large and turned to the camera: a mouth in a wide shot, in profile or behind a
+microphone has little to sync. From a picture (`source`), the picture sets the face, the place
+and the light, so say what moves. Do not describe the sound: the track is the sound.
+"""
+example = "She sings straight into the camera, close and intimate, eyes half closed on the long notes, shoulders swaying on the beat.\n\nscene: a dark stage, one spotlight from above, haze in the beam\ncharacter: a woman with short black hair and a silver jacket\naction: she sings, hands loose at her sides, a small smile between lines\ncamera: fixed on her face and shoulders, a slow push-in"
+
+[size]
+step = 64
+max_pixels = 1000000
+
+[frames]
+step = 8
+
+[parameters.prompt]
+inputs = [["7", "text"]]
+
+[parameters.negative]
+inputs = [["8", "text"]]
+
+[parameters.seed]
+inputs = [["21", "noise_seed"]]
+
+[parameters.width]
+inputs = [["10", "values.a"], ["13", "width"], ["15", "resize_type.width"]]
+
+[parameters.height]
+inputs = [["11", "values.a"], ["13", "height"], ["15", "resize_type.height"]]
+
+[parameters.length]
+inputs = [["17", "length"], ["49", "values.a"]]
+
+[parameters.fps]
+inputs = [["9", "frame_rate"], ["49", "values.b"], ["38", "fps"]]
+
+[parameters.image]
+inputs = [["12", "image"]]
+
+[parameters.no_image]
+inputs = [["14", "switch"], ["18", "bypass"], ["29", "bypass"]]
+
+[parameters.audio]
+inputs = [["48", "audio"]]
+
+[parameters.audio_start]
+inputs = [["50", "start_index"]]

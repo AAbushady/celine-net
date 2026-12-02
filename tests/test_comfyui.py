@@ -53,7 +53,8 @@ PROVIDERS = {
                          "yue2": {"label": "YuE2"},
                          "wan2.2-5b": {"label": "Wan 2.2 5B"},
                          "ltx2.3-22b": {"label": "LTX 2.3 22B"},
-                         "ltx2.3-22b-sound": {"label": "LTX 2.3 22B sound"}}},
+                         "ltx2.3-22b-sound": {"label": "LTX 2.3 22B sound"},
+                         "ltx2.3-22b-sync": {"label": "LTX 2.3 22B lip sync"}}},
 }
 ROLES = {"chat": {"chain": ["swap/big"]},
          "image_generation": {"chain": ["comfy/anima-turbo", "comfy/krea2-turbo",
@@ -61,7 +62,8 @@ ROLES = {"chat": {"chain": ["swap/big"]},
                                         "comfy/moss-image-edit"]},
          "music_generation": {"chain": ["comfy/yue2"]},
          "video_generation": {"chain": ["comfy/wan2.2-5b", "comfy/ltx2.3-22b",
-                                        "comfy/ltx2.3-22b-sound"]}}
+                                        "comfy/ltx2.3-22b-sound",
+                                        "comfy/ltx2.3-22b-sync"]}}
 
 
 def png(w: int, h: int) -> bytes:
@@ -536,6 +538,100 @@ async def test_a_clip_takes_a_second_picture_where_its_preset_has_one(app, store
                              wait=True)
     assert "takes no second picture: leave source2 out, or use wan2.2-5b." in r.content, \
         r.content
+
+
+async def test_a_clip_moves_to_a_track_from_the_second_it_is_given(app, store, monkeypatch):
+    """A clip with a track goes to the preset that takes one, also when another comes first
+    in the list: the track goes up into its node, cut from track_start for the clip's own
+    seconds, and the clip keeps it as its sound. A track can be an audio file in its box,
+    brought in first. A track to a preset without one, a preset with one and no track, a
+    picture as the track and a window past the track's end each fail with the reason."""
+    import io
+    import wave
+    from celine import box_files
+    wav = io.BytesIO()
+    with wave.open(wav, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(8000)
+        w.writeframes(b"\x00\x00" * 8000)
+    boxed: list[str] = []
+
+    async def stream(cfg, rel, *, transport=None):
+        boxed.append(rel)
+        if rel != "~/song/vocals.wav":
+            raise FileNotFoundError(f"No file {rel} in the shellbox home.")
+        yield wav.getvalue()
+    monkeypatch.setattr(box_files, "stream", stream)
+
+    cid = await conversations.create(store)
+    made_ctx, _ = await _call(store, cid, "i1")
+    pic = ImageGenerator(app.cfg)
+    pic.app = app
+    await pic.generate(made_ctx, items=[{"prompt": "a stage"}], wait=True)
+    [ib] = await batches_mod.list_batches(store, "images", conversation=cid)
+    src = ib["items"][0]["attachment"]["id"][:8]
+    tune_ctx, _ = await _call(store, cid, "m1", "music_generator__generate")
+    tune = MusicGenerator(app.cfg)
+    tune.app = app
+    await tune.generate(tune_ctx, items=[{"style": "synth pop", "title": "Neon"}], wait=True)
+    [mb] = await batches_mod.list_batches(store, "music", conversation=cid)
+    track = mb["items"][0]["attachment"]["id"][:8]
+    skill = VideoGenerator(app.cfg)
+    skill.app = app
+
+    ctx, _ = await _call(store, cid, "v1", "video_generator__generate")
+    r = await skill.generate(ctx, items=[{"prompt": "She sings.", "source": src, "seconds": 5,
+                                          "track": track, "track_start": 12.5}], wait=True)
+    assert not r.is_error, r.content
+    assert f"To track {track} (neon-" in r.content and "from 12.5 s." in r.content, r.content
+    [vb] = await batches_mod.list_batches(store, "video", conversation=cid)
+    item = vb["items"][0]
+    assert item["preset"] == "ltx2.3-22b-sync" and item["track_start"] == 12.5
+    assert item["length"] == 121 and item["fps"] == 24
+    g = app.fake.graphs[-1]
+    assert g["48"]["inputs"]["audio"] == "celine-src.png", "the track went up into its node"
+    assert g["50"]["inputs"]["start_index"] == 12.5
+    assert g["49"]["inputs"]["values.a"] == 121 and g["49"]["inputs"]["values.b"] == 24
+    assert g["38"]["inputs"]["audio"] == ["50", 0], "the clip keeps the cut track"
+    shown = comfy_api.Batch.model_validate(batches_mod.view(vb)).items[0]
+    assert shown.track is not None and shown.track_start == 12.5, "the page's answer has it"
+
+    ctx, _ = await _call(store, cid, "v2", "video_generator__generate")
+    r = await skill.generate(ctx, items=[{"prompt": "She sings.", "source": src,
+                                          "track": "~/song/vocals.wav"}], wait=True)
+    assert not r.is_error and "(vocals.wav) from 0 s." in r.content, r.content
+    assert boxed == ["~/song/vocals.wav"]
+    missing = await skill.generate(ctx, items=[{"prompt": "She sings.",
+                                                "track": "~/song/gone.wav"}])
+    assert missing.is_error and missing.content == "No file ~/song/gone.wav in the shellbox home."
+
+    for item, why in (
+            ({"track": track, "preset": "wan2.2-5b"},
+             "Wan 2.2 5B moves to no track: leave track out, or use ltx2.3-22b-sync."),
+            ({"preset": "ltx2.3-22b-sync"},
+             "LTX 2.3 22B lip sync moves to a track: give track, a track's short id or an "
+             "audio file in your box."),
+            ({"track": src}, "is not a sound file: track is a track or an audio file"),
+            ({"track": track, "track_start": -1}, "track_start is the second the clip starts")):
+        ctx, _ = await _call(store, cid, f"x{len(why)}", "video_generator__generate")
+        r = await skill.generate(ctx, items=[{"prompt": "She sings.", **item}], wait=True)
+        assert why in r.content, r.content
+
+    async def lasts(data: bytes, ext: str) -> float:
+        return 8.0
+    monkeypatch.setattr(frames_mod, "lasts", lasts)
+    ctx, _ = await _call(store, cid, "v9", "video_generator__generate")
+    r = await skill.generate(ctx, items=[{"prompt": "She sings.", "seconds": 5, "track": track,
+                                          "track_start": 4}], wait=True)
+    assert "lasts 8.0 s: from 4 s it has 4.0 s, and the clip lasts 5.0 s. Start it sooner" \
+        in r.content, r.content
+
+    ctx, _ = await _call(store, cid, "v10", "video_generator__generate")
+    r = await skill.generate(ctx, items=[{"prompt": "Snow falls."}], wait=True)
+    assert not r.is_error, r.content
+    [last, *_] = await batches_mod.list_batches(store, "video", conversation=cid)
+    assert last["items"][0]["preset"] == "wan2.2-5b", "no track: a preset without one"
 
 
 async def test_a_made_image_goes_into_documents_with_its_note(app, store, tmp_path,

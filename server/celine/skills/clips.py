@@ -14,7 +14,10 @@ from __future__ import annotations
 
 from typing import Annotated, Literal, Required, TypedDict
 
+import httpx
+
 from .. import attachments, vision
+from ..errors import CelineError
 from ..comfyui import batches as batches_mod, frames as frames_mod, life, presets as presets_mod
 from . import ToolContext, ToolResult, guide, tool, described
 from .images import (LABEL, MODEL_FILE, MODEL_KIND, MODEL_WHY, NODE, NODE_SEARCH, PRESET_PART,
@@ -43,6 +46,11 @@ class Item(TypedDict, total=False):
     source2: Annotated[str, "A second picture, for a preset that takes one (its line in "
                             "the guide says so), such as the frame a first-last-frame "
                             "clip ends on; named as source is."]
+    track: Annotated[str, "A track the clip moves to and keeps as its sound, for a preset "
+                          "that takes one (its line in the guide says so): a track's short "
+                          "id, or an audio file in your box, like ~/song/vocals.wav. A voice "
+                          "alone gives the closest lip sync."]
+    track_start: Annotated[float, "The second of the track the clip starts at. Default 0."]
     seconds: Annotated[float, "How long the clip lasts. Empty: the preset's default."]
     negative: Annotated[str, "What to keep out of it, when the preset reads a negative "
                              "prompt."]
@@ -67,6 +75,9 @@ def item_line(i: dict, cfg, lives: bool = False) -> str:
         f" Sound for clip {i['sound_for']['id'][:SHORT]}." if i.get("sound_for") else ""
     if i.get("source2"):
         src += f" Second picture {i['source2']['id'][:SHORT]}."
+    if i.get("track"):
+        src += (f" To track {i['track']['id'][:SHORT]} ({i['track']['filename']}) from "
+                f"{i.get('track_start') or 0:g} s.")
     if i["state"] != "done":
         return (f"{n}. {label}, {size}, {secs}, seed {i['seed']}: "
                 f"{i.get('note') or i['state']}.{src}")
@@ -117,7 +128,8 @@ class VideoGenerator(Generator):
         self,
         ctx: ToolContext,
         items: Annotated[list[Item], "The clips, in order: each from its prompt, or with "
-                                     "source from a picture."],
+                                     "source from a picture, and with track moving to a "
+                                     "track."],
         count: Annotated[int, "How many clips of each item, each with its own seed. "
                               "Default 1."] = 1,
         wait: Annotated[bool, WAIT] = False,
@@ -133,9 +145,39 @@ class VideoGenerator(Generator):
         of days set in Settings unless video_generator__keep keeps it. Returns: the batch
         id and each slot."""
         from .places import place_of
+        tracks = await self._box_tracks(ctx, items)
+        if isinstance(tracks, str):
+            return ToolResult(content=tracks, is_error=True)
         chat = await ctx.store.read(lambda c: place_of(c, ctx.conversation_id)) == "chat"
-        return await batch_generate(self.app, ctx, "video", items, count, wait,
+        return await batch_generate(self.app, ctx, "video", tracks, count, wait,
                                     lambda b, s, waited=None: self._text(b, s, chat, waited))
+
+    async def _box_tracks(self, ctx: ToolContext, items: list) -> list | str:
+        """The items with each track that is a file in its box (~/ or /) brought into the app
+        as a file of this call, named by its id from then on; the sentence why one did not
+        come, else."""
+        from .. import box_files
+        out, got = [], {}
+        for item in items:
+            ref = str(item.get("track") or "").strip() if isinstance(item, dict) else ""
+            if not ref.startswith(("~/", "/")):
+                out.append(item)
+                continue
+            if ref not in got:
+                try:
+                    row = await attachments.save_stream(
+                        self.cfg, ctx.store, box_files.stream(self.cfg, ref),
+                        ref.rsplit("/", 1)[-1], None, tool_call_id=ctx.tool_call_id,
+                        in_message=False, limit=int(self.cfg.r("max_attachment_bytes")))
+                except (FileNotFoundError, RuntimeError) as e:
+                    return str(e)
+                except CelineError as e:
+                    return e.message
+                except httpx.HTTPError as e:
+                    return f"Your box did not answer ({type(e).__name__}), so {ref} did not come."
+                got[ref] = row["id"]
+            out.append({**item, "track": got[ref]})
+        return out
 
     @tool(read_only=False, destructive=False, open_world=True, timeout=batches_mod.WAIT_MAX)
     async def add_sound(
@@ -389,7 +431,8 @@ class VideoGenerator(Generator):
         """Propose a video preset of your own: a ComfyUI workflow with the app's
         placeholders ({{prompt}}, {{negative}}, {{seed}}, {{width:1280}}, {{height:704}},
         {{length:121}}, {{fps:24}}, {{image}} for a start picture, {{image2}} for a second
-        one, such as the frame it ends on) and its texts. Checked at
+        one, such as the frame it ends on, {{audio}} and {{audio_start}} for a track the
+        clip moves to and where it starts in it) and its texts. Checked at
         once as Settings checks an uploaded workflow and an edit; then it waits until
         {{username}} approves it, and is saved as one of {{username}}'s presets, on, at the
         end of the Video generation list. With replaces, it replaces a preset you proposed

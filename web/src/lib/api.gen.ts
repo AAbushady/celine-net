@@ -92,6 +92,10 @@ export type BatchItem = {
   frames?: Still[] | null
   /** the clip this one gives its sound */
   sound_for?: SourceFile | null
+  /** the track a clip moves to and keeps as its sound */
+  track?: SourceFile | null
+  /** the second of its track the clip starts at */
+  track_start?: number | null
 }
 
 export type BatchItemPatch = {
@@ -722,7 +726,7 @@ export type Segments = {
   has_after: boolean
 }
 
-/** A file an item starts from: the image an edit starts from (an attachment, or the agent's portrait, id portrait), or the clip a sound preset makes the audio for. */
+/** A file an item starts from: the image an edit starts from (an attachment, or the agent's portrait, id portrait), the clip a sound preset makes the audio for, or the track a clip moves to. */
 export type SourceFile = {
   id: string
   sha256: string

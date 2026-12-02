@@ -102,8 +102,14 @@ PARAMETERS: dict[str, dict[str, tuple[str, str, str]]] = {
                                                   "its picture nodes off."),
         "clip": ("video", "Clip", "The clip a sound preset makes the sound for; its picture "
                                   "stays as it was."),
+        "audio": ("audio", "Track", "The track a clip moves to and keeps as its sound, such as "
+                                    "a voice its mouth follows."),
+        "audio_start": ("number", "Track start", "Where in the track the clip starts, in "
+                                                 "seconds."),
     },
 }
+# what the app sends ComfyUI per clip, from the item: its node's own value is never used
+PER_CLIP = ("clip", "audio")
 # an edit's images: the parameter each fills and the field of its item it comes from
 IMAGES = ("image", "image2", "image3", "image4")
 SOURCES = ("source", "source2", "source3", "source4")
@@ -193,9 +199,10 @@ class Preset:
 
     def missing(self, info: dict[str, Any]) -> str | None:
         """Why a server cannot run this preset, from its `/object_info` entries
-        ({class: entry or None}); None when it can. The source image of an edit, and the
-        clip a sound is made for, are uploaded per call, so their inputs are not checked."""
-        filled = {p[:2] for name in (*IMAGES, "clip") if name in self.parameters
+        ({class: entry or None}); None when it can. The source image of an edit, the clip
+        a sound is made for and the track a clip moves to are uploaded per call, so their
+        inputs are not checked."""
+        filled = {p[:2] for name in (*IMAGES, *PER_CLIP) if name in self.parameters
                   for p in self.parameters[name].inputs}
         for nid, node in self.workflow.items():
             cls = node["class_type"]
@@ -516,7 +523,7 @@ def view(p: Preset) -> dict[str, Any]:
     """A preset as the UI shows it: everything but the workflow."""
     params = []
     for name, spec in p.parameters.items():
-        if name in IMAGES or name in ("no_image", "clip"):
+        if name in IMAGES or name in ("no_image", "audio_start", *PER_CLIP):
             continue
         kind, label, about = PARAMETERS[p.kind][name]
         entry: dict[str, Any] = {"name": name, "type": kind, "label": label,
@@ -590,6 +597,11 @@ def docs(p: Preset, first: bool) -> str:
         if p.takes("image2"):
             facts.append("Takes a second picture as `source2`; what it does with it is in "
                          "its text below.")
+        if p.takes("audio"):
+            facts.append("Moves to a track, which every clip of it takes: `track` (a "
+                         "track's short id, or an audio file in your box) and `track_start`, "
+                         "the second the clip starts at in it. The track is the clip's "
+                         "sound.")
     else:
         if "duration" in p.parameters:
             facts.append(f"Duration: {p.default('duration'):g} s by default.")
@@ -614,7 +626,7 @@ class PresetError(CelineError):
 
 _PLACEHOLDER = re.compile(r"\{\{\s*([A-Za-z0-9_]+)\s*(?::(.*?))?\s*\}\}", re.S)
 # what the runtime fills on every run: a default would never be used
-ALWAYS = ("prompt", "style", "seed", *IMAGES, "no_image", "clip")
+ALWAYS = ("prompt", "style", "seed", *IMAGES, "no_image", "audio_start", *PER_CLIP)
 # a default the runtime reads: the size, the length, the variant, the model file
 NEEDS_DEFAULT = ("width", "height", "duration", "mode", "model", "length", "fps")
 NOUN = {"images": "image", "music": "music", "video": "video"}
@@ -645,7 +657,7 @@ def _typed(kind: str, name: str, raw: str | None, bad: list[str]) -> Any:
     typ = PARAMETERS[kind][name][0]
     if raw is None:
         return {"text": "", "integer": 0, "number": 0, "boolean": False}.get(typ, "")
-    if typ in ("text", "image"):
+    if typ in ("text", "image", "audio"):
         return raw
     try:
         v = json.loads(raw)

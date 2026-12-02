@@ -38,6 +38,14 @@ moves when it happens, a voice only where one belongs, and "no music" when there
 (the sound preset's own rules come at the end of this guide). A preset whose clips come
 with their own sound needs none of this.
 
+A clip that sings or talks to a track you already have: an item with `track` (a track's
+short id, or an audio file in your box, like `~/song/vocals.wav`) and `track_start` (the
+second of the track the clip starts at), on a preset that takes a track (its line below
+says so). The picture is made to what is heard, the mouth on the words, and the clip keeps
+that stretch of the track as its sound. A voice alone, such as a vocal stem, syncs closest:
+under a full mix the mouth can follow the drums. Cut a song into clips by `track_start`, each
+clip `seconds` long from there, so they line up again in the edit.
+
 When to use: {{username}} asks for a video, an animation, a moving picture or a picture
 of yours to come alive, or you want to make one for yourself. When not: a still picture is enough (image_generator is
 faster), or the GPU is busy with something {{username}} waits on.

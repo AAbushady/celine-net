@@ -75,7 +75,8 @@ class Still(Answer):
 
 class SourceFile(Answer):
     """A file an item starts from: the image an edit starts from (an attachment, or the
-    agent's portrait, id portrait), or the clip a sound preset makes the audio for."""
+    agent's portrait, id portrait), the clip a sound preset makes the audio for, or the
+    track a clip moves to."""
     id: str
     sha256: str
     filename: str
@@ -130,6 +131,10 @@ class BatchItem(Answer):
     frames: list[Still] | None = None
     sound_for: SourceFile | None = Field(default=None,
                                          description="the clip this one gives its sound")
+    track: SourceFile | None = Field(default=None,
+                                     description="the track a clip moves to and keeps as its sound")
+    track_start: float | None = Field(default=None,
+                                      description="the second of its track the clip starts at")
 
 
 class Batch(Answer):
