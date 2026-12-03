@@ -980,6 +980,30 @@ def test_an_ltx_workflows_checkpoint_text_encoder_and_upscaler_go_where_it_names
     assert model_files.named(ltx, "4x_ultrasharp.safetensors") is None, "another loader's folder"
 
 
+def test_a_talking_video_workflow_names_its_audio_encoder_model_patch_and_clip_vision():
+    """InfiniteTalk's loaders: the audio encoder by audio_encoder_name, the model patch by
+    ModelPatchLoader's `name`, and the CLIP vision model by CLIPVisionLoader's clip_name, which a
+    text encoder's loader uses for its own folder: by its loader first."""
+    from types import SimpleNamespace
+    talk = SimpleNamespace(workflow={
+        "1": {"class_type": "AudioEncoderLoader",
+              "inputs": {"audio_encoder_name": "wav2vec2-chinese-base_fp16.safetensors"}},
+        "2": {"class_type": "ModelPatchLoader",
+              "inputs": {"name": "wan2.1_infiniteTalk_multi_fp16.safetensors"}},
+        "3": {"class_type": "CLIPVisionLoader",
+              "inputs": {"clip_name": "clip_vision_h.safetensors"}},
+        "4": {"class_type": "CLIPLoader", "inputs": {"clip_name": "umt5_xxl.safetensors"}}})
+    assert model_files.named(talk, "wav2vec2-chinese-base_fp16.safetensors") == \
+        ("audio_encoder", "audio_encoders/wav2vec2-chinese-base_fp16.safetensors")
+    assert model_files.named(talk, "wan2.1_infiniteTalk_multi_fp16.safetensors") == \
+        ("model_patch", "model_patches/wan2.1_infiniteTalk_multi_fp16.safetensors")
+    assert model_files.named(talk, "clip_vision_h.safetensors") == \
+        ("clip_vision", "clip_vision/clip_vision_h.safetensors")
+    assert model_files.named(talk, "umt5_xxl.safetensors") == \
+        ("text_encoder", "text_encoders/umt5_xxl.safetensors")
+    assert model_files.kind_of("model_patches/x.safetensors") == "model_patch"
+
+
 # ---- custom node packs (comfyui/nodes.py) -------------------------------------------------
 
 WHY = "It lip-syncs a finished clip to a voice, which no node or template here does."

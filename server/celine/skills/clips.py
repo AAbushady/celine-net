@@ -12,7 +12,7 @@ moves and not only where it starts and ends.
 """
 from __future__ import annotations
 
-from typing import Annotated, Literal, Required, TypedDict
+from typing import Annotated, Required, TypedDict
 
 import httpx
 
@@ -20,7 +20,7 @@ from .. import attachments, vision
 from ..errors import CelineError
 from ..comfyui import batches as batches_mod, frames as frames_mod, life, presets as presets_mod
 from . import ToolContext, ToolResult, guide, tool, described
-from .images import (LABEL, MODEL_FILE, MODEL_KIND, MODEL_WHY, NODE, NODE_PRESET, NODE_REPO,
+from .images import (LABEL, MODEL_FILE, MODEL_KIND, MODEL_KINDS, MODEL_WHY, NODE, NODE_PRESET, NODE_REPO,
                      NODE_SEARCH, NODE_WHY, PRESET_PART, PROPOSE_WHY, REPLACES, REPORTS,
                      TEMPLATE_NAME, TEMPLATE_PART, TEMPLATE_SEARCH, VALUES, WAIT, WORKFLOW,
                      Generator, batch_generate, batch_keep, batch_read, batch_stop,
@@ -376,14 +376,14 @@ class VideoGenerator(Generator):
         ctx: ToolContext,
         preset: Annotated[str, "The video preset the file is for, by its id, like a preset of "
                                "yours that names files ComfyUI lacks."],
-        kind: Annotated[Literal["lora", "model", "vae", "text_encoder"], MODEL_KIND],
+        kind: Annotated[MODEL_KINDS, MODEL_KIND],
         file: Annotated[str, MODEL_FILE],
         why: Annotated[str, MODEL_WHY],
     ) -> ToolResult:
         """Ask {{username}} to download a file a video preset needs, from Hugging Face or
-        Civitai, through the comfy helper: a diffusion model, a LoRA, a VAE or a text
-        encoder the preset's workflow names and ComfyUI lacks goes where the workflow names
-        it. image_generator__search_models and read_model find the file. Then it waits for
+        Civitai, through the comfy helper: a diffusion model, a LoRA, a VAE, a text or
+        audio encoder, a model patch or a CLIP vision model the preset's workflow names and
+        ComfyUI lacks goes where the workflow names it. image_generator__search_models and read_model find the file. Then it waits for
         {{username}}'s approval; the call returns at once. A message from the app says when
         the file is ready, or why it did not come. Example:
         video_generator__request_model(preset="wan2.2-14b-i2v", kind="vae",

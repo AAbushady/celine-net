@@ -76,9 +76,12 @@ ASK_FOR = 24 * 3600.0       # seconds the user's card waits for an answer
 FOLLOW = 5.0                # seconds between looks at a download
 FOLDERS = {"lora": "loras/", "model": "diffusion_models/", "checkpoint": "checkpoints/",
            "vae": "vae/", "text_encoder": "text_encoders/",
-           "latent_upscaler": "latent_upscale_models/"}
+           "latent_upscaler": "latent_upscale_models/", "audio_encoder": "audio_encoders/",
+           "model_patch": "model_patches/", "clip_vision": "clip_vision/"}
 WHAT = {"lora": "LoRA", "model": "model", "checkpoint": "checkpoint", "vae": "VAE",
-        "text_encoder": "text encoder", "latent_upscaler": "latent upscaler"}
+        "text_encoder": "text encoder", "latent_upscaler": "latent upscaler",
+        "audio_encoder": "audio encoder", "model_patch": "model patch",
+        "clip_vision": "CLIP vision model"}
 FIELD = {"lora": "loras", "model": "model"}      # the generate field that takes its id
 SEARCH = ("lora", "model")                       # what a hub search looks for
 LORA_TYPES = {"lora", "locon", "dora"}           # Civitai's types a LoRA loader takes
@@ -87,9 +90,12 @@ VAE_TYPES = {"vae"}
 # a loader's input that names a file, and the kind of file it takes
 NAMED = {"unet_name": "model", "lora_name": "lora", "vae_name": "vae", "ckpt_name": "checkpoint",
          "clip_name": "text_encoder", "clip_name1": "text_encoder", "clip_name2": "text_encoder",
-         "clip_name3": "text_encoder", "text_encoder": "text_encoder"}
-# an input whose name other loaders use for other folders: by its loader
-NAMED_IN = {("LatentUpscaleModelLoader", "model_name"): "latent_upscaler"}
+         "clip_name3": "text_encoder", "text_encoder": "text_encoder",
+         "audio_encoder_name": "audio_encoder"}
+# an input whose name other loaders use for other folders: by its loader, ahead of NAMED
+NAMED_IN = {("LatentUpscaleModelLoader", "model_name"): "latent_upscaler",
+            ("ModelPatchLoader", "name"): "model_patch",
+            ("CLIPVisionLoader", "clip_name"): "clip_vision"}
 KEY_SAID = {                # the helper's refusals about the Civitai key, by their code
     "civitai_key_missing": "This file needs a Civitai key, which {user} sets in Settings, "
                            "Media.",
@@ -189,7 +195,7 @@ def named(p: presets_mod.Preset, name: str) -> tuple[str, str] | None:
     want = name.strip().lower()
     for node in p.workflow.values():
         for key, value in (node.get("inputs") or {}).items():
-            kind = NAMED.get(key) or NAMED_IN.get((str(node.get("class_type")), key))
+            kind = NAMED_IN.get((str(node.get("class_type")), key)) or NAMED.get(key)
             if kind is None or not isinstance(value, str):
                 continue
             if value.rsplit("/", 1)[-1].lower() != want or ".." in value or \

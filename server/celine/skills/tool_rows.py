@@ -406,9 +406,9 @@ def _search_models(a, d, r):
 def _model_file(a, d, r):
     """A request for a model file: what it asked for, and where it stands now (its
     display, which follows the request: comfyui/model_files.py)."""
+    from ..comfyui.model_files import WHAT
     m = _dict(d.get("model_file"))
-    what = {"model": "model", "vae": "VAE", "text_encoder": "text encoder"}.get(
-        _str(m.get("kind") or a.get("kind")), "LoRA")
+    what = WHAT.get(_str(m.get("kind") or a.get("kind")), "LoRA")
     said = " ".join(x for x in (f"Asked for the {what}", _str(m.get("file"))) if x)
     words = _str(_dict(m.get("display")).get("words"))
     if not words:

@@ -462,7 +462,7 @@ export type ModelFile = {
   path: string
   /** what a batch's loras or model takes */
   id: string
-  kind: ("lora" | "model" | "checkpoint" | "vae" | "text_encoder" | "latent_upscaler") | null
+  kind: ("lora" | "model" | "checkpoint" | "vae" | "text_encoder" | "latent_upscaler" | "audio_encoder" | "model_patch" | "clip_vision") | null
   /** bytes */
   size: number | null
   /** when it came, or when it was asked for */

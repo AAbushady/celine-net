@@ -441,9 +441,13 @@ REPLACES = "The id of a preset you proposed before, to replace it. Empty: a new 
 PROPOSE_WHY = "Why, in one sentence, shown to {{username}} with the preset."
 MODEL_KIND = ("lora: a LoRA. model: a diffusion model. checkpoint: a whole checkpoint "
               "(ckpt_name). vae: a VAE. text_encoder: a text encoder. latent_upscaler: a "
-              "latent upscaler. A LoRA or model of the preset's own folder is given later in "
-              "loras or model; a file the preset's workflow names is used by the preset "
-              "itself.")
+              "latent upscaler. audio_encoder: an audio encoder (AudioEncoderLoader). "
+              "model_patch: a model patch (ModelPatchLoader). clip_vision: a CLIP vision "
+              "model (CLIPVisionLoader). A LoRA or model of the preset's own folder is given "
+              "later in loras or model; a file the preset's workflow names is used by the "
+              "preset itself.")
+MODEL_KINDS = Literal["lora", "model", "checkpoint", "vae", "text_encoder", "latent_upscaler",
+                      "audio_encoder", "model_patch", "clip_vision"]
 MODEL_FILE = ("Which file: the file value search_models or read_model printed "
               "(civitai:<version>, civitai:<version>/<file>, hf:<owner>/<name>/<path>), a "
               "Civitai page address with modelVersionId, or a Hugging Face file's address.")
@@ -889,13 +893,13 @@ class ImageGenerator(Generator):
         ctx: ToolContext,
         preset: Annotated[str, "The preset the file is for, by its id from list_presets (a "
                                "video preset's from video_generator__read_preset)."],
-        kind: Annotated[Literal["lora", "model", "checkpoint", "vae", "text_encoder",
-                                "latent_upscaler"], MODEL_KIND],
+        kind: Annotated[MODEL_KINDS, MODEL_KIND],
         file: Annotated[str, MODEL_FILE],
         why: Annotated[str, MODEL_WHY],
     ) -> ToolResult:
-        """Ask {{username}} to download a LoRA, a diffusion model, a VAE or a text encoder
-        for a preset, from Civitai or Hugging Face, through the comfy helper. A file the
+        """Ask {{username}} to download a model file for a preset (a LoRA, a diffusion
+        model, a VAE, a text or audio encoder, any file its loaders name), from Civitai or
+        Hugging Face, through the comfy helper. A file the
         preset's workflow names (one ComfyUI lacks) goes where it names it; another LoRA or
         model goes to the preset's own folder. Checked at once: the preset has a place for
         the file, the helper finds the file and takes it, and it is not there yet. Then it waits for {{username}}'s approval; the call returns at once and your
