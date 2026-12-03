@@ -123,7 +123,10 @@ ComfyUI comes with templates, ready workflows for most of what it can do (upscal
 edits, control by pose or depth): `image_generator__list_templates` finds them and
 `image_generator__read_template` gives one as a workflow in API format, with where its own
 values went, each a place for a placeholder, and the model files it needs that ComfyUI lacks.
-Start there before writing a workflow from nothing.
+Start there before writing a workflow from nothing. When neither ComfyUI's own nodes nor its
+templates do it, `image_generator__request_node(repo=..., why=...)` asks {{username}} for a
+custom node pack from GitHub: approved, it is built into ComfyUI and checked, and a message
+from the app says when it is in, with its nodes.
 
 A preset of your own: `image_generator__read_preset` shows a preset's values and workflow
 with its placeholders, `image_generator__look_up_node` what ComfyUI says of a node, and

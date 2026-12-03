@@ -42,6 +42,7 @@ pytestmark = pytest.mark.anyio
 OWNER = Owner("test", _SEAL)
 MB, GB = 1024 ** 2, 1024 ** 3
 HF = {"hub": "huggingface", "repo": "MicksHF/Anime", "path": "fusal.safetensors"}
+TALKER = "https://github.com/someone/ComfyUI-Talker"
 REV = "abc123def4567890"
 HF_VALUE = f"hf:MicksHF/Anime@{REV}/fusal.safetensors"
 WHY = "An anime style for the poster sam asked for."
@@ -121,6 +122,10 @@ class Stand(Helper):
         self.civitai: str | None = None     # the Civitai key it keeps
         self.refuse = {"p2": "Example 2 is a video, which is not taken."}
         self.unknown = {"Nope"}         # node classes ComfyUI has not
+        self.node_in = False            # the node pack is in ComfyUI already
+        self.node_posts: list[dict] = []
+        self.node_script = ["building", "checking", "ready"]
+        self.node_end = {"added": ["TalkToVideo", "TalkLoader"]}    # what the job holds when it ends
         self.nodes = {"KSampler": {"input": {"required": {
             "seed": ["INT", {"default": 0, "min": 0, "max": 99}],
             "sampler_name": [[f"s{n}" for n in range(30)], {}]}},
@@ -134,6 +139,9 @@ class Stand(Helper):
         if request.url.host != "helper":
             return self.fake(request)
         path, method = request.url.path, request.method
+        if path.startswith("/nodes"):
+            self.log.append(f"{method} {path}")
+            return self._nodes(path, method, json.loads(request.content) if request.content else {})
         if path.startswith("/models"):
             self.log.append(f"{method} {path}")
             if self.down:
@@ -165,6 +173,26 @@ class Stand(Helper):
         if self.comfy_down and not path.startswith(("/leases", "/object_info")):
             return httpx.Response(503, json={"error": "ComfyUI is not running."})
         return super().__call__(request)
+
+    def _nodes(self, path: str, method: str, body: dict) -> httpx.Response:
+        if path == "/nodes/look":
+            if body.get("repo") != TALKER:
+                return httpx.Response(400, json={"error": "repo is a GitHub repository's address, "
+                                                          "like https://github.com/owner/name."})
+            return httpx.Response(200, json={"repo": TALKER, "name": "ComfyUI-Talker",
+                                             "commit": "a" * 40, "requirements": ["torch", "librosa"],
+                                             "installed": self.node_in})
+        if path == "/nodes" and method == "POST":
+            self.node_posts.append(body)
+            return httpx.Response(200, json={"id": "0123456789ab", "state": "waiting"})
+        if path == "/nodes/jobs/0123456789ab":
+            state = self.node_script.pop(0) if len(self.node_script) > 1 else self.node_script[0]
+            job = {"id": "0123456789ab", "name": "ComfyUI-Talker", "state": state, "why": "",
+                   "added": [], "log": []}
+            if state in ("ready", "failed"):
+                job.update(self.node_end)
+            return httpx.Response(200, json=job)
+        return httpx.Response(404, json={"error": "No such route."})
 
     def _models(self, path: str, method: str, body: dict) -> httpx.Response:
         if path == "/models/look":
@@ -950,3 +978,81 @@ def test_an_ltx_workflows_checkpoint_text_encoder_and_upscaler_go_where_it_names
     assert model_files.named(ltx, "ltx-2.3-spatial-upscaler-x2-1.1.safetensors") == \
         ("latent_upscaler", "latent_upscale_models/ltx-2.3-spatial-upscaler-x2-1.1.safetensors")
     assert model_files.named(ltx, "4x_ultrasharp.safetensors") is None, "another loader's folder"
+
+
+# ---- custom node packs (comfyui/nodes.py) -------------------------------------------------
+
+WHY = "It lip-syncs a finished clip to a voice, which no node or template here does."
+
+
+async def _request_node(app, ok: bool | None, **kw):
+    """video_generator__request_node, its card answered `ok` (None: no card comes) -> (result, card)."""
+    from celine.skills.clips import VideoGenerator
+    skill = VideoGenerator(app.cfg)
+    skill.app = app
+    ctx = await _ctx(app, "video_generator__request_node")
+    out: dict = {}
+
+    async def call():
+        out["r"] = await skill.request_node(ctx, **{"repo": TALKER, "why": WHY, **kw})
+    async with anyio.create_task_group() as tg:
+        tg.start_soon(call)
+        card = None
+        if ok is not None:
+            card = await _card(app)
+            _answer(app, ok)
+    return out["r"], card, ctx
+
+
+async def test_a_node_pack_is_asked_for_built_and_its_nodes_named_once_it_is_in(hub, monkeypatch):
+    """The card shows the repository, the commit, the packages and why; approved, the helper builds it
+    with the request as its holder, and the build is followed to one notice naming its nodes."""
+    from celine.comfyui import nodes as nodes_mod
+    monkeypatch.setattr(nodes_mod, "FOLLOW", 0.01)
+    r, card, ctx = await _request_node(hub, True, preset="talk-sync")
+    assert not r.is_error, r.content
+    assert r.content == ("sam approved it. The comfy helper builds ComfyUI with ComfyUI-Talker at "
+                         "aaaaaaaaaaaa and checks that every node loads, which takes minutes. A message "
+                         "from the app says when it is in, or why not.")
+    assert card["kind"] == "node" and card["title"].endswith("asks to add the ComfyUI node pack "
+                                                             "ComfyUI-Talker.")
+    facts = {f["label"]: f["value"] for f in card["facts"]}
+    assert facts["Repository"] == TALKER and facts["Commit"] == "aaaaaaaaaaaa"
+    assert facts["Python packages"] == "torch, librosa" and facts["For the preset"] == "talk-sync"
+    assert WHY in json.dumps(card)
+    assert "used only if every node then loads" in card["help"]
+    [post] = hub.helper.node_posts
+    assert post == {"repo": TALKER, "commit": "a" * 40, "why": WHY,
+                    "holder": f"{ctx.conversation_id}:{ctx.tool_call_id}"}
+    text = await _notice_for(hub, ctx.conversation_id)
+    assert text == ("The ComfyUI node pack ComfyUI-Talker is in, with 2 nodes: TalkToVideo, TalkLoader. "
+                    "ComfyUI runs with them from its next start, and look_up_node shows them once it "
+                    "has started on them: a preset of yours can use them.")
+
+
+async def test_a_node_pack_denied_in_already_or_without_a_reason_is_not_built(hub, monkeypatch):
+    from celine.comfyui import nodes as nodes_mod
+    monkeypatch.setattr(nodes_mod, "FOLLOW", 0.01)
+    r, card, _ = await _request_node(hub, False)
+    assert r.is_error and card is not None and hub.helper.node_posts == []
+    r, card, _ = await _request_node(hub, None, why="needed")
+    assert r.is_error and r.content.startswith("Nothing was asked: say in why what the pack does")
+    r, card, _ = await _request_node(hub, None, repo="https://gitlab.com/a/b")
+    assert r.is_error and r.content == ("repo is a GitHub repository's address, like "
+                                        "https://github.com/owner/name.")
+    hub.helper.node_in = True
+    r, card, _ = await _request_node(hub, None)
+    assert not r.is_error and r.content == ("ComfyUI-Talker is in ComfyUI already: look_up_node shows "
+                                            "its nodes.")
+    assert hub.helper.node_posts == [] and hub.approvals.waiting == {}
+
+    hub.helper.node_in = False
+    hub.helper.node_script = ["building", "failed"]
+    hub.helper.node_end = {"why": "The image did not build: the end of what it printed is in log.",
+                           "log": ["", "ERROR: No matching distribution found for insightface==0.7.3"]}
+    r, card, ctx = await _request_node(hub, True)
+    assert not r.is_error, r.content
+    text = await _notice_for(hub, ctx.conversation_id)
+    assert text == ("The ComfyUI node pack ComfyUI-Talker was not added: The image did not build: the end "
+                    "of what it printed is in log. The build's last lines: ERROR: No matching "
+                    "distribution found for insightface==0.7.3 ComfyUI runs as it did.")

@@ -96,7 +96,7 @@ from .guard.sources import from_outside   # tools whose results others wrote: on
 log = logging.getLogger("celine.approvals")
 
 ASK_FOR = 120       # seconds a request outside a turn waits for the user
-KINDS = ("vault", "gate", "agent", "share", "settings", "model", "model_file", "preset")
+KINDS = ("vault", "gate", "agent", "share", "settings", "model", "model_file", "preset", "node")
 APART = ("model_file",)     # asked from the app's background: beside any other request
 APPROVED_KEPT = 64  # tool calls approved on Bastet's ask, kept so the tool asks no more
 
@@ -121,6 +121,8 @@ HELP = {
                    "each one waits for you. You remove it in Settings, Media."),
     "preset": ("A preset {{name}} proposes runs on your ComfyUI, so it is saved only once you "
                "approve it. You edit or remove it in Settings, Media."),
+    "node": ("A node pack is code from GitHub that runs inside your ComfyUI, so each one waits "
+             "for you. It is built into ComfyUI's image and used only if every node then loads."),
 }
 
 SHELL = "put the password of {entry} into a file in the shellbox"

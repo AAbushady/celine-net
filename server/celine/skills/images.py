@@ -395,6 +395,17 @@ async def template_read(app, ctx: ToolContext, kind: str, name: str,
     return ToolResult(content=out, display={"template": entry["name"]})
 
 
+async def node_request(app, ctx: ToolContext, kind: str, repo: str, why: str,
+                       preset: str) -> ToolResult:
+    """A custom node pack from GitHub, asked of the user and built into ComfyUI
+    (comfyui/nodes.py)."""
+    from ..comfyui import nodes as nodes_mod
+    if app is None:
+        return ToolResult(content=OFF[kind], is_error=True)
+    text, bad, display = await nodes_mod.request(app, ctx, repo=repo, why=why, preset=preset)
+    return ToolResult(content=text, is_error=bad, display=display or None)
+
+
 async def preset_propose(app, ctx: ToolContext, kind: str, label: str, workflow, values,
                          replaces: str, why: str) -> ToolResult:
     if app is None:
@@ -410,6 +421,11 @@ TEMPLATE_SEARCH = ("Words: the templates whose name, title, description, tags or
                    "all, like \"lip sync\". Empty: every one of this kind.")
 TEMPLATE_NAME = "A template's name from list_templates, like \"video_wan2_2_14B_s2v\"."
 TEMPLATE_PART = "Which part of a long workflow, from 1; the head says how many. Default 1."
+NODE_REPO = ("The node pack's GitHub repository, like "
+             "\"https://github.com/owner/ComfyUI-Something\".")
+NODE_WHY = ("What it does that no node of ComfyUI's and no template here does, in one or two "
+            "sentences {{username}} can judge.")
+NODE_PRESET = "The preset of yours it is for, if one waits for it."
 NODE = "A node's class name, like \"KSampler\": its inputs and outputs."
 NODE_SEARCH = ("Words: the node classes whose name, display name or category hold them all, "
                "like \"lora loader\".")
@@ -947,6 +963,22 @@ class ImageGenerator(Generator):
         workflow. Put the placeholders in, name files this ComfyUI has or ask for the ones
         it lacks, and propose it. Returns: the head and the workflow, a long one in parts."""
         return await template_read(self.app, ctx, "images", name, part)
+
+    @tool(read_only=False, destructive=False, open_world=True)
+    async def request_node(
+        self,
+        ctx: ToolContext,
+        repo: Annotated[str, NODE_REPO],
+        why: Annotated[str, NODE_WHY],
+        preset: Annotated[str, NODE_PRESET] = "",
+    ) -> ToolResult:
+        """Ask {{username}} to add a custom node pack to ComfyUI, for what no node of its
+        own (look_up_node) and no template (list_templates) does. The card shows the
+        repository, its commit and the Python packages it installs; the call waits for the
+        answer. Approved, ComfyUI's image is built with the pack and checked, and used only
+        when every node loads: a message from the app says when it is in, with its nodes,
+        or why not. Returns: the answer and what happens next."""
+        return await node_request(self.app, ctx, "images", repo, why, preset)
 
     @tool(read_only=False, destructive=False, open_world=True)
     async def propose_preset(

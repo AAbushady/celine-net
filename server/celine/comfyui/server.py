@@ -191,6 +191,22 @@ class Comfy:
         return self._helper(await self.client.post(f"{self.url}/models", json={
             "source": source, "sha256": sha256, "saved_as": saved_as, "holder": holder}))
 
+    async def node_look(self, repo: str) -> dict[str, Any]:
+        """POST /nodes/look: a GitHub node pack as the helper found it (its head commit by git,
+        so longer than one request to ComfyUI)."""
+        return self._helper(await self.client.post(f"{self.url}/nodes/look", json={"repo": repo},
+                                                   timeout=120.0))
+
+    async def node_build(self, repo: str, commit: str, holder: str, why: str) -> dict[str, Any]:
+        """POST /nodes: the build of ComfyUI's image with the pack, as a job."""
+        return self._helper(await self.client.post(f"{self.url}/nodes", json={
+            "repo": repo, "commit": commit, "holder": holder, "why": why}))
+
+    async def node_job(self, jid: str) -> dict[str, Any] | None:
+        """GET /nodes/jobs/<id>; None when the helper does not know the job."""
+        r = await self.client.get(f"{self.url}/nodes/jobs/{quote(jid, safe='')}")
+        return None if r.status_code == 404 else self._helper(r)
+
     async def model_job(self, jid: str) -> dict[str, Any] | None:
         """GET /models/jobs/<id>; None when the helper does not know the job."""
         r = await self.client.get(f"{self.url}/models/jobs/{quote(jid, safe='')}")

@@ -431,6 +431,8 @@ PRESETS: dict[str, Sentence] = {
     "list_templates": lambda a, d, r: (f"Looked for templates {quote(_str(a.get('search')))}"
                                        if _str(a.get("search")) else "Listed the templates"),
     "read_template": lambda a, d, r: f"Read the template {_path(a, 'name')}".strip(),
+    "request_node": lambda a, d, r: (f"Asked for the node pack {_str(d.get('node'))}"
+                                     if _str(d.get("node")) else "Asked for a node pack"),
     "propose_preset": lambda a, d, r: "Proposed the preset" +
         (f" {quote(_str(a.get('label')))}" if _str(a.get("label")) else ""),
 }

@@ -20,12 +20,12 @@ from .. import attachments, vision
 from ..errors import CelineError
 from ..comfyui import batches as batches_mod, frames as frames_mod, life, presets as presets_mod
 from . import ToolContext, ToolResult, guide, tool, described
-from .images import (LABEL, MODEL_FILE, MODEL_KIND, MODEL_WHY, NODE, NODE_SEARCH, PRESET_PART,
-                     PROPOSE_WHY, REPLACES, REPORTS, TEMPLATE_NAME, TEMPLATE_PART,
-                     TEMPLATE_SEARCH, VALUES, WAIT, WORKFLOW, Generator, batch_generate,
-                     batch_keep, batch_read, batch_stop, model_request, node_look_up,
-                     preset_propose, preset_read, settled_head, template_list, template_read,
-                     took)
+from .images import (LABEL, MODEL_FILE, MODEL_KIND, MODEL_WHY, NODE, NODE_PRESET, NODE_REPO,
+                     NODE_SEARCH, NODE_WHY, PRESET_PART, PROPOSE_WHY, REPLACES, REPORTS,
+                     TEMPLATE_NAME, TEMPLATE_PART, TEMPLATE_SEARCH, VALUES, WAIT, WORKFLOW,
+                     Generator, batch_generate, batch_keep, batch_read, batch_stop,
+                     model_request, node_look_up, node_request, preset_propose, preset_read,
+                     settled_head, template_list, template_read, took)
 
 SHORT = batches_mod.SHORT
 
@@ -445,6 +445,22 @@ class VideoGenerator(Generator):
         workflow. Put the placeholders in, name files this ComfyUI has or ask for the ones
         it lacks, and propose it. Returns: the head and the workflow, a long one in parts."""
         return await template_read(self.app, ctx, "video", name, part)
+
+    @tool(read_only=False, destructive=False, open_world=True)
+    async def request_node(
+        self,
+        ctx: ToolContext,
+        repo: Annotated[str, NODE_REPO],
+        why: Annotated[str, NODE_WHY],
+        preset: Annotated[str, NODE_PRESET] = "",
+    ) -> ToolResult:
+        """Ask {{username}} to add a custom node pack to ComfyUI, for what no node of its
+        own (look_up_node) and no template (list_templates) does. The card shows the
+        repository, its commit and the Python packages it installs; the call waits for the
+        answer. Approved, ComfyUI's image is built with the pack and checked, and used only
+        when every node loads: a message from the app says when it is in, with its nodes,
+        or why not. Returns: the answer and what happens next."""
+        return await node_request(self.app, ctx, "video", repo, why, preset)
 
     @tool(read_only=False, destructive=False, open_world=True)
     async def propose_preset(
