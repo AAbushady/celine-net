@@ -1396,17 +1396,20 @@ async def test_a_workflow_replaced_without_a_save_node_keeps_the_preset_as_it_wa
         assert (await c.get("/api/generation-presets/my-flux/workflow")).json() == before
 
 
-def test_every_shipped_preset_has_a_save_node():
+def test_every_shipped_preset_has_an_output_node():
     for kind in presets.FOLDERS:
         found, problems = presets.load(kind)
         assert found and problems == []
         for pid, p in found.items():
             assert presets.has_output_node(p.workflow), kind + "/" + pid + " has no output node."
-        # the class the refusal names is one that exists in this kind's shipped presets
-        folder = presets.CONFIG_DIR / presets.FOLDERS[kind]
-        assert any(p2.name.endswith(".json") and presets.SUGGESTED[kind] in p2.read_text()
-                   for p2 in folder.glob("*.json")), kind
-
+        # where the list says so, the class the refusal names is one a shipped
+        # workflow actually ends its outputs with, compared by class name
+        if kind in presets.SUGGESTED_SHIPPED:
+            folder = presets.CONFIG_DIR / presets.FOLDERS[kind]
+            classes = {node["class_type"] for f in folder.glob("*.json")
+                       for node in json.loads(f.read_text()).values()
+                       if isinstance(node, dict) and "class_type" in node}
+            assert presets.SUGGESTED[kind] in classes, kind
 
 
 async def test_a_music_workflow_without_an_output_node_is_named_by_a_class_that_exists(app):

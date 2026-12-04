@@ -644,6 +644,9 @@ OUTPUT_CLASSES = ("Save", "Preview", "VHS_VideoCombine")
 OUTPUT_EXCLUDED = ("SaveLatent", "PreviewAny")
 # the class a refusal names, per kind: one that exists (ComfyUI has no SaveMusic).
 SUGGESTED = {"images": "SaveImage", "music": "SaveAudio", "video": "SaveVideo"}
+# of those, the ones a shipped preset of the kind really uses. music is left out:
+# SaveAudio is a core ComfyUI node, and the shipped preset ends in SaveAudioAdvanced.
+SUGGESTED_SHIPPED = ("images", "video")
 
 
 def has_output_node(workflow: dict[str, Any]) -> bool:
