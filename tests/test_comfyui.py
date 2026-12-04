@@ -1401,7 +1401,40 @@ def test_every_shipped_preset_has_a_save_node():
         found, problems = presets.load(kind)
         assert found and problems == []
         for pid, p in found.items():
-            assert presets.has_save_node(p.workflow), kind + "/" + pid + " has no save node."
+            assert presets.has_output_node(p.workflow), kind + "/" + pid + " has no output node."
+        # the class the refusal names is one that exists in this kind's shipped presets
+        folder = presets.CONFIG_DIR / presets.FOLDERS[kind]
+        assert any(p2.name.endswith(".json") and presets.SUGGESTED[kind] in p2.read_text()
+                   for p2 in folder.glob("*.json")), kind
+
+
+
+async def test_a_music_workflow_without_an_output_node_is_named_by_a_class_that_exists(app):
+    wf = {"1": {"class_type": "KSampler", "inputs": {
+              "seed": "{{seed:1}}", "style": "{{style}}", "lyrics": "{{lyrics}}"}}}
+    async with _web(app) as c:
+        r = await c.post("/api/generation-presets", json={
+            "kind": "music", "label": "No Out", "workflow": json.dumps(wf)})
+    assert r.status_code == 400
+    # ComfyUI has no SaveMusic class: the hint must name a class that exists
+    assert "Add a SaveAudio node" in r.json()["error"]["message"]
+    assert "SaveMusic" not in r.json()["error"]["message"]
+    assert _user_files("music") == []
+    assert "no-out" not in presets.of("music")
+
+
+async def test_a_workflow_ending_in_save_latent_or_preview_any_is_still_refused(app):
+    """Both are output nodes to ComfyUI, but their ui keys (latents, text) are not
+    ones the app collects, so a run of such a workflow still saves nothing."""
+    for cls in ("SaveLatent", "PreviewAny"):
+        wf = {**{k: json.loads(json.dumps(v)) for k, v in UPLOAD.items() if k != "9"},
+              "9": {"class_type": cls, "inputs": {}}}
+        async with _web(app) as c:
+            r = await c.post("/api/generation-presets", json={
+                "kind": "images", "label": "Latent Only", "workflow": json.dumps(wf)})
+        assert r.status_code == 400, cls + " passed as an output node"
+        assert "The workflow has no output node" in r.json()["error"]["message"]
+        assert "latent-only" not in presets.of("images")
 
 
 async def test_a_batch_call_while_the_batches_are_down_is_an_error_result():
