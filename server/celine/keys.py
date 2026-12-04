@@ -19,7 +19,7 @@ from pathlib import Path
 
 from .config import CONFIG_DIR
 
-NAMES = ("shell", "browser", "connector", "shellbox-llm", "searxng", "video")
+NAMES = ("shell", "browser", "connector", "shellbox-llm", "searxng", "video", "play")
 SEARXNG_SETTINGS = CONFIG_DIR / "searxng" / "settings.yml"
 
 
@@ -80,6 +80,8 @@ def ensure(data_dir: Path) -> list[str]:
         "browser.hash": (sha256(keys["browser"]) + "\n", 0o644),
         # the watch helper runs on the GPU machine, outside the stack: Setup shows this hash for its config
         "video.hash": (sha256(keys["video"]) + "\n", 0o644),
+        # the game helper runs on the Docker host, outside the stack: Setup shows this hash for its config
+        "play.hash": (sha256(keys["play"]) + "\n", 0o644),
         "connector-clients": (f"live:{keys['connector']}:owner\n", 0o600),
         # searxng runs as its own user, so it must be readable by it
         "searxng-settings.yml": (_searxng_settings(keys["searxng"]), 0o644),

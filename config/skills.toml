@@ -155,6 +155,12 @@ enabled = true
 # or as stills while the GPU is in use; its own files are sent to the helper. YouTube and Plex
 # see the request; the helper is reached on the Docker host only.
 
+[play]
+enabled = true
+# Playing sandboxed games (skills/play.py) through the game helper on the Docker host
+# (a server outside this repo, Settings, Features, Playing). Each game runs inside its own
+# isolated container; the helper is reached on the Docker host only.
+
 [email]
 enabled = true
 # One email account over IMAP that it manages (skills/mail.py). The server, user and password

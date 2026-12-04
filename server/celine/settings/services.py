@@ -25,15 +25,16 @@ from . import form
 from .files import Invalid
 from .kinds import valid_url
 
-IDS = ("shellbox", "browser", "searxng", "video")
+IDS = ("shellbox", "browser", "searxng", "video", "play")
 # the feature's key in <data>/keys (celine/keys.py NAMES); web search has none
-KEYS = {"shellbox": "shell", "browser": "browser", "video": "video"}
+KEYS = {"shellbox": "shell", "browser": "browser", "video": "video", "play": "play"}
 ENV = {"shellbox": "CELINE_SHELL_URL", "browser": "CELINE_BROWSER_URL",
-       "searxng": "CELINE_SEARXNG_URL", "video": "CELINE_VIDEO_URL"}
+       "searxng": "CELINE_SEARXNG_URL", "video": "CELINE_VIDEO_URL", "play": "CELINE_PLAY_URL"}
 # where the dev compose publishes each service (docker-compose.dev.yml); the watch helper
-# runs on the Docker host itself, outside compose
+# and game helper run on the Docker host itself, outside compose
 DEFAULTS = {"shellbox": "http://127.0.0.1:8770", "browser": "http://127.0.0.1:8771",
-            "searxng": "http://127.0.0.1:8888", "video": "http://host.docker.internal:8790"}
+            "searxng": "http://127.0.0.1:8888", "video": "http://host.docker.internal:8790",
+            "play": "http://host.docker.internal:8793"}
 
 FIELDS: dict[str, list[dict[str, Any]]] = {
     "shellbox": [{"key": "url", "label": "Address", "type": "text",
@@ -48,6 +49,9 @@ FIELDS: dict[str, list[dict[str, Any]]] = {
     "video": [{"key": "url", "label": "Address", "type": "text",
                "help": "The watch helper's address, such as http://host.docker.internal:8790.",
                "default": "", "word": True}],
+    "play": [{"key": "url", "label": "Address", "type": "text",
+              "help": "The game helper's address, such as http://host.docker.internal:8793.",
+              "default": "", "word": True}],
 }
 
 def url(cfg, sid: str) -> str:

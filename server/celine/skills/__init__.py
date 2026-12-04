@@ -572,6 +572,7 @@ BUILTIN = (
     ("music_generator", "music", "MusicGenerator"),
     ("video_generator", "clips", "VideoGenerator"),
     ("video", "video", "Video"),
+    ("play", "play", "Play"),
     ("writer", "writer", "Writer"),
     ("models", "models", "Models"),
     ("appearance", "appearance", "Appearance"),

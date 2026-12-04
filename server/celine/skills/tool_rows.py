@@ -792,6 +792,18 @@ VIDEO: dict[str, Sentence] = {
         (f" for {_str(a.get('query'))}" if _str(a.get("query")) else ""),
 }
 
+PLAY: dict[str, Sentence] = {
+    "list_games": lambda a, d, r: "Listed the available games",
+    "start": lambda a, d, r: "Started a game" +
+        (f" of {_str(a.get('game'))}" if _str(a.get("game")) else ""),
+    "look": lambda a, d, r: "Checked the game state",
+    "act": lambda a, d, r: "Took a game turn" +
+        (f": {_str(a.get('action'))}" if _str(a.get("action")) else ""),
+    "wait": lambda a, d, r: "Waited for the game to change",
+    "read_log": lambda a, d, r: "Read the game log",
+    "stop": lambda a, d, r: "Stopped the game",
+}
+
 SENTENCES: dict[str, dict[str, Sentence]] = {
     "chat_archive": CHAT_ARCHIVE, "user_documents": USER_DOCUMENTS, "notebook": NOTEBOOK,
     "past_conversations": PAST_CONVERSATIONS, "sub_agents": SUB_AGENTS,
@@ -799,7 +811,7 @@ SENTENCES: dict[str, dict[str, Sentence]] = {
     "music_generator": MUSIC_GENERATOR, "video_generator": VIDEO_GENERATOR, "shell": SHELL, "code": CODE, "web": WEB, "discord": DISCORD, "whatsapp": WHATSAPP,
     "skills": SKILLS, "email": EMAIL, "vault": VAULT, "browser": BROWSER, "plan": PLAN,
     "mind": MIND, "models": MODELS, "routines": ROUTINES, "bugreport": BUGREPORT,
-    "video": VIDEO,
+    "video": VIDEO, "play": PLAY,
     "settings": SETTINGS,
 }
 
