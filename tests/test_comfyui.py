@@ -1357,7 +1357,8 @@ async def test_a_shipped_preset_is_edited_and_reset_to_shipped(app):
         r = await c.put("/api/generation-presets/krea2-turbo/workflow",
                         json={"workflow": json.dumps({"2": {"class_type": "X", "inputs": {
                             "brief": "{{prompt}}", "seed": "{{seed}}", "width": "{{width:1}}",
-                            "height": "{{height:1}}"}}})})
+                            "height": "{{height:1}}"}},
+                            "9": {"class_type": "SaveImage", "inputs": {}}})})
         assert r.status_code == 400
         assert "catalog.lora_after: the workflow has no node 3." in r.json()["error"]["message"]
         assert presets.of("images")["krea2-turbo"].label == "Krea fast", "nothing half-saved"
@@ -1368,6 +1369,81 @@ async def test_a_shipped_preset_is_edited_and_reset_to_shipped(app):
         assert presets.of("images")["krea2-turbo"].default("mode") == "direct"
         r = await c.delete("/api/generation-presets/krea2-turbo")
         assert r.status_code == 400, "a shipped preset is reset, never deleted"
+
+
+async def test_a_workflow_without_a_save_node_is_refused_and_saves_nothing(app):
+    wf = {k: json.loads(json.dumps(v)) for k, v in UPLOAD.items() if k != "9"}
+    async with _web(app) as c:
+        r = await c.post("/api/generation-presets", json={
+            "kind": "images", "label": "No Save", "workflow": json.dumps(wf)})
+    assert r.status_code == 400
+    assert "The workflow has no output node, so its runs save nothing. Add a SaveImage node." in r.json()["error"]["message"]
+    assert _user_files() == []
+    assert "no-save" not in presets.of("images")
+
+
+async def test_a_workflow_replaced_without_a_save_node_keeps_the_preset_as_it_was(app):
+    async with _web(app) as c:
+        up = await c.post("/api/generation-presets", json={
+            "kind": "images", "label": "My Flux", "workflow": json.dumps(UPLOAD)})
+        assert up.status_code == 201, up.text
+        before = (await c.get("/api/generation-presets/my-flux/workflow")).json()
+        wf = {k: json.loads(json.dumps(v)) for k, v in UPLOAD.items() if k != "9"}
+        r = await c.put("/api/generation-presets/my-flux/workflow",
+                        json={"workflow": json.dumps(wf)})
+        assert r.status_code == 400
+        assert "The workflow has no output node, so its runs save nothing. Add a SaveImage node." in r.json()["error"]["message"]
+        assert (await c.get("/api/generation-presets/my-flux/workflow")).json() == before
+
+
+# of the classes the refusal names, the ones a shipped preset of the kind really
+# uses. music is left out: SaveAudio is a core ComfyUI node, and the shipped
+# preset ends in SaveAudioAdvanced.
+SUGGESTED_SHIPPED = ("images", "video")
+
+
+def test_every_shipped_preset_has_an_output_node():
+    for kind in presets.FOLDERS:
+        found, problems = presets.load(kind)
+        assert found and problems == []
+        for pid, p in found.items():
+            assert presets.has_output_node(p.workflow), kind + "/" + pid + " has no output node."
+        # where the list says so, the class the refusal names is the class_type of
+        # a node in some shipped workflow of that kind, compared by class name
+        if kind in SUGGESTED_SHIPPED:
+            folder = presets.CONFIG_DIR / presets.FOLDERS[kind]
+            classes = {node["class_type"] for f in folder.glob("*.json")
+                       for node in json.loads(f.read_text()).values()
+                       if isinstance(node, dict) and "class_type" in node}
+            assert presets.SUGGESTED[kind] in classes, kind
+
+
+async def test_a_music_workflow_without_an_output_node_is_named_by_a_class_that_exists(app):
+    wf = {"1": {"class_type": "KSampler", "inputs": {
+              "seed": "{{seed:1}}", "style": "{{style}}", "lyrics": "{{lyrics}}"}}}
+    async with _web(app) as c:
+        r = await c.post("/api/generation-presets", json={
+            "kind": "music", "label": "No Out", "workflow": json.dumps(wf)})
+    assert r.status_code == 400
+    # ComfyUI has no SaveMusic class: the hint must name a class that exists
+    assert "Add a SaveAudio node" in r.json()["error"]["message"]
+    assert "SaveMusic" not in r.json()["error"]["message"]
+    assert _user_files("music") == []
+    assert "no-out" not in presets.of("music")
+
+
+async def test_a_workflow_ending_in_save_latent_or_preview_any_is_still_refused(app):
+    """Both are output nodes to ComfyUI, but their ui keys (latents, text) are not
+    ones the app collects, so a run of such a workflow still saves nothing."""
+    for cls in ("SaveLatent", "PreviewAny"):
+        wf = {**{k: json.loads(json.dumps(v)) for k, v in UPLOAD.items() if k != "9"},
+              "9": {"class_type": cls, "inputs": {}}}
+        async with _web(app) as c:
+            r = await c.post("/api/generation-presets", json={
+                "kind": "images", "label": "Latent Only", "workflow": json.dumps(wf)})
+        assert r.status_code == 400, cls + " passed as an output node"
+        assert "The workflow has no output node" in r.json()["error"]["message"]
+        assert "latent-only" not in presets.of("images")
 
 
 async def test_a_batch_call_while_the_batches_are_down_is_an_error_result():

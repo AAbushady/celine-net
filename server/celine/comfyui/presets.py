@@ -633,6 +633,24 @@ NOUN = {"images": "image", "music": "music", "video": "video"}
 SIZED = ("images", "video")     # the kinds with a width, a height and their size rules
 EXPORT = ("In ComfyUI, save it with Workflow, Export (API), and upload that file.")
 
+# what marks a node as one whose result the app collects: ComfyUI's output nodes
+# (OUTPUT_NODE) are the Save* classes, the Preview* classes (they stream temp files)
+# and VHS_VideoCombine, the older custom node that saves video. A workflow without
+# one runs to its end and the app collects nothing (server._output_refs).
+OUTPUT_CLASSES = ("Save", "Preview", "VHS_VideoCombine")
+# two output nodes to ComfyUI that collect nothing: _output_refs reads a run's
+# images, video and audio, and SaveLatent answers under ui latents while
+# PreviewAny answers under ui text, so neither key is ever there.
+OUTPUT_EXCLUDED = ("SaveLatent", "PreviewAny")
+# the class a refusal names, per kind: one that exists (ComfyUI has no SaveMusic).
+SUGGESTED = {"images": "SaveImage", "music": "SaveAudio", "video": "SaveVideo"}
+
+def has_output_node(workflow: dict[str, Any]) -> bool:
+    """Whether the workflow has a node whose result the app can collect."""
+    return any(str(node.get("class_type", "")).startswith(OUTPUT_CLASSES)
+               and node.get("class_type") not in OUTPUT_EXCLUDED
+               for node in workflow.values() if isinstance(node, dict))
+
 
 def ph(name: str) -> str:
     return "{{" + name + "}}"
@@ -712,6 +730,9 @@ def placeholders(kind: str, wf: dict[str, Any]
             what = PARAMETERS[kind][name][1].lower()
             bad.append(f"{ph(name)} is missing: put it as the value of the input that "
                        f"takes the {what}.")
+    if not has_output_node(graph):
+        bad.append(f"The workflow has no output node, so its runs save nothing. "
+                   f"Add a {SUGGESTED[kind]} node.")
     for name in found:
         if name in NEEDS_DEFAULT and given.get(name) is None:
             bad.append(f"{ph(name)} needs its default, like {ph(name + ':1024')}."
