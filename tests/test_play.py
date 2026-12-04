@@ -58,6 +58,10 @@ class FakeGameHelper:
         self.allowlist: list[dict] = [
             {"game": "nethack", "modes": ["solo"], "description": "NetHack 3.6.6 in NLE"},
         ]
+        self.saves: list[dict] = [
+            {"save_id": "save01", "game": "nethack", "role": "Ranger", "seed": 1042,
+             "status": "active", "steps": 12, "turn": 9, "dlvl": 1, "hp": 14, "hpmax": 15},
+        ]
         self.sessions: list[dict] = [
             {"session_id": "sess01", "game": "nethack", "role": "Ranger", "seed": 1042,
              "status": "running", "step": 1, "turn": 2},
@@ -71,26 +75,31 @@ class FakeGameHelper:
         if (method, path) == ("GET", "/health"):
             return httpx.Response(200, json={"ok": True, "busy": False, "allowlist": ["nethack"]})
         if (method, path) == ("GET", "/games"):
-            return httpx.Response(200, json={"allowlist": self.allowlist, "sessions": self.sessions})
+            return httpx.Response(200, json={"allowlist": self.allowlist, "saves": self.saves,
+                                             "sessions": self.sessions})
         if (method, path) == ("POST", "/sessions"):
             body = json.loads(request.content)
             self.posted.append(body)
             if body.get("game") != "nethack":
                 return httpx.Response(400, json={"error": f"game {body.get('game')!r} is not in the allowlist."})
+            resumed = bool(body.get("save_id"))
+            save_id = body.get("save_id") or "sess01"
             return httpx.Response(201, json={
-                "session_id": "sess01",
+                "session_id": "sess02" if resumed else "sess01",
+                "save_id": save_id,
+                "resumed": resumed,
                 "status": "running",
                 "game": "nethack",
                 "role": body.get("role") or "Ranger",
                 "seed": body.get("seed") if body.get("seed") is not None else 1042,
                 "step": 0,
-                "turn": 1,
+                "turn": 9 if resumed else 1,
                 "steps_left": 200,
                 "minutes_left": 60,
                 "state_hash": "a1b2c3d4",
                 "viewer_url": "http://127.0.0.1:8793/view/sess01?token=tok1",
-                "save_snapshot": None,
-                "digest": OPENING_DIGEST,
+                "save_snapshot": "/saves/save01/snapshots/1" if resumed else None,
+                "digest": MOVED_DIGEST if resumed else OPENING_DIGEST,
             })
         if (method, path) == ("GET", "/sessions/sess01/state"):
             return httpx.Response(200, json={
@@ -195,6 +204,8 @@ async def test_games_start_state_act_veto_log_wait_and_stop(store, cfg):
     listed = await p.list_games(ctx)
     assert not listed.is_error
     assert "- nethack (modes: solo): NetHack 3.6.6 in NLE" in listed.content
+    assert "Resumable saves:" in listed.content
+    assert "#save01 nethack (Ranger, seed 1042): T:9, Dlvl:1, HP 14/15, 12 steps" in listed.content
     assert "#sess01 nethack (Ranger, seed 1042): running, step 1, T:2" in listed.content
 
     started = await p.start(ctx, "nethack", role="Ranger", seed=1042, max_steps=100)
@@ -204,6 +215,12 @@ async def test_games_start_state_act_veto_log_wait_and_stop(store, cfg):
     assert "Viewer: http://127.0.0.1:8793/view/sess01?token=tok1" in started.content
     assert "little dog called Pebble" in started.content
     assert h.posted[-1] == {"game": "nethack", "mode": "solo", "role": "Ranger", "seed": 1042, "max_steps": 100}
+
+    resumed = await p.start(ctx, "nethack", save_id="#save01")
+    assert not resumed.is_error
+    assert resumed.display == {"session": "sess02"}
+    assert resumed.content.startswith("Resumed save #save01 as session #sess02 (nethack, Ranger, seed 1042).")
+    assert h.posted[-1] == {"game": "nethack", "mode": "solo", "save_id": "save01"}
 
     st = await p.look(ctx, "#sess01")
     assert not st.is_error and "CHANGES: moved (+1,+0)" in st.content
@@ -244,6 +261,9 @@ async def test_bad_inputs_and_helper_errors_come_through_cleanly(store, cfg):
 
     bad_game = await p.start(ctx, "chess")
     assert bad_game.is_error and "not in the allowlist" in bad_game.content
+
+    bad_save = await p.start(ctx, "nethack", save_id="../bad")
+    assert bad_save.is_error and "save_id" in bad_save.content
 
     bad_id = await p.look(ctx, "../escape")
     assert bad_id.is_error and bad_id.content == "session_id is required."

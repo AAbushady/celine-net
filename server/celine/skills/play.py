@@ -73,6 +73,27 @@ def _format_session_line(s: dict[str, Any]) -> str:
     return f"{head}: {', '.join(tail)}"
 
 
+def _format_save_line(s: dict[str, Any]) -> str:
+    save_id = s.get("save_id") or "?"
+    game = s.get("game") or "game"
+    meta_parts: list[str] = []
+    if s.get("role"):
+        meta_parts.append(str(s["role"]))
+    if s.get("seed") is not None:
+        meta_parts.append(f"seed {s['seed']}")
+    head = f"#{save_id} {game}" + (f" ({', '.join(meta_parts)})" if meta_parts else "")
+    bits: list[str] = []
+    if s.get("turn") is not None:
+        bits.append(f"T:{s['turn']}")
+    if s.get("dlvl") is not None:
+        bits.append(f"Dlvl:{s['dlvl']}")
+    if s.get("hp") is not None and s.get("hpmax") is not None:
+        bits.append(f"HP {s['hp']}/{s['hpmax']}")
+    if s.get("steps") is not None:
+        bits.append(f"{s['steps']} steps")
+    return f"{head}: {', '.join(bits)}" if bits else head
+
+
 def _format_digest(data: dict[str, Any], *, header: str = "") -> str:
     parts: list[str] = []
     if header:
@@ -126,6 +147,7 @@ class Play:
         except HelperError as e:
             return ToolResult(content=str(e), is_error=True)
         allowlist = got.get("allowlist") or []
+        saves = got.get("saves") or []
         sessions = got.get("sessions") or []
         lines: list[str] = []
         if allowlist:
@@ -141,6 +163,12 @@ class Play:
                     lines.append(f"- {item}")
         else:
             lines.append("No games are enabled on the game helper.")
+        if saves:
+            lines.append("")
+            lines.append("Resumable saves:")
+            for sv in saves:
+                if isinstance(sv, dict):
+                    lines.append(f"- {_format_save_line(sv)}")
         if sessions:
             lines.append("")
             lines.append("Sessions:")
@@ -155,13 +183,20 @@ class Play:
         ctx: ToolContext,
         game: Annotated[str, "The game id from play__list_games, such as \"nethack\"."],
         role: Annotated[str | None, "Optional starting role or character class, such as \"Ranger\" or \"Valkyrie\"."] = None,
-        seed: Annotated[int | None, "Optional integer seed to replay a specific layout from turn 0."] = None,
+        seed: Annotated[int | None, "Optional integer seed to start a fresh run on a specific layout from turn 0."] = None,
+        save_id: Annotated[str | None, "Optional save id from play__list_games or play__stop to resume a saved run."] = None,
         mode: Annotated[str, "Session mode: \"solo\" (default) or \"coop\" when supported by the game."] = "solo",
         max_steps: Annotated[int | None, "Optional step cap for this session."] = None,
         max_minutes: Annotated[int | None, "Optional wall-clock minute cap for this session."] = None,
     ) -> ToolResult:
-        """Start a new game session inside an isolated container and return its session id and opening state."""
+        """Start a new game session or resume a saved run inside an isolated container and return its opening state."""
         body: dict[str, Any] = {"game": game.strip(), "mode": mode.strip() or "solo"}
+        if save_id is not None and save_id.strip():
+            cleaned_save = _clean_id(save_id)
+            if cleaned_save is None:
+                return ToolResult(content="save_id must contain only letters, digits, dots, hyphens or underscores.",
+                                  is_error=True)
+            body["save_id"] = cleaned_save
         if role is not None and role.strip():
             body["role"] = role.strip()
         if seed is not None:
@@ -175,12 +210,18 @@ class Play:
         except HelperError as e:
             return ToolResult(content=str(e), is_error=True)
         sid = str(got.get("session_id") or "")
+        got_save = str(got.get("save_id") or "")
         meta_parts = [str(got.get("game") or body["game"])]
         if got.get("role"):
             meta_parts.append(str(got["role"]))
         if got.get("seed") is not None:
             meta_parts.append(f"seed {got['seed']}")
-        head = f"Started session #{sid} ({', '.join(meta_parts)})."
+        if got.get("resumed") and got_save:
+            head = f"Resumed save #{got_save} as session #{sid} ({', '.join(meta_parts)})."
+        elif got_save and got_save != sid:
+            head = f"Started session #{sid} (save #{got_save}, {', '.join(meta_parts)})."
+        else:
+            head = f"Started session #{sid} ({', '.join(meta_parts)})."
         viewer = str(got.get("viewer_url") or "").strip()
         if viewer:
             head += f" Viewer: {viewer}"
