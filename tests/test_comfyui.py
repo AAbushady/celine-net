@@ -1357,7 +1357,8 @@ async def test_a_shipped_preset_is_edited_and_reset_to_shipped(app):
         r = await c.put("/api/generation-presets/krea2-turbo/workflow",
                         json={"workflow": json.dumps({"2": {"class_type": "X", "inputs": {
                             "brief": "{{prompt}}", "seed": "{{seed}}", "width": "{{width:1}}",
-                            "height": "{{height:1}}"}}})})
+                            "height": "{{height:1}}"}},
+                            "9": {"class_type": "SaveImage", "inputs": {}}})})
         assert r.status_code == 400
         assert "catalog.lora_after: the workflow has no node 3." in r.json()["error"]["message"]
         assert presets.of("images")["krea2-turbo"].label == "Krea fast", "nothing half-saved"

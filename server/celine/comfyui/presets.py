@@ -633,6 +633,18 @@ NOUN = {"images": "image", "music": "music", "video": "video"}
 SIZED = ("images", "video")     # the kinds with a width, a height and their size rules
 EXPORT = ("In ComfyUI, save it with Workflow, Export (API), and upload that file.")
 
+# what marks a node as one whose result the app collects: ComfyUI's own output nodes
+# (OUTPUT_NODE) are the Save* classes, the Preview* classes (they stream temp files)
+# and VHS_VideoCombine, the older custom node that saves video. A workflow without
+# one runs to its end and the app collects nothing (server._output_refs).
+SAVE_CLASSES = ("Save", "Preview", "VHS_VideoCombine")
+
+
+def has_save_node(workflow: dict[str, Any]) -> bool:
+    """Whether the workflow has a node whose result the app can collect."""
+    return any(str(node.get("class_type", "")).startswith(SAVE_CLASSES)
+               for node in workflow.values() if isinstance(node, dict))
+
 
 def ph(name: str) -> str:
     return "{{" + name + "}}"
@@ -712,6 +724,9 @@ def placeholders(kind: str, wf: dict[str, Any]
             what = PARAMETERS[kind][name][1].lower()
             bad.append(f"{ph(name)} is missing: put it as the value of the input that "
                        f"takes the {what}.")
+    if not has_save_node(graph):
+        bad.append(f"The workflow has no output node, so its runs save nothing. "
+                   f"Add a Save{NOUN[kind].capitalize()} node.")
     for name in found:
         if name in NEEDS_DEFAULT and given.get(name) is None:
             bad.append(f"{ph(name)} needs its default, like {ph(name + ':1024')}."
