@@ -1370,6 +1370,39 @@ async def test_a_shipped_preset_is_edited_and_reset_to_shipped(app):
         assert r.status_code == 400, "a shipped preset is reset, never deleted"
 
 
+async def test_a_workflow_without_a_save_node_is_refused_and_saves_nothing(app):
+    wf = {k: json.loads(json.dumps(v)) for k, v in UPLOAD.items() if k != "9"}
+    async with _web(app) as c:
+        r = await c.post("/api/generation-presets", json={
+            "kind": "images", "label": "No Save", "workflow": json.dumps(wf)})
+    assert r.status_code == 400
+    assert "The workflow has no output node, so its runs save nothing. Add a SaveImage node." in r.json()["error"]["message"]
+    assert _user_files() == []
+    assert "no-save" not in presets.of("images")
+
+
+async def test_a_workflow_replaced_without_a_save_node_keeps_the_preset_as_it_was(app):
+    async with _web(app) as c:
+        up = await c.post("/api/generation-presets", json={
+            "kind": "images", "label": "My Flux", "workflow": json.dumps(UPLOAD)})
+        assert up.status_code == 201, up.text
+        before = (await c.get("/api/generation-presets/my-flux/workflow")).json()
+        wf = {k: json.loads(json.dumps(v)) for k, v in UPLOAD.items() if k != "9"}
+        r = await c.put("/api/generation-presets/my-flux/workflow",
+                        json={"workflow": json.dumps(wf)})
+        assert r.status_code == 400
+        assert "The workflow has no output node, so its runs save nothing. Add a SaveImage node." in r.json()["error"]["message"]
+        assert (await c.get("/api/generation-presets/my-flux/workflow")).json() == before
+
+
+def test_every_shipped_preset_has_a_save_node():
+    for kind in presets.FOLDERS:
+        found, problems = presets.load(kind)
+        assert found and problems == []
+        for pid, p in found.items():
+            assert presets.has_save_node(p.workflow), kind + "/" + pid + " has no save node."
+
+
 async def test_a_batch_call_while_the_batches_are_down_is_an_error_result():
     from types import SimpleNamespace as NS
 
