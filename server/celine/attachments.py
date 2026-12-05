@@ -795,7 +795,7 @@ async def agent_file(store, ref: str, cid: str, cfg) -> dict | str:
     ref = ref.strip()
     by_id = re.fullmatch(r"[0-9a-fA-F]{4,32}", ref) is not None
     ref = ref.lower() if by_id else ref
-    cols = f"SELECT a.id, a.filename, a.kind, a.life, a.life_at, m.role, m.conversation_id {HELD}"
+    cols = f"SELECT a.id, a.filename, a.kind, a.life, a.life_at, m.role, m.author, m.conversation_id {HELD}"
 
     def fn(c: sqlite3.Connection) -> list[dict]:
         if by_id:

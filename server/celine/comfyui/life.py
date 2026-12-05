@@ -449,7 +449,8 @@ async def _with_origin(store, sent: dict, ref: str) -> dict | str:
     row = await get(store, sent["id"])
     if row is None:
         return f"The file {ref} is gone."
-    return {**row, "origin": "" if sent["role"] == "assistant" else f"upload:{row['filename']}"}
+    by_user = sent["role"] == "user" and sent.get("author") == "user"
+    return {**row, "origin": f"upload:{row['filename']}" if by_user else ""}
 
 
 def _frames(c: sqlite3.Connection, batch_id: str, aid: str) -> list[str]:
