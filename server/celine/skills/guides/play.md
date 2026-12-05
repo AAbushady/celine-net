@@ -8,25 +8,56 @@ returns a compact text digest of the board after every turn.
 
 ## Tools
 
-1. `play__list_games`: lists the games enabled on the helper, your resumable saves, and any open or
-   recent sessions.
-2. `play__start(game, role?, seed?, save_id?, mode?, max_steps?, max_minutes?)`: starts a new
-   session or resumes a saved run when `save_id` is given, and returns its session id and opening
-   digest. If the helper gives a viewer link, you can share it with {{username}} so they can watch
-   read-only; it is a loopback address, so it opens only on the PC the helper runs on.
-3. `play__look(session_id)`: returns the current board digest with a fresh local map.
-4. `play__act(session_id, action, reason?)`: takes one turn and returns the updated digest.
+1. `play__list_games`: lists the games enabled on the helper, available ROMs for `retro`, your
+   resumable saves, and any open or recent sessions.
+2. `play__start(game, rom?, source?, role?, seed?, save_id?, mode?, max_steps?, max_minutes?)`:
+   starts a new session or resumes a saved run when `save_id` is given, and returns its session id
+   and opening digest (and screen image for visual games). If the helper gives a viewer link or P1
+   Co-op page link, you can share it with {{username}}; both are loopback addresses, so they open
+   only on the PC the helper runs on.
+3. `play__look(session_id)`: returns the current board digest with a fresh local map or frame.
+4. `play__act(session_id, action, reason?)`: takes one turn and returns the updated digest (and
+   updated screen image for visual games).
 5. `play__wait(session_id, timeout_s=30)`: long-polls for a state change (up to 150 seconds). Use
-   this in co-op when `mode: waiting_for_partner` or whenever you are waiting for another player's
-   turn to land.
+   this in co-op when `mode: waiting_for_partner` or when waiting for Player 1 to move or send a
+   callout.
 6. `play__read_log(session_id, since=0, limit=40)`: reads the recent turn history of the session
    from turn `since` onward.
 7. `play__stop(session_id, reason?)`: closes the session and returns its final summary.
 
+## Retro emulator games (`game="retro"`)
+
+- Pass `rom` as either a ROM name listed by `play__list_games` or the short attachment id of a ROM
+  file (`.gb`, `.gbc`, `.gba`, `.nes`, `.sfc`, `.smc`) from the conversation.
+- Library ROMs from `play__list_games` and ROMs {{username}} attaches directly start right away.
+  When you bring a ROM of your own (fetched or built yourself), pass `source` (an address or
+  sentence saying where it came from); {{username}} sees an approval card with the file name,
+  system, internal header title, size, sha256, and source before anything is sent to the helper.
+- In `mode="solo"`, the emulator pauses between your calls so thinking costs zero frames.
+- In `mode="coop"`, you play on Port 2 while {{username}} plays Port 1 on the loopback P1 Co-op
+  page (Speed Dial at `Step`, `0.25x`, `0.5x`, or `1.0x`, keyboard or USB gamepad, `Wake P2` button,
+  and callouts). Call `stance:...` before `play__wait` so your Port 2 controller runs lockstep at
+  60 Hz during live play and wakes `play__wait` when your trigger fires, a callout arrives, or
+  {{username}} clicks `Wake P2`.
+- Retro actions:
+  - Direct inputs: `press:<btn>`, `hold:<btn>:<frames>`, `combo:<b1+b2>:<frames>`, `seq:<b1,b2>`,
+    and `wait:<frames>` (buttons: `a`, `b`, `x`, `y`, `l`, `r`, `up`, `down`, `left`, `right`,
+    `start`, `select`).
+  - Interruptible 60 Hz pace actions: `hold_until:<btn>:<max_f>[:<trig>]`,
+    `mash:<btn>:<max_f>[:<period>][:<trig>]`, `watch:<max_f>[:<trig>]`, and co-op
+    `stance:<idle|hold:<btn>[:<trig>]|mash:<btn>[:<period>][:<trig>]>`. Triggers can combine
+    `change[:pct]`, `still[:frames]`, `ram:<name><op><val>`, and `ram_change:<name>` with `|`
+    (when a `.ram.json` profile is paired with the ROM, live values appear on the `RAM:` line).
+- Native emulator save states persist under `save_id` after every turn and on stop, and resume with
+  `play__start(game="retro", save_id="...")`.
+
 ## Reading the digest
 
+- `YOU:` includes `Dlvl:` and absolute `Pos:(x,y)`. `MAP` prints its center and top-left `origin (x0,y0)`,
+  `ENTITIES` prints both relative `(dx,dy)` and absolute `abs(x,y)` coordinates, and `STAIRS` lists
+  staircases you have already seen on the current level.
 - `T:<turn> (+delta)`: the real game clock. If `(+0)` appears after an action, no in-game turn
-  elapsed (for example, bumping a wall, hitting a prompt, or a VETO).
+  elapsed (for example, bumping a wall, hitting a prompt, `state`, or a VETO).
 - `STATUS:`: active conditions such as `hallu`, `blind`, `conf`, `stun`, or `foodpois`.
 - `PASS:`: passability of the 8 adjacent directions (`N`, `NE`, `E`, `SE`, `S`, `SW`, `W`, `NW`),
   separating `open`, `wall`, `door`, `pet`, `ally`, `hostile`, `water`, `trap`, and `unknown`.
@@ -34,7 +65,7 @@ returns a compact text digest of the board after every turn.
   - `board`: normal actions (`move:<dir>`, `attack:<dir>`, `fire:<dir>`, `open:<dir>`, `close:<dir>`,
     `kick:<dir>`, `pickup`, `eat:<slot>`, `quaff:<slot>`, `wield:<slot>`, `wear:<slot>`,
     `read:<slot>`, `drop:<slot>`, `throw:<slot>:<dir>`, `zap:<slot>:<dir>`, `down`, `up`,
-    `search`, `wait`).
+    `search`, `wait`, `state`).
   - `more`: send `more` to clear a `--More--` pause.
   - `prompt` or `menu`: read `MSG:` carefully and send `reply:<key>` (such as `reply:y`, `reply:n`,
     `reply:esc`, or an item slot).
@@ -50,10 +81,11 @@ returns a compact text digest of the board after every turn.
   after a game engine upgrade), the helper refuses the resume cleanly and keeps the save untouched
   on disk. Passing `seed` without `save_id` starts a fresh run on the same layout from turn 0. A run
   that ends in `gameover` stays ended.
-- **Monster IDs are position-tracked best guesses.** Labels like `jackal#1` are assigned by tracking
-  positions between turns. If two monsters of the same species cross paths, their IDs can swap; if a
-  monster leaves view and returns later, it gets a fresh ID. Trust the `(dx,dy)` coordinates and
-  `PASS:` line over the number suffix.
+- **Pet IDs persist; wild monster IDs are position-tracked.** Tame pets keep their `pet#N` ID across
+  sight-loss and level changes. Wild monster labels like `jackal#1` are assigned by tracking
+  positions between turns; if two monsters of the same species cross paths their IDs can swap, and
+  a wild monster that leaves view and returns gets a fresh ID. Trust the `(dx,dy)` and `abs(x,y)`
+  coordinates and `PASS:` line over wild monster number suffixes.
 - **Pet protection and degraded VETO.** The helper refuses destructive actions (`attack`, `fire`,
   `throw`, `zap`, `kick`) that would hit a tame pet or allied player, including wand rebounds off
   walls. While you are hallucinating or blind (`STATUS: hallu` or `blind`), NetHack hides pet

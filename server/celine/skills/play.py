@@ -8,11 +8,16 @@ whose sha256 (play.hash) the helper checks."""
 from __future__ import annotations
 
 import re
+from collections.abc import AsyncIterator
+from pathlib import Path, PurePosixPath
 from typing import Annotated, Any
 from urllib.parse import urlsplit
 
+import anyio
 import httpx
 
+from .. import approvals as approvals_mod, attachments, vision
+from ..comfyui import life
 from ..settings import services as services_mod
 from . import ToolContext, ToolResult, described, guide, tool
 
@@ -20,9 +25,77 @@ SERVICE = "play"
 DEFAULT_READ = 20.0         # seconds for status, games, log and stop calls
 START_READ = 60.0           # seconds for starting a game container and reading turn 0
 ACT_READ = 35.0             # seconds for taking one turn (above the helper's own runner cap)
+UPLOAD_READ = 120.0         # seconds for streaming a ROM attachment to the helper
 WAIT_MAX = 150              # longest wait the helper takes (seconds)
 WAIT_READ_PAD = 20.0        # HTTP read headroom above timeout_s on wait
+ROM_MAX = 64 << 20          # largest ROM upload accepted (64 MiB)
+ROM_SYSTEMS: dict[str, str] = {
+    ".gb": "GB",
+    ".gbc": "GBC",
+    ".gba": "GBA",
+    ".nes": "NES",
+    ".sfc": "SNES",
+    ".smc": "SNES",
+}
+ROM_EXTS = frozenset(ROM_SYSTEMS)
 SESSION_ID = re.compile(r"[A-Za-z0-9._-]+")
+SHORT_ID = re.compile(r"[0-9a-f]{4,32}")
+
+
+def _clean_ascii_title(raw: bytes) -> str | None:
+    head = raw.split(b"\x00", 1)[0]
+    chars = [chr(b) for b in head if 32 <= b < 127]
+    text = "".join(chars).strip()
+    return text if len(text) >= 2 else None
+
+
+def rom_header_title(ext: str, path: Path) -> str | None:
+    """Read the internal ROM title where the system has one (GB/GBC 0x134, GBA 0xA0, SNES internal header;
+    NES has none)."""
+    ext = ext.lower()
+    if ext == ".nes":
+        return None
+    try:
+        size = path.stat().st_size
+        with path.open("rb") as fh:
+            if ext in (".gb", ".gbc"):
+                if size < 0x144:
+                    return None
+                fh.seek(0x134)
+                raw = fh.read(16)
+                if len(raw) < 16:
+                    return None
+                return _clean_ascii_title(raw[:15] if raw[15] in (0x80, 0xC0) else raw[:16])
+            if ext == ".gba":
+                if size < 0xAC:
+                    return None
+                fh.seek(0xA0)
+                raw = fh.read(12)
+                return _clean_ascii_title(raw) if len(raw) == 12 else None
+            if ext in (".sfc", ".smc"):
+                base = 512 if size % 1024 == 512 else 0
+                fallback: str | None = None
+                for rel in (0x7FC0, 0xFFC0, 0x40FFC0):
+                    off = base + rel
+                    if off + 32 > size:
+                        continue
+                    fh.seek(off)
+                    chunk = fh.read(32)
+                    if len(chunk) < 32:
+                        continue
+                    title = _clean_ascii_title(chunk[:21])
+                    if not title:
+                        continue
+                    comp = int.from_bytes(chunk[28:30], "little")
+                    chk = int.from_bytes(chunk[30:32], "little")
+                    if (comp ^ chk) == 0xFFFF:
+                        return title
+                    if fallback is None:
+                        fallback = title
+                return fallback
+    except OSError:
+        return None
+    return None
 
 
 def address(cfg: Any) -> str:
@@ -121,11 +194,13 @@ class Play:
         self.transport = transport      # tests: a fake helper
 
     async def _call(self, method: str, path: str, *, json: dict[str, Any] | None = None,
-                    params: dict[str, Any] | None = None, read: float = DEFAULT_READ) -> dict[str, Any]:
+                    params: dict[str, Any] | None = None, read: float = DEFAULT_READ,
+                    content: Any = None, headers: dict[str, str] | None = None) -> dict[str, Any]:
         at = address(self.cfg)
         try:
             async with services_mod.client(self.cfg, SERVICE, read, transport=self.transport) as client:
-                r = await client.request(method, at + path, json=json, params=params)
+                r = await client.request(method, at + path, json=json, params=params, content=content,
+                                         headers=headers)
         except httpx.HTTPError as e:
             raise HelperError(unanswered(at, method, path, e, self.cfg.user), silent=True) from e
         if r.status_code in (401, 403):
@@ -139,6 +214,107 @@ class Play:
             raise HelperError(str(err) if err else f"The game helper answered with error {r.status_code}.")
         return data if isinstance(data, dict) else {}
 
+    async def _frame_stream(self, sid: str) -> AsyncIterator[bytes]:
+        at = address(self.cfg)
+        async with services_mod.client(self.cfg, SERVICE, 30.0, transport=self.transport) as client:
+            async with client.stream("GET", f"{at}/sessions/{sid}/frame.png") as r:
+                if r.status_code != 200:
+                    raise HelperError(f"Frame for session #{sid} is not available.")
+                async for chunk in r.aiter_bytes():
+                    yield chunk
+
+    async def _with_frame(
+        self,
+        ctx: ToolContext,
+        sid: str,
+        got: dict[str, Any],
+        text: str,
+        *,
+        display: dict[str, Any] | None = None,
+    ) -> ToolResult:
+        if not got.get("has_frame") or not sid or ctx.store is None:
+            return ToolResult(content=text, display=display)
+        turn = got.get("turn", 0)
+        name = f"play-{sid}-{turn}.png"
+        try:
+            row = await attachments.save_stream(
+                self.cfg, ctx.store, self._frame_stream(sid), name, "image/png",
+                tool_call_id=ctx.tool_call_id, in_message=False,
+                limit=int(self.cfg.r("max_attachment_bytes")),
+            )
+        except (HelperError, httpx.HTTPError) as e:
+            return ToolResult(content=f"{text}\nFrame unavailable ({e}).", display=display)
+        sees = await attachments.turn_sees_images(self.cfg, ctx)
+        if sees:
+            return ToolResult(content=text, images=[row["id"]], display=display)
+        data = attachments.blob_path(self.cfg, row["sha256"]).read_bytes()
+        llm = getattr(getattr(self, "app", None), "llm", None)
+        said = await vision.describe(llm, data, ctx.conversation_id, ctx.turn_id, None)
+        return ToolResult(content=f"{text}\nScreen: {said}", display=display)
+
+    async def _upload_rom_attachment(self, ctx: ToolContext, ref: str, source: str | None) -> str:
+        """Resolve a short attachment id, ask for approval when the agent brought it (user-attached ROMs need
+        no card), and stream it to PUT /roms/<sha256> on the helper."""
+        row = await life.own(self.cfg, ctx.store, ref, ctx.conversation_id)
+        if isinstance(row, str):
+            raise HelperError(row)
+        path = attachments.blob_path(self.cfg, row["sha256"])
+        if not path.is_file():
+            raise HelperError(f"{row['filename']} is no longer on disk.")
+        ext = PurePosixPath(row["filename"]).suffix.lower()
+        if ext not in ROM_EXTS:
+            allowed = ", ".join(sorted(ROM_EXTS))
+            raise HelperError(f"{row['filename']} is not a supported ROM ({allowed}).")
+        size = int(row["bytes"])
+        if size <= 0 or size > ROM_MAX:
+            raise HelperError(f"{row['filename']} is {attachments.size(size)}; ROM uploads are capped at "
+                              f"{attachments.size(ROM_MAX)}.")
+
+        # User-attached ROMs (origin starts with "upload:") need no approval card; ROMs the agent brought do.
+        origin = str(row.get("origin") or "")
+        if not origin.startswith("upload:"):
+            src = (source or "").strip()
+            if not src:
+                raise HelperError(
+                    "Pass source (an address or sentence saying where you got this ROM) when bringing a ROM of your own."
+                )
+            approvals = getattr(getattr(self, "app", None), "approvals", None)
+            if approvals is None:
+                raise HelperError(f"{self.cfg.user} cannot be asked right now; nothing was sent to the game helper.")
+            facts: list[approvals_mod.Fact] = [
+                ("File", str(row["filename"])),
+                ("System", ROM_SYSTEMS[ext]),
+            ]
+            title = rom_header_title(ext, path)
+            if title:
+                facts.append(("Title", title))
+            facts.append(("Size", attachments.size(size)))
+            facts.append(("SHA-256", str(row["sha256"])))
+            if src.startswith("https://") and " " not in src:
+                facts.append(("Source", src, src))
+            else:
+                facts.append(("Source", src))
+            no = await approvals.ask(
+                "rom", ctx.conversation_id, f"play the ROM {row['filename']}",
+                facts=facts, call=ctx.tool_call_id or None,
+            )
+            if no is not None:
+                raise HelperError(no)
+
+        async def chunks() -> AsyncIterator[bytes]:
+            async with await anyio.open_file(path, "rb") as f:
+                while chunk := await f.read(1 << 20):
+                    yield chunk
+
+        uploaded = await self._call(
+            "PUT", f"/roms/{row['sha256']}",
+            params={"ext": ext.lstrip("."), "name": row["filename"]},
+            content=chunks(),
+            headers={"Content-Length": str(path.stat().st_size)},
+            read=UPLOAD_READ,
+        )
+        return str(uploaded.get("rom") or f"sha256:{row['sha256']}")
+
     @tool(read_only=True)
     async def list_games(self, ctx: ToolContext) -> ToolResult:
         """List the games available on the game helper and any open or recent sessions."""
@@ -147,6 +323,7 @@ class Play:
         except HelperError as e:
             return ToolResult(content=str(e), is_error=True)
         allowlist = got.get("allowlist") or []
+        roms = got.get("roms") or []
         saves = got.get("saves") or []
         sessions = got.get("sessions") or []
         lines: list[str] = []
@@ -163,6 +340,15 @@ class Play:
                     lines.append(f"- {item}")
         else:
             lines.append("No games are enabled on the game helper.")
+        if roms:
+            lines.append("")
+            lines.append("Available ROMs:")
+            for r in roms:
+                if isinstance(r, dict):
+                    rname = r.get("rom") or "?"
+                    sys_name = r.get("system") or "ROM"
+                    src = r.get("source") or "dropin"
+                    lines.append(f"- {rname} ({sys_name}, {src})")
         if saves:
             lines.append("")
             lines.append("Resumable saves:")
@@ -181,7 +367,12 @@ class Play:
     async def start(
         self,
         ctx: ToolContext,
-        game: Annotated[str, "The game id from play__list_games, such as \"nethack\"."],
+        game: Annotated[str, "The game id from play__list_games, such as \"nethack\" or \"retro\"."],
+        rom: Annotated[str | None, "For game \"retro\": a ROM name from play__list_games, or the short id of a ROM "
+                                   "attachment (.gb, .gbc, .gba, .nes, .sfc, .smc) in this conversation."] = None,
+        source: Annotated[str | None, "Where you got the ROM (an https link or short sentence). Required when "
+                                      "bringing a ROM of your own for approval; omit for library ROMs or ROMs "
+                                      "{{username}} attached."] = None,
         role: Annotated[str | None, "Optional starting role or character class, such as \"Ranger\" or \"Valkyrie\"."] = None,
         seed: Annotated[int | None, "Optional integer seed to start a fresh run on a specific layout from turn 0."] = None,
         save_id: Annotated[str | None, "Optional save id from play__list_games or play__stop to resume a saved run."] = None,
@@ -190,13 +381,25 @@ class Play:
         max_minutes: Annotated[int | None, "Optional wall-clock minute cap for this session."] = None,
     ) -> ToolResult:
         """Start a new game session or resume a saved run inside an isolated container and return its opening state."""
-        body: dict[str, Any] = {"game": game.strip(), "mode": mode.strip() or "solo"}
+        game_id = game.strip()
+        body: dict[str, Any] = {"game": game_id, "mode": mode.strip() or "solo"}
         if save_id is not None and save_id.strip():
             cleaned_save = _clean_id(save_id)
             if cleaned_save is None:
                 return ToolResult(content="save_id must contain only letters, digits, dots, hyphens or underscores.",
                                   is_error=True)
             body["save_id"] = cleaned_save
+        if (rom is not None and rom.strip()) or (source is not None and source.strip()):
+            if game_id.lower() != "retro":
+                return ToolResult(content="rom and source are only for game \"retro\".", is_error=True)
+        if rom is not None and rom.strip():
+            rom_ref = rom.strip()
+            if SHORT_ID.fullmatch(rom_ref.lower()) and ctx.store is not None:
+                try:
+                    rom_ref = await self._upload_rom_attachment(ctx, rom_ref, source)
+                except HelperError as e:
+                    return ToolResult(content=str(e), is_error=True)
+            body["rom"] = rom_ref
         if role is not None and role.strip():
             body["role"] = role.strip()
         if seed is not None:
@@ -214,7 +417,7 @@ class Play:
         meta_parts = [str(got.get("game") or body["game"])]
         if got.get("role"):
             meta_parts.append(str(got["role"]))
-        if got.get("seed") is not None:
+        if got.get("seed") is not None and body["game"] != "retro":
             meta_parts.append(f"seed {got['seed']}")
         if got.get("resumed") and got_save:
             head = f"Resumed save #{got_save} as session #{sid} ({', '.join(meta_parts)})."
@@ -225,7 +428,11 @@ class Play:
         viewer = str(got.get("viewer_url") or "").strip()
         if viewer:
             head += f" Viewer: {viewer}"
-        return ToolResult(content=_format_digest(got, header=head), display={"session": sid} if sid else None)
+        coop_url = str(got.get("coop_url") or "").strip()
+        if coop_url:
+            head += f" P1 Co-op page: {coop_url}"
+        return await self._with_frame(ctx, sid, got, _format_digest(got, header=head),
+                                      display={"session": sid} if sid else None)
 
     @tool(read_only=True)
     async def look(
@@ -233,7 +440,7 @@ class Play:
         ctx: ToolContext,
         session_id: Annotated[str, "The session id from play__start or play__list_games."],
     ) -> ToolResult:
-        """Read the current state of a session, including a fresh local map."""
+        """Read the current state of a session, including a fresh local map or frame."""
         sid = _clean_id(session_id)
         if sid is None:
             return ToolResult(content="session_id is required.", is_error=True)
@@ -241,15 +448,18 @@ class Play:
             got = await self._call("GET", f"/sessions/{sid}/state")
         except HelperError as e:
             return ToolResult(content=str(e), is_error=True)
-        return ToolResult(content=_format_digest(got))
+        return await self._with_frame(ctx, sid, got, _format_digest(got))
 
     @tool(read_only=False, destructive=False, open_world=True)
     async def act(
         self,
         ctx: ToolContext,
         session_id: Annotated[str, "The session id from play__start or play__list_games."],
-        action: Annotated[str, "The action to take, such as \"move:e\", \"attack:nw\", \"fire:s\", \"open:n\", "
-                               "\"pickup\", \"eat:f\", \"wield:a\", \"wait\", \"more\", or \"reply:y\"."],
+        action: Annotated[str, "The action to take (NetHack: \"move:e\", \"attack:nw\", \"fire:s\", \"open:n\", "
+                               "\"pickup\", \"eat:f\", \"wield:a\", \"wait\", \"state\", \"more\", \"reply:y\"; "
+                               "Retro: \"press:a\", \"hold:right:30\", \"combo:b+right:20\", \"seq:down,a\", "
+                               "\"wait:30\", \"hold_until:right:180:change:4\", \"mash:a:60:6\", "
+                               "\"watch:120:change:3\", \"stance:mash:a:6:change:3\", \"stance:idle\")."],
         reason: Annotated[str | None, "Optional short note recorded in the session log for why you chose this action."] = None,
     ) -> ToolResult:
         """Take one action in a running game session and return the resulting state (or a safety VETO if refused)."""
@@ -266,7 +476,7 @@ class Play:
             got = await self._call("POST", f"/sessions/{sid}/act", json=body, read=ACT_READ)
         except HelperError as e:
             return ToolResult(content=str(e), is_error=True)
-        return ToolResult(content=_format_digest(got))
+        return await self._with_frame(ctx, sid, got, _format_digest(got))
 
     @tool(read_only=True, timeout=WAIT_MAX + 30)
     async def wait(
@@ -289,7 +499,7 @@ class Play:
         if not got.get("changed"):
             note = str(got.get("note") or "No state change before timeout.").strip()
             return ToolResult(content=note)
-        return ToolResult(content=_format_digest(got))
+        return await self._with_frame(ctx, sid, got, _format_digest(got))
 
     @tool(read_only=True)
     async def read_log(

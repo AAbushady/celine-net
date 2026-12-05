@@ -5,15 +5,21 @@ from __future__ import annotations
 
 import json
 
+from types import SimpleNamespace
+
 import httpx
 import pytest
 
-from celine import keys
+from celine import attachments, keys
 from celine.boot import load
+from celine.conversations import store as conversations, tree, view
+from celine.core.services import Services
+from celine.intercom import Intercom
+from celine.intercom.skill import IntercomSkill
 from celine.settings import services as services_mod
 from celine.skills import ToolContext
 from celine.skills import play as play_mod
-from celine.skills.play import Play
+from celine.skills.play import Play, rom_header_title
 
 pytestmark = pytest.mark.anyio
 
@@ -57,7 +63,12 @@ class FakeGameHelper:
         self.wait_changed = False
         self.allowlist: list[dict] = [
             {"game": "nethack", "modes": ["solo"], "description": "NetHack 3.6.6 in NLE"},
+            {"game": "retro", "modes": ["solo", "coop"], "description": "Libretro consoles"},
         ]
+        self.roms: list[dict] = [
+            {"rom": "demo-quest.gb", "system": "GB", "source": "dropin", "bytes": 32768},
+        ]
+        self.uploads: list[dict] = []
         self.saves: list[dict] = [
             {"save_id": "save01", "game": "nethack", "role": "Ranger", "seed": 1042,
              "status": "active", "steps": 12, "turn": 9, "dlvl": 1, "hp": 14, "hpmax": 15},
@@ -73,13 +84,41 @@ class FakeGameHelper:
         assert request.headers["authorization"].startswith("Bearer ")
 
         if (method, path) == ("GET", "/health"):
-            return httpx.Response(200, json={"ok": True, "busy": False, "allowlist": ["nethack"]})
+            return httpx.Response(200, json={"ok": True, "busy": False, "allowlist": ["nethack", "retro"]})
         if (method, path) == ("GET", "/games"):
-            return httpx.Response(200, json={"allowlist": self.allowlist, "saves": self.saves,
-                                             "sessions": self.sessions})
+            return httpx.Response(200, json={"allowlist": self.allowlist, "roms": self.roms,
+                                             "saves": self.saves, "sessions": self.sessions})
+        if method == "PUT" and path.startswith("/roms/"):
+            sha = path.rsplit("/", 1)[1]
+            data = request.read()
+            ext = request.url.params.get("ext") or "gb"
+            name = request.url.params.get("name") or "rom.gb"
+            self.uploads.append({"sha": sha, "ext": ext, "name": name, "data": data})
+            return httpx.Response(201, json={"rom": f"upload:{sha[:12]}-{name}", "sha256": sha, "system": ext.upper()})
+        if (method, path) == ("GET", "/sessions/retro01/frame.png"):
+            return httpx.Response(200, content=b"\x89PNG retro frame", headers={"content-type": "image/png"})
         if (method, path) == ("POST", "/sessions"):
             body = json.loads(request.content)
             self.posted.append(body)
+            if body.get("game") == "retro":
+                coop = body.get("mode") == "coop"
+                return httpx.Response(201, json={
+                    "session_id": "retro01",
+                    "save_id": body.get("save_id") or "retro01",
+                    "resumed": bool(body.get("save_id")),
+                    "status": "running",
+                    "game": "retro",
+                    "rom": body.get("rom"),
+                    "system": "GBA",
+                    "role": f"GBA:{body.get('rom')}",
+                    "step": 0,
+                    "turn": 30,
+                    "state_hash": "11223344",
+                    "has_frame": True,
+                    "viewer_url": "http://127.0.0.1:8793/view/retro01?token=vtok",
+                    "coop_url": "http://127.0.0.1:8793/coop/retro01?token=ctok" if coop else None,
+                    "digest": "RETRO (GBA / mGBA) | step 0/200 | mode: coop | frame: 30 | hash: 11223344",
+                })
             if body.get("game") != "nethack":
                 return httpx.Response(400, json={"error": f"game {body.get('game')!r} is not in the allowlist."})
             resumed = bool(body.get("save_id"))
@@ -342,3 +381,199 @@ async def test_probe_states_and_play_key_generation(cfg, monkeypatch, tmp_path):
     _patch(lambda r: (_ for _ in ()).throw(httpx.ConnectError("refused", request=r)))
     got = await play_mod.probe(cfg, None)
     assert got["state"] == "missing" and "url" not in got
+
+
+def test_rom_header_title_reads_gb_gba_snes_and_skips_nes(tmp_path):
+    # GB / GBC title at 0x134 (with GBC flag 0x80 at 0x143)
+    gb = bytearray(0x200)
+    gb[0x134 : 0x134 + 11] = b"POCKET_DEMO"
+    gb[0x143] = 0x80
+    gb_p = tmp_path / "demo.gbc"
+    gb_p.write_bytes(gb)
+    assert rom_header_title(".gbc", gb_p) == "POCKET_DEMO"
+
+    # GBA title at 0xA0 (12 bytes)
+    gba = bytearray(0x100)
+    gba[0xA0 : 0xA0 + 10] = b"STAR_QUEST"
+    gba_p = tmp_path / "quest.gba"
+    gba_p.write_bytes(gba)
+    assert rom_header_title(".gba", gba_p) == "STAR_QUEST"
+
+    # SNES LoROM internal header with 512-byte copier header + valid complement/checksum
+    snes = bytearray(512 + 0x8000)
+    off = 512 + 0x7FC0
+    snes[off : off + 13] = b"HARBOR_KNIGHT"
+    snes[off + 28 : off + 30] = (0x1234).to_bytes(2, "little")
+    snes[off + 30 : off + 32] = (0x1234 ^ 0xFFFF).to_bytes(2, "little")
+    snes_p = tmp_path / "knight.smc"
+    snes_p.write_bytes(snes)
+    assert rom_header_title(".smc", snes_p) == "HARBOR_KNIGHT"
+
+    # NES has no internal title header
+    nes_p = tmp_path / "hopper.nes"
+    nes_p.write_bytes(b"NES\x1a" + b"\x00" * 64)
+    assert rom_header_title(".nes", nes_p) is None
+
+
+async def test_retro_rom_upload_approval_card_user_bypass_and_frame_attachment(store, cfg, monkeypatch):
+    # Build a synthetic GBA ROM with header title "POCKET_Q" at 0xA0
+    gba_bytes = bytearray(0x100)
+    gba_bytes[0xA0 : 0xA0 + 8] = b"POCKET_Q"
+
+    await store.write(lambda c: (
+        c.execute("INSERT INTO conversations(id, title, created_at, updated_at) VALUES('c1', 't', 'x', 'x')"),
+        c.execute("INSERT INTO messages(id, conversation_id, role, author, content, created_at) "
+                  "VALUES('m_user', 'c1', 'user', 'user', 'try this rom', 'x')"),
+        c.execute("INSERT INTO media_batches(id, kind, state, items, created_at) "
+                  "VALUES('b1', 'music', 'done', '[]', 'x')"),
+    ))
+    rom_row = await attachments.save_generated(
+        cfg, store, bytes(gba_bytes), "pocket-quest.gba", "application/octet-stream", None,
+        in_message=False, batch_id="b1",
+    )
+    bad_row = await attachments.save_generated(
+        cfg, store, b"MZ-NOT-A-ROM", "nope.exe", "application/octet-stream", None,
+        in_message=False, batch_id="b1",
+    )
+    # A ROM attached directly by the user on a user message (origin starts with "upload:")
+    user_gb = bytearray(0x200)
+    user_gb[0x134 : 0x134 + 8] = b"USER_ROM"
+    user_row = await attachments.save_generated(
+        cfg, store, bytes(user_gb), "user-game.gb", "application/octet-stream", None, in_message=True,
+    )
+    await store.write(lambda c: c.execute(
+        "UPDATE attachments SET message_id = 'm_user' WHERE id = ?", (user_row["id"],)))
+
+    saved_frames: list[tuple[str, str]] = []
+
+    async def sees(_cfg, _ctx):
+        return True
+
+    async def keep(_cfg, _store, chunks, name, media, **kw):
+        data = b"".join([c async for c in chunks])
+        assert data.startswith(b"\x89PNG") and media == "image/png" and kw["in_message"] is False
+        saved_frames.append((name, media))
+        return {"id": f"img{len(saved_frames)}", "sha256": "s"}
+
+    monkeypatch.setattr(attachments, "turn_sees_images", sees)
+    monkeypatch.setattr(attachments, "save_stream", keep)
+
+    asked: list[dict] = []
+    decision = {"reply": f"{cfg.user} denied it; nothing was done."}
+
+    class FakeApprovals:
+        async def ask(self, kind, conversation, action, *, facts=(), call=None, **_kw):
+            asked.append({"kind": kind, "conversation": conversation, "action": action, "facts": list(facts),
+                          "call": call})
+            return decision["reply"]
+
+    h = FakeGameHelper()
+    p = _play(cfg, h)
+    p.app = SimpleNamespace(approvals=FakeApprovals())
+    ctx = _ctx(store, cfg)
+
+    listed = await p.list_games(ctx)
+    assert "Available ROMs:" in listed.content
+    assert "- demo-quest.gb (GB, dropin)" in listed.content
+
+    # 1. Unsupported ROM extension refused locally before card or helper
+    refused = await p.start(ctx, "retro", rom=bad_row["id"][:8], source="https://example.org/nope")
+    assert refused.is_error and "not a supported ROM" in refused.content
+    assert asked == [] and h.uploads == []
+
+    # 2. Agent-brought ROM without source refused before card
+    no_src = await p.start(ctx, "retro", rom=rom_row["id"][:8])
+    assert no_src.is_error and "source" in no_src.content
+    assert asked == [] and h.uploads == []
+
+    # 3. Agent-brought ROM denied -> card had filename, system, title, size, sha256, source; nothing uploaded!
+    denied = await p.start(ctx, "retro", rom=rom_row["id"][:8], source="https://homebrew.example/pocket-quest")
+    assert denied.is_error and denied.content == f"{cfg.user} denied it; nothing was done."
+    assert len(asked) == 1 and h.uploads == []
+    card = asked[0]
+    assert card["kind"] == "rom" and card["action"] == "play the ROM pocket-quest.gba"
+    fact_map = {f[0]: f for f in card["facts"]}
+    assert fact_map["File"][1] == "pocket-quest.gba"
+    assert fact_map["System"][1] == "GBA"
+    assert fact_map["Title"][1] == "POCKET_Q"
+    assert fact_map["SHA-256"][1] == rom_row["sha256"]
+    assert fact_map["Source"] == ("Source", "https://homebrew.example/pocket-quest",
+                                  "https://homebrew.example/pocket-quest")
+
+    # 4. Agent-brought ROM approved -> streams to PUT /roms/<sha256>, starts co-op, attaches frame.png
+    decision["reply"] = None
+    started = await p.start(ctx, "retro", rom=rom_row["id"][:8],
+                            source="https://homebrew.example/pocket-quest", mode="coop")
+    assert not started.is_error
+    assert len(asked) == 2 and len(h.uploads) == 1
+    assert h.uploads[0]["ext"] == "gba" and h.uploads[0]["data"] == bytes(gba_bytes)
+    assert "P1 Co-op page: http://127.0.0.1:8793/coop/retro01?token=ctok" in started.content
+    assert started.images == ["img1"]
+    assert saved_frames == [("play-retro01-30.png", "image/png")]
+
+    # 5. User-attached ROM -> uploads directly with NO approval card!
+    user_started = await p.start(ctx, "retro", rom=user_row["id"][:8], mode="solo")
+    assert not user_started.is_error
+    assert len(asked) == 2, "user-attached ROM must not show an approval card"
+    assert len(h.uploads) == 2 and h.uploads[1]["ext"] == "gb"
+
+    # 6. rom or source with a non-retro game is refused before any approval card or upload
+    wrong_game = await p.start(ctx, "nethack", rom=rom_row["id"][:8], source="https://homebrew.example/pocket-quest")
+    assert wrong_game.is_error and "only for game \"retro\"" in wrong_game.content
+    assert len(asked) == 2 and len(h.uploads) == 2
+
+
+async def test_intercom_self_sent_rom_still_requires_approval_card(store, cfg):
+    """A ROM saved by an agent call and delivered back via intercom__send(to='me') lands on a
+    role='user' message with author='intercom' and must still ask for the approval card."""
+    cid = await conversations.create(store, "rom-test")
+    # Save a ROM on an agent tool call in this conversation
+    mid = await tree.start_assistant_message(store, cid, None, "turn1")
+    await store.write(lambda c: c.execute(
+        "INSERT INTO tool_calls(id, message_id, name, arguments, state) VALUES('tc1', ?, 'web__fetch', '{}', 'ok')",
+        (mid,),
+    ))
+    gb = bytearray(0x200)
+    gb[0x134 : 0x134 + 9] = b"SELF_SENT"
+    saved = await attachments.save_generated(
+        cfg, store, bytes(gb), "self-sent.gb", "application/octet-stream", "tc1",
+        in_message=False,
+    )
+
+    # Carry that ROM to "me" over intercom: draft_of copies it onto a role='user', author='intercom' message
+    intercom_skill = IntercomSkill(cfg)
+    intercom_skill.app = Services(intercom=Intercom(store))
+    ic_ctx = _ctx(store, cfg, cid=cid)
+    sent = await intercom_skill.send(ic_ctx, to="me", text="carrying my rom", attachments=[saved["id"][:8]])
+    assert not sent.is_error, sent.content
+
+    snap = await view.snapshot(store, cid)
+    delivered_msgs = [m for m in snap["messages"] if m["role"] == "user" and m.get("attachments")]
+    assert len(delivered_msgs) == 1
+    assert delivered_msgs[0]["author"] == "intercom"
+    copy_id = delivered_msgs[0]["attachments"][0]["id"]
+    assert copy_id != saved["id"]
+
+    # Attempting play__start on the delivered copy's id must NOT skip the approval card
+    asked: list[dict] = []
+
+    class DenyApprovals:
+        async def ask(self, kind, conversation, action, *, facts=(), call=None, **_kw):
+            asked.append({"kind": kind, "action": action, "facts": list(facts)})
+            return f"{cfg.user} denied it; nothing was done."
+
+    h = FakeGameHelper()
+    p = _play(cfg, h)
+    p.app = SimpleNamespace(approvals=DenyApprovals())
+    ctx = _ctx(store, cfg, cid=cid)
+
+    no_src = await p.start(ctx, "retro", rom=copy_id[:8])
+    assert no_src.is_error and "source" in no_src.content
+    assert asked == [] and h.uploads == []
+
+    denied = await p.start(ctx, "retro", rom=copy_id[:8], source="https://homebrew.example/self-sent")
+    assert denied.is_error and denied.content == f"{cfg.user} denied it; nothing was done."
+    assert len(asked) == 1 and asked[0]["kind"] == "rom"
+    assert h.uploads == []
+
+
