@@ -197,6 +197,34 @@ def test_text_a_command_only_writes_to_a_file_is_not_its_egress():
         assert egress(unwritten(command)), command
 
 
+# a script written and made runnable in one command: its shebang and its here-document's
+# end word are no shell running a file
+SCRIPT_LINES = [
+    "cat > ~/lib/pin.sh <<'SH'\n#!/bin/bash\n# Receipts are kept per day.\nset -e\nSH\n"
+    "chmod +x ~/lib/pin.sh && ln -sf ~/lib/pin.sh ~/bin/pin",
+    "cat > ~/lib/pin.sh <<'SH'\n#!/usr/bin/env bash\necho ok\nSH\ncat ~/lib/pin.sh",
+    "printf '%s\\n' '#!/bin/sh -e' 'echo ok' > a.sh && chmod +x a.sh",
+]
+SCRIPT_RUNS = ["bash /tmp/p6.sh", "sh -e ./run.sh", "zsh run.zsh",
+               "cat > a.sh <<'SH'\necho ok\nSH\nbash a.sh"]
+
+
+async def test_a_shebang_or_a_heredoc_end_is_no_shell_running_a_file(store):
+    """Bastet stopped a script written into the box with its shebang (#!/bin/bash then a
+    comment line) and its here-document's end word (SH, then cat on the next line) read
+    as a shell running a file, so the command reached the net and a line copied from a
+    note closed the gate (bug 157)."""
+    from celine.guard.trigger import egress
+    cfg = _cfg(gates={"sensitive": {"public": "closed"}})
+    for command in SCRIPT_LINES:
+        assert not egress(command), command
+        note = command + "\n# Sam lives at 12 Example Road"
+        assert await guard.closed(TURN, _shell(note), [], mode="on", store=store,
+                                  cfg=cfg) is None, command
+    for command in SCRIPT_RUNS:
+        assert egress(command), command
+
+
 # inline Python that only reads and writes files in the box
 PY_HOUSE = [
     "cp ~/lib/lint.py ~/lib/lint.py.bak && python3 - <<'PY'\np = '/home/x/lib/lint.py'\n"

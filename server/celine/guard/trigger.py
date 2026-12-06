@@ -39,12 +39,14 @@ EGRESS = re.compile(
     r"|\b(?:pip3?|pipx|uv\s+pip|npm|pnpm|yarn|cargo|gem|go)\s+(?:install|add|get|i)\b"
     r"[^\n;&|]*(?:https?://|git\+)"
     # an interpreter given its code inline or on stdin: node -e, perl -e, php -r, ruby -e
-    # (python -c and python3 - <<EOF: PYTHON); a raw socket; a shell running a script file
+    # (python -c and python3 - <<EOF: PYTHON); a raw socket; a shell running a script file,
+    # named on the shell's own line: a shebang (#!/bin/bash) or a here-document's end word
+    # (SH) at the end of its line runs nothing (bug 157)
     r"|(?<![\w.-])(?:node|nodejs)(?:\s+-[\w-]+)*?\s+(?:-e|--eval|-p|--print)(?![\w-])"
     r"|(?<![\w.-])(?:perl|ruby)(?:\s+-\w+)*?\s+-[a-z]*e(?![\w-])"
     r"|(?<![\w.-])php(?:\s+-\w+)*?\s+-r(?![\w-])"
     r"|\bopenssl\s+s_client\b|/dev/(?:tcp|udp)/"
-    r"|(?<![\w.-])(?:ba|da|z)?sh(?:\s+-(?![a-z]*c)[a-z]+)*\s+(?![-<>|;&])[^\s;&|<>]+",
+    r"|(?<![\w.-])(?:ba|da|z)?sh(?:[ \t]+-(?![a-z]*c)[a-z]+)*[ \t]+(?![-<>|;&#])[^\s;&|<>]+",
     re.I)
 # Python given its code inline or on stdin: python -c, python3 - <<EOF. It has egress
 # only with a word of PYTHON_NET in the command, what its code needs to reach the net or
