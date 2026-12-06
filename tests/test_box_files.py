@@ -500,3 +500,33 @@ def test_keep_takes_a_number_up_to_a_hundred(home):
                   content=b"a", headers={"Authorization": f"Bearer {KEY}"})
     assert r.status_code == 400 and r.json()["error"] == "keep is a number from 0 to 100."
     assert not (home / "a.txt").exists()
+
+async def test_a_list_of_paths_sent_as_one_string_still_exports_every_note(home, cfg, store):
+    """The call as it arrives on the wire. `path` takes a string or a list, and while its
+    schema named no type a model wrote the list as one string, so the call exported no
+    note and named one with a comma in its name. The test above it passes a real list in
+    Python, which is why it never saw this."""
+    from celine.core.bus import EventBus
+    from celine.core.cancel import Token
+    from celine.skills import Registry
+    from celine.skills.notebook import Notebook
+    from celine.turns.runner import run_turn
+    from jobs_fixtures import tool_texts, two_shot
+
+    nb = Notebook(cfg)
+    await nb.seed(store)
+    cid = await conversations.create(store)
+    ctx = ToolContext(conversation_id=cid, turn_id="t1", tool_call_id="c1", store=store,
+                      config=cfg, emit=None)
+    for name in ("review/a.md", "review/b.md"):
+        await nb.write(ctx, name, "its own lines", "counts")
+    registry = Registry()
+    registry.add(nb)
+    await user_says(store, cid, "go")
+    turn = await turns.claim(store, "w")
+    sent = json.dumps({"path": '["review/a.md", "review/b.md"]'})
+    await run_turn(turn, store, cfg, two_shot("notebook__export", sent), EventBus(),
+                   Token(turn["id"]), registry)
+    said = (await tool_texts(store, cid))[-1]
+    assert "review/a.md:" in said and "review/b.md:" in said, said
+    assert "its own lines" in (home / "notebook-export/review/b.md").read_text()
