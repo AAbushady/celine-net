@@ -6,9 +6,10 @@ when its run starts, each only when the prompt names it:
   ones it keeps for its chats left out;
 - {{on_mind}}: the notes whose `keys:` come up in its last thoughts and its last
   exchange with {{username}} (turns/loads.key_in), each with its summary;
-- {{tool_failures}}: per tool, the calls that failed that night: how many, and its most
-  frequent errors, each with the conversations it happened in by title and short id (a
-  digest instead of every transcript);
+- {{tool_failures}}: the calls that failed that night up to the run's start, under a line
+  that names that window and the totals, then per tool how many and its most frequent
+  errors, each with the conversations it happened in by title and short id (a digest
+  instead of every transcript);
 - {{night_runs}}: every run of that night, in order: its routine, time and state with
   why, and its note: when it was last written and how many lines it has, or that it is
   not in the notebook (what a review checks before it says a run left something);
@@ -61,7 +62,7 @@ async def extras(app, text: str, night: date,
         out["on_mind"] = await on_mind(app)
     if "{{tool_failures}}" in text:
         out["tool_failures"] = await store.read(
-            lambda c: tool_failures(c, night, zone(cfg)))
+            lambda c: tool_failures(c, night, zone(cfg), now))
     if "{{night_runs}}" in text:
         root = cfg.agent.notebook if getattr(cfg, "agent", None) else None
         out["night_runs"] = await store.read(lambda c: night_runs(c, cfg, night, root))
@@ -120,15 +121,26 @@ async def on_mind(app) -> str:
 
 # ---- tool_failures ---------------------------------------------------------------------
 
-def tool_failures(c: sqlite3.Connection, night: date, tz) -> str:
-    """The failed calls of `night` (12:00 the day before to 12:00 on its date): a line
-    per tool with how many of its calls that night failed, the most failures first, and
-    under it a line per error (its first
+def _moment(t: datetime, tz) -> str:
+    """"12:00 on Sat 5 Dec" in the app's zone."""
+    t = t.astimezone(tz)
+    return f"{t:%H:%M} on {t:%a} {t.day} {t:%b}"
+
+
+def tool_failures(c: sqlite3.Connection, night: date, tz,
+                  now: datetime | None = None) -> str:
+    """The failed calls of `night` (12:00 the day before to 12:00 on its date, or to `now`
+    when the night is not over: a run counts when it starts). First a line with that
+    window and the totals: failed calls of all calls, and the conversations they failed
+    in. A day listing counts midnight to midnight, so the window is said, never assumed
+    (bug 156). Then a line per tool with how many of its calls that night failed, the
+    most failures first, and under it a line per error (its first
     ERROR_CHARS, the most frequent ERRORS_SHOWN) with the conversations it happened in,
     each by title and its short id as past_conversations takes it; an archived conversation's
     count, a deleted one's do not. The error of a call that went on as a job is the job's
     result: the call's own is the line that said the job began."""
     lo = night_start(night, tz)
+    hi = lo + timedelta(days=1)
     rows = c.execute(
         "SELECT tc.name, coalesce(j.result, r.content) AS error, cv.id AS cid, "
         "coalesce(nullif(cv.title, ''), 'Untitled') AS title FROM tool_calls tc "
@@ -137,13 +149,13 @@ def tool_failures(c: sqlite3.Connection, night: date, tz) -> str:
         "LEFT JOIN messages r ON r.id = tc.result_message_id "
         "LEFT JOIN jobs j ON j.id = tc.job_id "
         "WHERE tc.state = 'error' AND tc.started_at >= ? AND tc.started_at < ? "
-        "AND cv.trashed_at IS NULL ORDER BY tc.started_at", (iso(lo), iso(lo + timedelta(days=1)))).fetchall()
+        "AND cv.trashed_at IS NULL ORDER BY tc.started_at", (iso(lo), iso(hi))).fetchall()
     # every call of the night per tool, failed or not: the count a failure rate is of
     calls = dict(c.execute(
         "SELECT tc.name, count(*) FROM tool_calls tc JOIN messages m ON m.id = tc.message_id "
         "JOIN conversations cv ON cv.id = m.conversation_id WHERE tc.started_at >= ? AND "
         "tc.started_at < ? AND cv.trashed_at IS NULL GROUP BY tc.name",
-        (iso(lo), iso(lo + timedelta(days=1)))).fetchall())
+        (iso(lo), iso(hi))).fetchall())
     # tool -> error -> [count, {conversation: its label}], in the order first seen
     tools: dict[str, dict[str, list]] = defaultdict(dict)
     for r in rows:
@@ -156,7 +168,13 @@ def tool_failures(c: sqlite3.Connection, night: date, tz) -> str:
 
     def count(errors: dict) -> int:
         return sum(n for n, _ in errors.values())
-    out = []
+    failed, made = len(rows), sum(calls.values())
+    where = len({r["cid"] for r in rows})
+    of = f"{failed:,} of {made:,} call{'' if made == 1 else 's'} failed"
+    window = (f"Counted at {_moment(now, tz)}: {of} since {_moment(lo, tz)}"
+              if now is not None and now < hi else
+              f"{of} from {_moment(lo, tz)} to {_moment(hi, tz)}")
+    out = [f"{window}, in {where} conversation{'' if where == 1 else 's'}."]
     for name, errors in sorted(tools.items(), key=lambda x: -count(x[1])):
         n, of = count(errors), calls.get(name) or count(errors)
         out.append(f"- {name}: {n} failed of {of} call{'' if of == 1 else 's'} "

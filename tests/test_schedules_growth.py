@@ -296,6 +296,8 @@ async def test_tool_failures_say_each_error_and_the_conversations_it_happened_in
     got = await store.read(lambda c: tool_failures(c, date(2026, 10, 16), UTC))
     a, b = f"Searching {first[:8]}", f"Searching {second[:8]}"
     assert got == (
+        "9 of 10 calls failed from 12:00 on Thu 15 Oct to 12:00 on Fri 16 Oct, "
+        "in 2 conversations.\n"
         "- notebook__read: 5 failed of 5 calls (100%).\n"
         f"  - once: n0.md does not exist In: {a}.\n"
         f"  - once: n1.md does not exist In: {a}.\n"
@@ -308,6 +310,32 @@ async def test_tool_failures_say_each_error_and_the_conversations_it_happened_in
         f"  - once: exit 1 In: {a}.")
     assert await store.read(lambda c: tool_failures(c, date(2026, 10, 1), UTC)) == \
         runs_mod.NONE
+
+
+async def test_tool_failures_name_their_window_and_when_they_were_counted(store):
+    """The review set the night's tally (12:00 to 12:00, counted when its run started at
+    04:00) against two day listings (midnight to midnight) and filed 43 failures of 79 as
+    lost: nothing said what the tally covered (bug 156, 158)."""
+    cid = await conversations.create(store, "Reading")
+
+    def fn(c):
+        for i, (state, at) in enumerate((("error", "2026-10-15T09:00:00.000+00:00"),
+                                         ("error", "2026-10-15T20:00:00.000+00:00"),
+                                         ("ok", "2026-10-16T01:00:00.000+00:00"))):
+            c.execute("INSERT INTO messages(id, conversation_id, role, content, created_at) "
+                      "VALUES(?, ?, 'assistant', '', ?)", (f"m{i}", cid, at))
+            c.execute("INSERT INTO tool_calls(id, message_id, name, arguments, state, "
+                      "started_at) VALUES(?, ?, 'web__read_page', '{}', ?, ?)",
+                      (f"t{i}", f"m{i}", state, at))
+    await store.write(fn)
+    at_four = datetime(2026, 10, 16, 4, tzinfo=UTC)
+    got = await store.read(lambda c: tool_failures(c, date(2026, 10, 16), UTC, at_four))
+    assert got.split("\n")[0] == ("Counted at 04:00 on Fri 16 Oct: 1 of 2 calls failed since "
+                                  "12:00 on Thu 15 Oct, in 1 conversation.")
+    later = datetime(2026, 10, 16, 15, tzinfo=UTC)
+    got = await store.read(lambda c: tool_failures(c, date(2026, 10, 16), UTC, later))
+    assert got.split("\n")[0] == ("1 of 2 calls failed from 12:00 on Thu 15 Oct to 12:00 on "
+                                  "Fri 16 Oct, in 1 conversation.")
 
 
 async def test_night_runs_say_each_run_and_whether_its_note_is_there(store, tmp_path):
