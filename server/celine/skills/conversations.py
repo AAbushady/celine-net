@@ -20,7 +20,8 @@ from . import ToolContext, ToolResult, guide, knob, parts, tool, described
 from ..clock import zone
 from .. import attachments as files
 from . import quotes
-from ..guard import classify
+from ..guard import classify, facts as guard_facts
+from ..guard.trigger import strings
 
 
 def _pictures(c: sqlite3.Connection, display: str | None, result_id: str | None) -> int:
@@ -76,6 +77,25 @@ JOB_SQL = ("j.id AS job, j.state AS job_state, coalesce((SELECT i.text FROM inte
 def _job(k) -> str:
     """", job 406381a2 failed" after how a call ended, when it was handed to a job."""
     return f", job {k['job'][:8]} {k['job_state']}" if k["job"] else ""
+
+
+def _kept_class(r, chat: str) -> str | None:
+    """The class of a call read again: the class its result had when it ran (a web page's
+    public, a note's its own, a video list's none) and its arguments', the words the model
+    wrote in that chat, so the chat's class (`chat`), unless there are none or they went
+    out with the call (facts.SENT_OUT). A failed call's error or a job's result can repeat
+    its arguments: they take the chat's class too. Once every call read again took its
+    chat's class, and a film's title from a video list read back stopped a web search."""
+    if r["state"] == "ok" and not r["job"]:
+        ran = json.loads(r["display"] or "{}").get("class")
+    else:
+        ran = chat
+    try:
+        said = any(s.strip() for s in strings(json.loads(r["arguments"] or "{}")))
+    except ValueError:
+        said = bool((r["arguments"] or "").strip())
+    words = chat if said and r["name"] not in guard_facts.SENT_OUT else None
+    return guard_facts.strictest([ran, words])
 
 
 def _named(name: str) -> str:
@@ -675,8 +695,11 @@ class PastConversations:
                 "LEFT JOIN messages m ON m.id = tc.result_message_id "
                 "LEFT JOIN jobs j ON j.id = tc.job_id "
                 "WHERE tc.id = ? AND cv.trashed_at IS NULL", (str(id).strip(),)).fetchone()
-            return r, (_pictures(c, r["display"], r["result_message_id"]) if r else 0)
-        r, pictures = await ctx.store.read(fn)
+            if r is None:
+                return None, 0, None
+            return (r, _pictures(c, r["display"], r["result_message_id"]),
+                    classify.of(c, [r["conversation_id"]]))
+        r, pictures, chat = await ctx.store.read(fn)
         if r is None:
             return ToolResult(content=f"There is no tool call {id!r}. The `call <id>` lines "
                                       f"of past_conversations__read give the ids.",
@@ -696,4 +719,5 @@ class PastConversations:
         # an outside call read again is outside text again, with its label (guard/)
         label = json.loads(r["display"] or "{}").get("outside")
         return ToolResult(content=cut, display={"tool_call": r["id"], "name": r["name"],
+                                                "class": _kept_class(r, chat),
                                                 **({"outside": label} if label else {})})

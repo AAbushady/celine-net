@@ -867,7 +867,10 @@ background and only write rows; a closed gate still holds) or `on` (Enforce).
   informal, sensitive or nsfw, only ever stricter, sensitive until classed, never over a
   class the owner set in the chat's panel (`conversations.privacy`, `privacy_owner`).
   past_conversations' read and search results carry it, so the leak rule and its gates
-  treat text from her own chats by who may see it (upstream 9f160b6, 25cbaf7).
+  treat text from her own chats by who may see it (upstream 9f160b6, 25cbaf7). One call
+  read again (`read_tool_call`) keeps the class its result had when it ran, and its
+  arguments take the chat's unless they went out with the call (`facts.SENT_OUT`); a
+  failed call takes the chat's (`skills/conversations._kept_class`).
 - **Page check** (`guard/page.py`): every outside result is checked as it is received
   (`turns/tools.py` `checked`); a hit is a mark for the hijack check and never blocks
   reading.

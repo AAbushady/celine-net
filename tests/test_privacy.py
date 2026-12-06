@@ -119,6 +119,41 @@ async def test_past_chats_results_carry_their_conversations_class(store):
     assert (await skill.search(ctx, "pelican")).display["class"] == "sensitive"
 
 
+async def test_a_call_read_again_keeps_the_class_it_had_when_it_ran(store):
+    """Every call read again took its chat's class, so a film's title read back from a
+    run's video list was private and a web search for it was stopped. A read-back keeps
+    its result's class from when it ran; its arguments, the model's own words there, take
+    the chat's, unless there are none or they went out with the call. A failed call's
+    error can repeat its arguments, so it takes the chat's class."""
+    from celine.guard.facts import READ_BACK, result_class
+    cfg = load()
+    run = await conversations.create(store, "Watch videos")          # unclassed: sensitive
+    here = await conversations.create(store)
+
+    def calls(c):
+        m = tree.append(c, store, run, None, "user", "watch something", "user")
+        r = tree.append(c, store, run, m["id"], "assistant", "", "model")
+        for tid, name, args, state, display, out in (
+                ("v", "video__list", "{}", "ok", "{}", "Paper Lanterns (2031), to 40:00"),
+                ("w", "web__search", '{"query": "paper lanterns director"}', "ok",
+                 '{"class": "public"}', "Directed by A. Example"),
+                ("n", "notebook__write", '{"path": "plans.md", "text": "Sam visits Friday"}',
+                 "ok", "{}", "Wrote plans.md"),
+                ("e", "video__list", "{}", "error", "{}", "no watch called Sam's party")):
+            res = tree.append(c, store, run, r["id"], "tool", out, "model")
+            c.execute("INSERT INTO tool_calls(id, message_id, result_message_id, name, "
+                      "arguments, state, display) VALUES(?,?,?,?,?,?,?)",
+                      (tid, r["id"], res["id"], name, args, state, display))
+    await store.write(calls)
+    ctx = ToolContext(conversation_id=here, turn_id="t", tool_call_id="x", store=store,
+                      config=cfg, emit=None)
+    skill = PastConversations(cfg)
+    got = {t: (await skill.read_tool_call(ctx, t)).display["class"] for t in "vwne"}
+    assert got == {"v": None, "w": "public", "n": "sensitive", "e": "sensitive"}
+    assert result_class(READ_BACK, {"class": None}, None) is None
+    assert result_class(READ_BACK, {}, None) == "sensitive", "no answer never shares it"
+
+
 def test_nothing_is_classed_while_bastet_is_off_or_has_no_model(monkeypatch):
     from celine.guard import switch
     roles = {"guard": ["gpu/qwen"]}

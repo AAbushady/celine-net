@@ -46,6 +46,12 @@ PUBLIC_ARGS = {"image_generator__search_models": ("query", "base", "tag"),
                "image_generator__request_model": ("file",),
                "video_generator__request_model": ("file",)}
 SENDS = ("public", "people", "house")
+# tools whose arguments go out to the public with the call: a search's query, a page's
+# address, a model hub's search or file. Read again later, those words are no secret.
+SENT_OUT = {"web__search", "web__read_page", "browser__open", *PUBLIC_ARGS}
+# the read-back of one earlier call: its class is the one it works out (the call's own
+# when it ran, skills/conversations._kept_class), not its skill's
+READ_BACK = "past_conversations__read_tool_call"
 
 
 def mcp_of(registry, name: str):
@@ -56,7 +62,10 @@ def mcp_of(registry, name: str):
 
 
 def result_class(name: str, display: dict, registry) -> str | None:
-    """The class of a result (display "class"), None for one with no class."""
+    """The class of a result (display "class"), None for one with no class. A read-back
+    that names no class at all is sensitive: a missing answer never shares it."""
+    if name == READ_BACK:
+        return display["class"] if "class" in display else "sensitive"
     if display.get("class"):
         return display["class"]
     if (m := mcp_of(registry, name)) is not None:
