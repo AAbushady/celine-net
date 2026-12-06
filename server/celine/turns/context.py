@@ -89,6 +89,9 @@ class Policy:
     notes_to: float = 0.60         # ... the notebook results such a turn ages go down to this
     summary_cap: int = 3000        # tokens of the summary
     summary_input_share: float = 0.5   # of the window, per summary request
+    # the model's own work per summary request: a local model took over 300 s for half
+    # a 200k window, twice
+    summary_seconds: float = 600.0
 
 
 POLICY = Policy()
@@ -912,7 +915,7 @@ async def _summarise(run: _Run, through_idx: int) -> None:
         text = await compact.summarize(
             run.backend, run.cfg, prev, [it.as_dict() for it in covered],
             window=run.win, focus=run.focus, cap_tokens=cap,
-            input_share=run.policy.summary_input_share)
+            input_share=run.policy.summary_input_share, limit=run.policy.summary_seconds)
     except compact.SummaryFailed as e:
         # nothing is left out for it: the background build leaves the messages as they
         # are (the next build tries again), every other one fails with the reason
@@ -963,3 +966,15 @@ def fits(messages: list[dict], tools: list[dict], backend, share: float) -> bool
     """Whether the next request stays under `share` of the window (estimate)."""
     counter = tokens.counter(backend)
     return counter.request(messages, tools) <= share * tokens.window(backend)
+
+
+LAST_REPLY = 4096          # tokens of the words a last step says where the work stands in
+
+
+def fits_last_step(messages: list[dict], tools: list[dict], backend) -> bool:
+    """Whether a turn's last step on this request fits the window: the request, its words
+    (LAST_REPLY) and the estimate's margin. What a last step on a request no summary
+    shortened needs; a server that refuses it still (an overflow) fails the turn."""
+    counter = tokens.counter(backend)
+    win = tokens.window(backend)
+    return counter.request(messages, tools) + LAST_REPLY + int(win * tokens.MARGIN) <= win

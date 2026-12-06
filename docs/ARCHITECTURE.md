@@ -410,7 +410,10 @@ event. Calls record what the tool was (`tool_calls.mutating`, `mode`).
    in order.
 5. At `max_tool_iterations` steps (when set), at the wall clock, or when the request
    stays over 85 % of the model's context after the mid-turn build shortened everything
-   older (`context_full`: one long turn cannot be summarised while it goes on): one more step, with the
+   older (`context_full`: one long turn cannot be summarised while it goes on), or when
+   that build's summary of older messages fails (`Policy.summary_seconds` of the model's
+   own work per request) and the request as it is still fits with its last words
+   (`context.fits_last_step`, else the turn fails with why): one more step, with the
    app's line (`turns/limit.md`) last in its request, that one request only. No call
    made in it runs. Its words end the turn `done`, with `reason` "reached its limit of
    ..." and the limit as `reason_code`, so a routine has its answer and the user reads

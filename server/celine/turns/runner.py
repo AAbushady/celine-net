@@ -40,7 +40,8 @@ async def run_turn(turn: dict, store: Store, cfg, backend, bus,
     `last_step_seconds` before it is the step under way's. Once the work time is up,
     `max_tool_iterations` steps ran (`rounds` instead when given: a routine's own
     `tool_rounds`, schedules/runs.binding), or the request stays over 85 % of the model's context
-    after everything older was shortened (`context_full`), one more step says where the
+    after everything older was shortened, or the summary that would shorten it fails while
+    the request and its last words still fit (`context_full`), one more step says where the
     work stands (sent with tool_choice none, and no call runs in it): its words end the
     turn `done`, with the limit as its reason_code; without words it ends `capped`."""
     from ..core.cancel import Token
@@ -235,14 +236,28 @@ async def _run_turn(turn: dict, store: Store, cfg, backend, bus,
         # turn's older results too (and summarise older turns if still needed)
         if grown and not context.fits(messages, wire_tools, backend,
                                       context.POLICY.turn_at):
-            built = await build("turn")
-            messages, hidden = built.messages, built.hidden
-            # still over it: this turn alone fills the context (one long run of steps
-            # cannot be summarised while it goes on), so it takes its last step here,
-            # before a request the model's server would refuse or cut
-            if wrap is None and not reopen and not context.fits(
-                    messages, wire_tools, backend, context.POLICY.turn_at):
+            try:
+                built = await build("turn")
+            except SummaryFailed as e:
+                # the older messages did not become a summary (a slow model's time ran
+                # out, and a routine of 91 steps failed with nothing): while the request
+                # as it is and its last words still fit the window, nothing is left out
+                # and the turn takes its last step on it, as a full context does; else it
+                # fails with why (run_turn)
+                if wrap is not None or reopen or not context.fits_last_step(
+                        messages, wire_tools, backend):
+                    raise
+                log.warning("summary failed, last step", extra={
+                    "event": "turn.summary_failed_last_step", "turn": tid, "error": str(e)})
                 wrap = ("context_full", f"{win:,} tokens of context")
+            else:
+                messages, hidden = built.messages, built.hidden
+                # still over it: this turn alone fills the context (one long run of steps
+                # cannot be summarised while it goes on), so it takes its last step here,
+                # before a request the model's server would refuse or cut
+                if wrap is None and not reopen and not context.fits(
+                        messages, wire_tools, backend, context.POLICY.turn_at):
+                    wrap = ("context_full", f"{win:,} tokens of context")
         grown = False
 
         step_tools, step = wire_tools, messages + reopen_tail

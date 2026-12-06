@@ -264,25 +264,25 @@ async def test_a_routines_own_tool_rounds_take_the_place_of_the_setting(store, c
     assert [s for _, s, _ in await _results(store)] == ["ok", "ok", "ok"]
 
 
+class Writes(FakeBackend):
+    """A long note at every step, words once the app's line says it is the last."""
+
+    async def stream(self, messages, tools, body=None):
+        self.calls.append(messages)
+        if "reached its limit" in str(messages[-1].get("content")):
+            yield TextDelta("Wrote four parts; the fifth is left.")
+            yield Done(reason="stop")
+            return
+        n = len(self.calls)
+        for ev in _calls(("notebook__write", {"path": f"part{n}.md",
+                                              "text": f"part {n} " + "word " * 5000})):
+            yield ev
+
+
 async def test_a_turn_that_fills_the_context_takes_its_last_step(store, cfg):
     """A routine's run of 87 steps grew to 147,000 tokens on a window of 120,000: nothing
     of one turn can be summarised while it goes on. Past 85 % of the window after the
     build, the turn takes its last step, the limit its reason_code."""
-
-    class Writes(FakeBackend):
-        """A long note at every step, words once the app's line says it is the last."""
-
-        async def stream(self, messages, tools, body=None):
-            self.calls.append(messages)
-            if "reached its limit" in str(messages[-1].get("content")):
-                yield TextDelta("Wrote four parts; the fifth is left.")
-                yield Done(reason="stop")
-                return
-            n = len(self.calls)
-            for ev in _calls(("notebook__write", {"path": f"part{n}.md",
-                                                  "text": f"part {n} " + "word " * 5000})):
-                yield ev
-
     reg = _registry(cfg, Notebook())
     cid = await conversations.create(store)
     b = Writes()
@@ -295,6 +295,45 @@ async def test_a_turn_that_fills_the_context_takes_its_last_step(store, cfg):
     assert 2 < len(b.calls) < 20, "after a few steps, long before the step limit"
     assert "40,000 tokens of context" in b.calls[-1][-1]["content"]
     assert all(s == "ok" for _, s, _ in await _results(store))
+
+
+async def test_a_summary_that_fails_mid_turn_ends_it_with_its_last_step(store, cfg,
+                                                                       monkeypatch):
+    """A routine of 91 steps failed with nothing when the summary of its older messages
+    ran out of time, twice. While the request as it is and its last words fit the
+    window, the turn takes its last step on it, nothing left out; when they do not, it
+    fails with why."""
+    from celine.turns import compact, context
+    real = context.build
+
+    async def build(*a, **kw):
+        if kw.get("mode") == "turn":
+            raise compact.SummaryFailed("the model did not finish its reply within 600 "
+                                        "seconds.")
+        return await real(*a, **kw)
+    monkeypatch.setattr(context, "build", build)
+    for fits, want in ((True, ("done", "context_full")), (False, ("failed", "summary_failed"))):
+        monkeypatch.setattr(context, "fits_last_step", lambda *a, fits=fits: fits)
+        cid = await conversations.create(store)
+        b = Writes()
+        b.context_window = 40_000
+        turn = await _run(store, cfg, _registry(cfg, Notebook()), cid, b)
+        state, code, reason = await store.read(lambda c: tuple(c.execute(
+            "SELECT state, reason_code, reason FROM turns WHERE id=?",
+            (turn["id"],)).fetchone()))
+        assert (state, code) == want, reason
+        if fits:
+            assert "40,000 tokens of context" in b.calls[-1][-1]["content"]
+        else:
+            assert "could not be summarised" in reason
+
+
+def test_a_last_step_fits_with_its_words_and_the_margin():
+    from celine.turns import context
+    b = FakeBackend()
+    b.context_window = 100_000
+    assert context.fits_last_step([{"role": "user", "content": "word " * 1000}], [], b)
+    assert not context.fits_last_step([{"role": "user", "content": "word " * 90_000}], [], b)
 
 
 async def test_an_empty_last_step_ends_the_turn_capped_with_no_empty_row(store, cfg):
