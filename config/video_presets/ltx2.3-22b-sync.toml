@@ -1,4 +1,4 @@
-# A clip that moves to a track the agent gives it, with LTX-2.3 22B dev in GGUF Q5_K_M: ltx2.3-22b's workflow, where
+# A clip that moves to a track the agent gives it, with LTX-2.3 22B dev in fp8: ltx2.3-22b's workflow, where
 # the sound is not made but given, as in ComfyUI's own LTX-2.3 image and audio to video template. The track (node 48)
 # is cut to the clip's window (node 50: from `audio_start`, (length - 1) / fps seconds as node 49 works it out),
 # encoded with the model's audio VAE (node 51) and held as it is through both passes by a noise mask of 0 (nodes 52,

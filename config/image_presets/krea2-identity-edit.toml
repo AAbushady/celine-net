@@ -1,5 +1,5 @@
-# The Krea 2 identity edit workflow (comfyui-krea2edit's nodes): the turbo model in fp8
-# (krea2_turbo_fp8_scaled), the krea2_identity_edit_v2 LoRA, ref_boost 4, 12 steps (the
+# The Krea 2 identity edit workflow (comfyui-krea2edit's nodes): the turbo model in MXFP8
+# (krea2_turbo_mxfp8), the krea2_identity_edit_v2 LoRA, ref_boost 4, 12 steps (the
 # face-detail end of the card's 8-12), cfg 1.0, euler, simple, grounding 1024. The person
 # sits beside the canvas (ref_position "beside (right of target)"), which lets the edit
 # restage her; "aligned (trained)" pins her onto the source's layout and kept the source's

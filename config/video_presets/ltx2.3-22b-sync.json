@@ -1,5 +1,5 @@
 {
- "1": {"class_type": "UnetLoaderGGUF", "inputs": {"unet_name": "ltx2.3/ltx-2.3-22b-dev-Q5_K_M.gguf"}},
+ "1": {"class_type": "UNETLoader", "inputs": {"unet_name": "ltx2.3/ltx-2.3-22b-dev-fp8.safetensors", "weight_dtype": "default"}},
  "2": {"class_type": "LoraLoaderModelOnly", "inputs": {"model": ["1", 0], "lora_name": "ltx2.3/ltx_2.3_22b_distilled_1.1_lora_dynamic_fro09_avg_rank_111_bf16.safetensors", "strength_model": 1.0}},
  "3": {"class_type": "DualCLIPLoader", "inputs": {"clip_name1": "ltx2.3/gemma_3_12B_it_fp4_mixed.safetensors", "clip_name2": "ltx2.3/ltx-2.3-22b-dev_embeddings_connectors.safetensors", "type": "ltxv", "device": "default"}},
  "4": {"class_type": "VAELoader", "inputs": {"vae_name": "ltx2.3/ltx-2.3-22b-dev_audio_vae.safetensors"}},

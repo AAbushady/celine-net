@@ -1170,7 +1170,7 @@ def test_a_lora_chain_and_a_model_go_into_the_graph():
     p = presets.of("images")["krea2-turbo"]
     graph = {"prompt": "x", "seed": 1, "width": 64, "height": 64}
     cat = Catalog([
-        Resource("model", "krea2/turbo/krea2_turbo_fp8_scaled.safetensors", "Krea 2 turbo",
+        Resource("model", "krea2/turbo/krea2_turbo_mxfp8.safetensors", "Krea 2 turbo",
                  "base", turbo=True),
         Resource("model", "krea2/krea2_raw_bf16.safetensors", "Krea 2 raw", "base",
                  turbo=False, settings={"steps": 30}),

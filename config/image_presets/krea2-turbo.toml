@@ -1,5 +1,5 @@
 # Krea 2 text to image on ComfyUI's own nodes, after its "Text to Image (Krea-2 Turbo)"
-# template: the turbo model in fp8 (krea2_turbo_fp8_scaled), 8 steps, cfg 1.0, euler,
+# template: the turbo model in MXFP8 (krea2_turbo_mxfp8), 8 steps, cfg 1.0, euler,
 # beta. `mode` (node 11) picks the variant: direct encodes the prompt as written; expand
 # and gently have the text encoder (Qwen3-VL 4B, TextGenerateV2, seeded with the image's
 # seed) rewrite it first, with the system prompt in node 15 or node 16.

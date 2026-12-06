@@ -1,7 +1,7 @@
-# LTX-2.3 22B dev in GGUF Q5_K_M (unsloth), run as unsloth's own LTX-2.3 workflow runs it, so the model sits on
-# a 24 GB card instead of streaming from system RAM: the dev model for 20 steps at half size with CFG 4 and the
+# LTX-2.3 22B dev in fp8 (Lightricks' own file), run as unsloth's own LTX-2.3 workflow runs it, on a card with
+# 32 GB: the dev model for 20 steps at half size with CFG 4 and the
 # negative prompt (node 8), then the x2 latent upscaler and 3 steps at full size with the distilled LoRA at 1.0
-# and CFG 1. The model loads through ComfyUI-GGUF (UnetLoaderGGUF, node 1); the text encoder is Gemma 3 12B
+# and CFG 1. The model loads through UNETLoader (node 1); the text encoder is Gemma 3 12B
 # with the model's embeddings connectors (DualCLIPLoader, type ltxv, node 3); the video and audio VAEs are
 # their own files (nodes 5, 4). The clip's sound is made with its picture (nodes 19, 37). Without a start
 # picture `no_image` switches node 14 to the blank image of node 13 and bypasses both picture nodes (18, 29);

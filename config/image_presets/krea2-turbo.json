@@ -18,7 +18,7 @@
   "3": {
     "class_type": "UNETLoader",
     "inputs": {
-      "unet_name": "krea2/turbo/krea2_turbo_fp8_scaled.safetensors",
+      "unet_name": "krea2/turbo/krea2_turbo_mxfp8.safetensors",
       "weight_dtype": "default"
     },
     "_meta": {"title": "Model"}

@@ -1,4 +1,4 @@
-# The sound of one of the agent's clips with LTX-2.3 22B dev in GGUF Q5_K_M: the clip (node 5) is encoded with
+# The sound of one of the agent's clips with LTX-2.3 22B dev in fp8: the clip (node 5) is encoded with
 # the model's video VAE and frozen (LTXVFreezeLatent, node 9), so only the audio beside it is made, 20 steps
 # with a separate audio guidance of 7 (LTXVDualCFGGuider, node 15), and the sound is put on the clip's own
 # frames (node 22). The model takes 8n + 1 frames: node 7 keeps the first `length` frames, which the app sets
