@@ -481,9 +481,12 @@ def _broken_json(args: dict, schema: dict) -> str | None:
     items would run as one item with the whole text as its prompt."""
     props = schema.get("properties", {})
     for key, v in args.items():
-        kind = _kind(props.get(key) or {})
-        if kind not in _JSON or not isinstance(v, str) or v.strip()[:1] not in ("[", "{"):
+        wanted = [k for k in _kinds(props.get(key) or {}) if k in _JSON]
+        if not wanted or not isinstance(v, str) or v.strip()[:1] not in ("[", "{"):
             continue
+        # of the lists and objects it takes, which one the bracket says it meant
+        kind = wanted[0] if len(wanted) == 1 else (
+            "array" if v.strip().startswith("[") else "object")
         what = "a list" if kind == "array" else "an object"
         deep = f"{key} is {what}, and the string sent for it nests too deep to read"
         try:
@@ -537,6 +540,30 @@ def _meant(name: str, missing: list[str], props: list[str]) -> str | None:
 _JSON = {"array": list, "object": dict}
 
 
+_KEEP = object()      # _as: the string stays the string it is
+
+
+def _as(kind: str, t: str) -> Any:
+    """A string read as the kind the schema names: "true"/"False" for a boolean, "10" for
+    a number, a JSON list or object for a list or an object. _KEEP when it is not that."""
+    if kind == "boolean" and t.lower() in ("true", "false"):
+        return t.lower() == "true"
+    if kind == "integer" and re.fullmatch(r"-?\d+", t):
+        return int(t)
+    if kind == "number" and re.fullmatch(r"-?\d+(\.\d+)?", t):
+        return float(t) if "." in t else int(t)
+    if kind in _JSON:
+        try:
+            read = json.loads(t)
+        except (ValueError, RecursionError):
+            # whole JSON with only closing brackets after its end: the value the model
+            # meant, and _stray tells them what the app left off
+            return next((got[0] for got in [_closed_twice(t, kind)] if got), _KEEP)
+        if isinstance(read, _JSON[kind]):
+            return read
+    return _KEEP
+
+
 def _lenient(args: dict | None, schema: dict) -> dict | None:
     """The arguments with a value written as a string read as its type where the schema
     asks for one: "true"/"False" for a boolean, "10" for a number, a JSON list or object
@@ -546,25 +573,20 @@ def _lenient(args: dict | None, schema: dict) -> dict | None:
         return args
     props, out = schema.get("properties", {}), dict(args)
     for key, v in args.items():
-        kind = _kind(props.get(key) or {})
-        if not isinstance(v, str) or kind not in ("boolean", "integer", "number", *_JSON):
+        kinds = _kinds(props.get(key) or {})
+        if not isinstance(v, str) or not kinds:
             continue
         t = v.strip()
-        if kind == "boolean" and t.lower() in ("true", "false"):
-            out[key] = t.lower() == "true"
-        elif kind == "integer" and re.fullmatch(r"-?\d+", t):
-            out[key] = int(t)
-        elif kind == "number" and re.fullmatch(r"-?\d+(\.\d+)?", t):
-            out[key] = float(t) if "." in t else int(t)
-        elif kind in _JSON:
-            try:
-                read = json.loads(t)
-            except (ValueError, RecursionError):
-                if (got := _closed_twice(t, kind)) is None:
-                    continue
-                read = got[0]
-            if isinstance(read, _JSON[kind]):
+        takes_a_string = "string" in kinds
+        for kind in kinds:
+            # a parameter that takes a string too: what it was sent is already a value it
+            # takes, so only a list or an object written as one is re-read, never a bool
+            # or a number the tool may want as the word it is
+            if kind == "string" or (takes_a_string and kind not in _JSON):
+                continue
+            if (read := _as(kind, t)) is not _KEEP:
                 out[key] = read
+                break
     return out
 
 
@@ -586,6 +608,16 @@ def _closed_twice(text: str, kind: str | None) -> tuple[Any, str] | None:
     return read, re.sub(r"\s+", "", rest)
 
 
+def _closed_in(text: str, prop: dict) -> tuple[Any, str] | None:
+    """What a string is when the parameter takes it as a list or an object and it is that,
+    closed twice: over every kind the parameter takes, so a parameter of several kinds
+    keeps the reading a parameter of one kind has."""
+    for kind in _kinds(prop):
+        if (got := _closed_twice(text, kind)) is not None:
+            return got
+    return None
+
+
 def _stray(args: Any, schema: dict) -> str:
     """The line a result ends with when _lenient read a list or object without the
     closing brackets sent after its end, "" when it did not."""
@@ -594,7 +626,7 @@ def _stray(args: Any, schema: dict) -> str:
     props = schema.get("properties", {})
     left = [f"{key} without the `{got[1]}` after its end"
             for key, v in args.items() if isinstance(v, str)
-            and (got := _closed_twice(v, _kind(props.get(key) or {}))) is not None]
+            and (got := _closed_in(v, props.get(key) or {})) is not None]
     return f"\n\n[The app read {' and '.join(left)}.]" if left else ""
 
 
@@ -606,30 +638,66 @@ def _takes(schema: dict) -> str:
 
 
 def _says(prop: dict) -> str:
-    """A parameter's type in words: `one of best, first, last`, `a list of strings`, `a
-    string`. An enum or a list inside an anyOf (an optional one) is said as itself."""
-    one = next((x for x in [*(prop.get("anyOf") or ()), prop]
-                if x.get("enum") or _kind(x) == "array"), prop)
-    if opts := [o for o in one.get("enum") or () if o is not None]:
+    """A parameter's type in words: `one of best, first, last`, `a list of strings`, a
+    `string or a list`. An enum or a list is said as itself, whatever else the parameter
+    takes; a parameter of several kinds names each of them."""
+    parts = [prop, *(prop.get("anyOf") or ())]
+    if opts := [o for p in parts for o in p.get("enum") or () if o is not None]:
         return "one of " + ", ".join(map(str, opts))
-    if _kind(one) == "array":
-        return "a list of " + _ITEMS.get(_kind(one.get("items") or {}) or "", "values")
-    return _WORD.get(_kind(prop) or "", "a value")
+    arrays = [p for p in parts if _kinds(p) == ["array"]]
+    if arrays and set(_kinds(prop)) <= {"array"}:
+        return "a list of " + _ITEMS.get(
+            _kind(arrays[0].get("items") or {}) or "", "values")
+    return _names(_kinds(prop))
 
 
-# lists and objects are left to the tools: several read a string as one (a comma list)
-_FITS = {"string": (str,), "integer": (int,), "number": (int, float), "boolean": (bool,)}
+# A parameter that names one kind only: lists and objects are left to the tools, several
+# read a string as one (a comma list). A parameter that names several kinds is checked
+# against each of them, so a value that is none of them is named instead of running as
+# the string it was sent as.
+_PLAIN = {"string", "integer", "number", "boolean"}
 _WORD = {"string": "a string", "integer": "a whole number", "number": "a number",
-         "boolean": "true or false"}
+         "boolean": "true or false", "array": "a list", "object": "an object"}
 _ITEMS = {"string": "strings", "integer": "whole numbers", "number": "numbers",
           "boolean": "true or false values"}
+
+
+def _names(kinds: list[str]) -> str:
+    """What a parameter takes, in words: "a string", "a string or a list"."""
+    words = [_WORD.get(k, "a value") for k in kinds] or ["a value"]
+    return words[0] if len(words) == 1 else ", ".join(words[:-1]) + " or " + words[-1]
+
+
+def _fits(kind: str, v: Any) -> bool:
+    """Whether a value is of the type a parameter names. A bool is never an integer."""
+    if kind == "string":
+        return isinstance(v, str)
+    if kind == "boolean":
+        return isinstance(v, bool)
+    if kind == "integer":
+        return isinstance(v, int) and not isinstance(v, bool)
+    if kind == "number":
+        return isinstance(v, (int, float)) and not isinstance(v, bool)
+    if kind == "array":
+        return isinstance(v, list)
+    if kind == "object":
+        return isinstance(v, dict)
+    return True
+
+
+def _kinds(prop: dict) -> list[str]:
+    """The JSON types a parameter takes, null left out: its `type`, or those of its
+    anyOf (a parameter that takes a string or a list, an MCP server's `X | None`). Empty
+    when its schema names none."""
+    kinds = prop.get("type") or [k.get("type") for k in prop.get("anyOf") or ()]
+    kinds = [kinds] if isinstance(kinds, str) else kinds
+    return [k for k in kinds if k and k != "null"]
 
 
 def _kind(prop: dict) -> str | None:
     """A parameter's one JSON type: `type`, or the one not null of a type list or an
     anyOf (an MCP server's optional `str | None`); None when it is several."""
-    kinds = prop.get("type") or [k.get("type") for k in prop.get("anyOf") or ()]
-    kinds = [kinds] if isinstance(kinds, str) else [k for k in kinds if k != "null"]
+    kinds = _kinds(prop)
     return kinds[0] if len(kinds) == 1 else None
 
 
@@ -640,12 +708,14 @@ def mistyped(args: dict, schema: dict) -> str | None:
     props, required = schema.get("properties", {}), set(schema.get("required", ()))
     wrong = []
     for key, v in args.items():
-        kind = _kind(props.get(key) or {})
-        if kind not in _FITS or (v is None and key not in required):
+        prop, kinds = props.get(key) or {}, _kinds(props.get(key) or {})
+        if not kinds or (v is None and key not in required):
             continue
-        if not isinstance(v, _FITS[kind]) or (isinstance(v, bool) and kind != "boolean"):
-            wrong.append(f"{key} is {_WORD[kind]}")
-        elif (opts := (props.get(key) or {}).get("enum")) and v not in opts:
+        if len(kinds) == 1 and kinds[0] not in _PLAIN:
+            continue                                  # a list or an object on its own
+        if not any(_fits(k, v) for k in kinds):
+            wrong.append(f"{key} is {_names(kinds)}")
+        elif (opts := prop.get("enum")) and v not in opts:
             wrong.append(f"{key} is one of {', '.join(map(str, opts))}")
     return "; ".join(wrong) or None
 
