@@ -51,16 +51,19 @@ async def _chunks(src: Path):
             yield chunk
 
 
-async def put(cfg, src: Path | bytes, rel: str, *, origin: str = "",
+async def put(cfg, src: Path | bytes, rel: str, *, origin: str = "", keep: int = 0,
               transport: httpx.AsyncBaseTransport | None = None) -> dict:
     """src (a file, or the bytes themselves) into its home at rel, tagged with `origin`
-    when given (where others' text came from, for the guard). {"path", "bytes"};
-    RuntimeError with the box's sentence."""
+    when given (where others' text came from, for the guard). With `keep`, a file there
+    with other bytes is kept beside it, the newest `keep` such copies of it (shellboxd
+    keep_copy). {"path", "bytes"}, with "same" (the bytes were there already) or "kept"
+    (the copy's path in the home); RuntimeError with the box's sentence."""
     size = len(src) if isinstance(src, bytes) else src.stat().st_size
     async with shellbox.client(cfg, TRANSFER, transport) as c:
         r = await c.put(shellbox.url(cfg) + "/file",
                         params={"path": rel,
-                                **({"origin": origin} if origin else {})},
+                                **({"origin": origin} if origin else {}),
+                                **({"keep": str(keep)} if keep else {})},
                         content=src if isinstance(src, bytes) else _chunks(src),
                         headers={"Content-Length": str(size)})
     if r.status_code != 200:

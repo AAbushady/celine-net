@@ -453,3 +453,50 @@ async def test_a_day_listing_lands_in_its_box_as_the_results_own_bytes(home, cfg
     out = (await skill.list_day(ctx, day, kind="run")).content
     assert out == f"{none}\n[the whole listing, 0 conversations, is in your box at ~/past-conversations/{day}-run.txt]"
     assert (home / "past-conversations" / f"{day}-run.txt").read_text() == none
+
+
+async def test_a_listing_that_changed_keeps_the_one_it_replaced_the_newest_few(
+        home, cfg, store, monkeypatch):
+    """A review built on a day's listing was checked against its bytes, and the next
+    listing of that day overwrote them (bug 164): one with other bytes is kept beside it,
+    named by when it was written, the newest LISTINGS_KEPT; the same bytes change nothing."""
+    from celine.skills import conversations as past
+    cfg.timezone = "UTC"
+    monkeypatch.setattr(past, "LISTINGS_KEPT", 2)
+    skill = past.PastConversations(cfg)
+    a = await conversations.create(store, "Kites")
+    here = await conversations.create(store, "The review")
+    await store.write(lambda c: tree.append(c, store, a, None, "user", "the red one", "user"))
+    day = (await store.read(lambda c: c.execute(
+        "SELECT max(created_at) FROM messages WHERE conversation_id = ?", (a,)).fetchone()[0]))[:10]
+    ctx = ToolContext(conversation_id=here, turn_id="t", tool_call_id="x", store=store, config=cfg, emit=None)
+    folder = home / "past-conversations"
+    listing = folder / f"{day}.txt"
+    first = (await skill.list_day(ctx, day)).content
+    os.utime(listing, (1_767_225_600, 1_767_225_600))          # 2026-01-01 00:00 UTC
+    again = (await skill.list_day(ctx, day)).content
+    assert again == first and sorted(p.name for p in folder.iterdir()) == [f"{day}.txt"]
+    assert listing.stat().st_mtime == 1_767_225_600, "the same bytes leave the file as it is"
+
+    old = listing.read_bytes()
+    for i, n in enumerate(("a second", "a third", "a fourth")):
+        os.utime(listing, (1_767_225_600 + 60 * i, 1_767_225_600 + 60 * i))
+        await store.write(lambda c, n=n: tree.append(c, store, a, None, "user", n, "user"))
+        out = (await skill.list_day(ctx, day)).content
+        stamp = f"20260101T00{i:02d}00Z"
+        assert out.endswith(f"is in your box at ~/past-conversations/{day}.txt; the listing it "
+                            f"replaced is kept at ~/past-conversations/{day}@{stamp}.txt]")
+        if i == 0:
+            assert (folder / f"{day}@{stamp}.txt").read_bytes() == old
+    assert sorted(p.name for p in folder.iterdir()) == [
+        f"{day}.txt", f"{day}@20260101T000100Z.txt", f"{day}@20260101T000200Z.txt"], \
+        "the newest two copies stay"
+    assert listing.read_bytes() == out.rsplit("\n", 1)[0].encode()
+
+
+def test_keep_takes_a_number_up_to_a_hundred(home):
+    import httpx
+    r = httpx.put(os.environ["CELINE_SHELL_URL"] + "/file", params={"path": "a.txt", "keep": "x"},
+                  content=b"a", headers={"Authorization": f"Bearer {KEY}"})
+    assert r.status_code == 400 and r.json()["error"] == "keep is a number from 0 to 100."
+    assert not (home / "a.txt").exists()

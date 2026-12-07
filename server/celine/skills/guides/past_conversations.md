@@ -24,7 +24,11 @@ your background runs are here too.
   that failed after writing something says "(a draft, not a source)". Any other conversation whose last turn
   failed, was interrupted or aborted says so ("last turn aborted"). The whole listing
   also lands in your shellbox at `~/past-conversations/<date>[-<kind>].txt`, the result's
-  own text: count or grep that file instead of a copy you typed.
+  own text: count or grep that file instead of a copy you typed. When a new listing of
+  that day differs, the one it replaces is kept beside it as
+  `<date>[-<kind>]@<when it was written, UTC>.txt` (such as `2026-01-09@20260110T061204Z.txt`),
+  the newest 20 of them, so work built on an earlier listing can still be checked
+  against its bytes. A listing with the same bytes leaves the file as it is.
 - `past_conversations__read(conversation, start, end, tools)`: one conversation in order.
   `conversation` is its id, run:<id> for a Routine's run (routines__read lists them),
   a mission's name, or a trigger's name for its background task.

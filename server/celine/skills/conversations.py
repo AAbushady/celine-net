@@ -51,6 +51,7 @@ KNOBS = (
 )
 READ_TOKENS = 8000          # one read, before the result cap
 LISTINGS = "past-conversations"     # the folder in its box home a day's listing lands in
+LISTINGS_KEPT = 20          # earlier listings of one day (and kind) kept beside it
 FRAME = 200                 # a read's head and its earlier: and later: lines
 LINE = 120                  # characters of a first or last line in the day's index
 LISTED = 50                 # conversations past_conversations__list gives at most
@@ -177,20 +178,23 @@ def _archived(row, lock: bool) -> str:
 
 async def _to_box(cfg, text: str, day: dt.date, kind: str | None, n: int) -> str:
     """A day's whole listing, the text of a list_day result's body, into its box at
-    ~/past-conversations/<day>[-<kind>].txt, over the one there. -> the line the result
-    ends with; "" with no shellbox."""
+    ~/past-conversations/<day>[-<kind>].txt. One there with other bytes is kept beside it
+    as <day>[-<kind>]@<when it was written, UTC>.txt, the newest LISTINGS_KEPT of them, so
+    work built on an earlier listing can still be checked against its bytes (bug 164).
+    -> the line the result ends with; "" with no shellbox."""
     from .. import box_files, shellbox
     if not shellbox.url(cfg):
         return ""
     rel = f"{LISTINGS}/{day}{f'-{kind}' if kind else ''}.txt"
     try:
-        await box_files.put(cfg, text.encode(), rel)
+        put = await box_files.put(cfg, text.encode(), rel, keep=LISTINGS_KEPT)
     except httpx.HTTPError:
         return "\n[the listing did not reach your box: the shellbox is not reachable]"
     except RuntimeError as e:
         return f"\n[the listing did not reach your box: {e}]"
+    kept = f"; the listing it replaced is kept at ~/{put['kept']}" if put.get("kept") else ""
     return (f"\n[the whole listing, {n} conversation{'s' if n != 1 else ''}, is in your box "
-            f"at ~/{rel}]")
+            f"at ~/{rel}{kept}]")
 
 
 class PastConversations:
@@ -303,7 +307,9 @@ class PastConversations:
         turns and tool calls of that day. An archived one is marked: it is over, read it
         and leave its tasks. Read one further with past_conversations__read. The whole
         listing also lands in your shellbox at ~/past-conversations/<date>[-<kind>].txt,
-        the bytes of this result before its last line, for a command to count or search."""
+        the bytes of this result before its last line, for a command to count or search;
+        an earlier listing there with other bytes is kept beside it as
+        <date>[-<kind>]@<when it was written, UTC>.txt, the newest 20."""
         try:
             day = dt.date.fromisoformat(str(date).strip())
         except ValueError:

@@ -2211,11 +2211,12 @@ def agent_path(rel: str) -> Path:
     return p
 
 
-def put_file(rel: str, body, length: int, origin: str = "") -> dict:
+def put_file(rel: str, body, length: int, origin: str = "", keep: int = 0) -> dict:
     """`length` bytes of `body` as its file at `rel`:
     to a temp name, then renamed, so a broken upload never leaves half a file. Its own (it
     writes it, write_as_agent), mode 0644, parent folders made. With `origin`, tagged with
-    where it came from (ORIGIN)."""
+    where it came from (ORIGIN). With `keep`, a file there with the same bytes stays as it
+    is ("same"), and one with other bytes is kept beside it (keep_copy, "kept")."""
     p = agent_path(rel)
     free = shutil.disk_usage(HOME).free
     if length > free:
@@ -2237,13 +2238,48 @@ def put_file(rel: str, body, length: int, origin: str = "") -> dict:
                 os.setxattr(tmp, ORIGIN, origin.encode()[:4000])
             except OSError:              # a home without user xattrs: the file still lands
                 pass
+        kept = None
+        if keep and (p.is_file() or p.is_symlink()):
+            if not p.is_symlink() and same_bytes(p, tmp):
+                tmp.unlink()
+                return {"path": str(p), "bytes": length, "same": True}
+            kept = keep_copy(p, keep)
         os.replace(tmp, p)
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise
     if (STATUS.get("home") or {}).get("limit"):
         STATUS["home"]["used"] += length        # until the next measure
-    return {"path": str(p), "bytes": length}
+    return {"path": str(p), "bytes": length, **({"kept": kept} if kept else {})}
+
+
+def same_bytes(a: Path, b: Path) -> bool:
+    if a.stat().st_size != b.stat().st_size:
+        return False
+    with a.open("rb") as x, b.open("rb") as y:
+        while chunk := x.read(1 << 20):
+            if chunk != y.read(len(chunk)):
+                return False
+    return True
+
+
+def keep_copy(p: Path, most: int) -> str:
+    """The file at p, before it is replaced, renamed beside it to
+    <stem>@<when it was last written, UTC><suffix> (2026-12-05@20261207T061204Z.txt, so
+    names sort by time), and of those copies the newest `most` kept, the older removed.
+    -> the copy's path in the home."""
+    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(p.lstat().st_mtime))
+    copy, n = p.with_name(f"{p.stem}@{stamp}{p.suffix}"), 1
+    while copy.exists() or copy.is_symlink():
+        n += 1
+        copy = p.with_name(f"{p.stem}@{stamp}-{n}{p.suffix}")
+    os.rename(p, copy)
+    named = re.compile(re.escape(p.stem) + r"@\d{8}T\d{6}Z(?:-\d+)?" + re.escape(p.suffix))
+    copies = sorted((e.name for e in os.scandir(p.parent) if named.fullmatch(e.name)),
+                    reverse=True)
+    for name in copies[most:]:
+        (p.parent / name).unlink(missing_ok=True)
+    return str(copy.relative_to(HOME))
 
 
 # ~/uploads/<sha12>/: where the app copies files in (server/celine/box_files.py copy_in)
@@ -2414,9 +2450,13 @@ class Handler(BaseHTTPRequestHandler):
         length, q = self.headers.get("Content-Length", ""), parse_qs(url.query)
         if not length.isdigit():
             return self.send_json({"error": "A file upload needs its Content-Length."}, 411)
+        keep = q.get("keep", ["0"])[0]
+        if not keep.isdigit() or int(keep) > 100:
+            self.close_connection = True      # the body is never read
+            return self.send_json({"error": "keep is a number from 0 to 100."}, 400)
         try:
             res = put_file(q.get("path", [""])[0], self.rfile, int(length),
-                           origin=q.get("origin", [""])[0])
+                           origin=q.get("origin", [""])[0], keep=int(keep))
         except Problem as e:
             self.close_connection = True      # the rest of the body is never read
             return self.send_json({"error": str(e)}, e.status)
