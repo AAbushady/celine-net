@@ -21,12 +21,13 @@ from .anchors import is_stamp
 from .recall import sections
 
 FELT_MAX = 80       # characters: a word or a few
-_HEAD = re.compile(r"^\s*(?:-{3,}|(?:load|keys|class)\s*:.*)\s*$", re.I)
+_HEAD = re.compile(r"^\s*(?:-{3,}|(?:load|keys|class|recall)\s*:.*)\s*$", re.I)
 
 
 def _bare(part: str) -> str:
     """A section's text as its feeling is kept by: line ends as \\n, without the note's
-    Last changed line and the head lines under it (`keys:`, `class:`, `load:`, `---`)."""
+    Last changed line and the head lines under it (`keys:`, `class:`, `load:`, `recall:`,
+    `---`)."""
     lines = part.replace("\r\n", "\n").split("\n")
     if lines and is_stamp(lines[0]):
         lines = lines[1:]

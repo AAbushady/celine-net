@@ -5,6 +5,7 @@ set by sub_agents/skill.py). The limit is enforced here, in every tool and in th
 never left to the prompt."""
 from __future__ import annotations
 
+import asyncio
 import difflib
 import hashlib
 import json
@@ -611,18 +612,25 @@ class Notebook:
     ) -> ToolResult:
         """Search your notes by word over paths, summaries and text: a note matches when
         it holds any word of the query, the notes with the most and rarest of them first;
-        "quoted words" match only as that phrase. Search before you write a fact. Search when {{username}} asks what you
+        "quoted words" match only as that phrase. With Recall by meaning on, the notes
+        whose sections mean what the query asks come too, merged with the word matches.
+        Search before you write a fact. Search when {{username}} asks what you
         know. Returns: per note its path, day, summary and keys, then per section that
         matches its heading and its matching line with the lines around it, numbered
         as notebook__read numbers them (`12:` the match, `11-` around it), so you read
-        from there or not at all."""
+        from there or not at all; a note found by meaning alone, its closest section's
+        heading and first lines."""
+        from . import note_vectors
         folder = await folder_of(ctx)
-        if folder:
-            hits = [h for h in await notebook_index.search(ctx.store, query,
-                                                           limit * 4)
-                    if _inside(h["path"], folder)][:limit]
+        index = await note_vectors.index(self.cfg, ctx.store)
+        if folder or index is not None:
+            hits = [h for h in await notebook_index.search(ctx.store, query, limit * 4)
+                    if not folder or _inside(h["path"], folder)]
         else:
             hits = await notebook_index.search(ctx.store, query, limit)
+        if index is not None:
+            hits = await self._fused(ctx, index, query, folder, hits, limit)
+        hits = hits[:limit]
         display = {"hits": len(hits)}
         if hits:                                 # who may see these notes (Bastet)
             from ..guard.facts import strictest
@@ -634,7 +642,8 @@ class Notebook:
             content = "\n\n".join(
                 f"{h['path']} ({_day(h['touched_at'], tz)}) - {one_line(h['summary'])}"
                 f"{self.tag(h['path'])}{self._heads(h['path'])}"
-                + "".join(f"\n{x}" for x in self._found(h["path"], h["terms"]))
+                + "".join(f"\n{x}" for x in (self._found(h["path"], h["terms"])
+                                             or self._closest(h["path"], h.get("section"))))
                 for h in hits)
             content, display["part"], display["parts"] = parts.read(
                 content, part, ctx,
@@ -975,6 +984,60 @@ class Notebook:
         self._place(entry["path"], await folder_of(ctx))
         return entry
 
+    async def _fused(self, ctx: ToolContext, index: dict, query: str, folder: str | None,
+                     hits: list[dict], limit: int) -> list[dict]:
+        """`hits`, the word search's, merged by reciprocal rank (kb/retrieve/fusion.py)
+        with the notes whose closest section is at least `memory_meaning_floor` similar
+        to the query (skills/note_vectors.py); the word hits alone when the query cannot
+        be embedded now. A note found by meaning alone carries its closest section's
+        heading."""
+        from ..kb.embed import SemanticError
+        from ..kb.retrieve.fusion import rrf
+        from ..turns.loads import shares
+        from . import note_vectors
+        try:
+            qv = await asyncio.to_thread(note_vectors.query, self.cfg, index, query, None)
+        except SemanticError:
+            return hits
+        scored = await ctx.store.read(lambda c: note_vectors.scores(c, qv, folder))
+        rows = {r["path"]: r for r in await notebook_index.list(ctx.store, folder)}
+        floor = shares(self.cfg)["memory_meaning_floor"]
+        best: dict[str, dict] = {}
+        for (rel, _), got in scored.items():
+            if rel in rows and got["score"] >= floor and \
+                    (rel not in best or got["score"] > best[rel]["score"]):
+                best[rel] = got
+        near = sorted(best, key=lambda rel: -best[rel]["score"])[:limit * 4]
+        known = {h["path"]: h for h in hits}
+        return [known.get(str(rel)) or {"path": rel, "summary": rows[rel]["summary"],
+                                        "touched_at": rows[rel]["touched_at"], "terms": [],
+                                        "section": best[str(rel)]["heading"]}
+                for rel, _ in rrf([list(known), near])]
+
+    def _closest(self, rel: str, heading: str | None) -> list[str]:
+        """A note found by meaning alone, as the search shows it: the heading of its
+        closest section and its first lines, numbered as notebook__read numbers them."""
+        p = self.root / rel
+        if heading is None or not p.is_file():
+            return []
+        text = p.read_text(newline="")
+        if self._owned_by_user(rel):
+            text = self.cfg.substitute(text)
+        lines = lines_of(text)[0]
+        start = 2 if lines and is_stamp(lines[0]) else 1
+        if heading:
+            start = next((n + 1 for n in range(1, len(lines) + 1)
+                          if (m := _HEADING.match(lines[n - 1])) and m[1] == heading), start)
+        out = [f"  ## {heading} (by meaning)" if heading else "  (top of the note, by meaning)"]
+        none = re.compile(r"(?!)")
+        for k in range(start, len(lines) + 1):
+            line = lines[k - 1]
+            if len(out) > 2 * SEARCH_CONTEXT + 1 or _HEADING.match(line):
+                break
+            if line.strip() and (heading or not _HEAD_LINE.match(line)):
+                out.append(f"  {k}- {_around(line, none)}")
+        return out
+
     def _found(self, rel: str, terms: list[str]) -> list[str]:
         """The sections of a note where search terms stand, as the search shows them:
         heading, then the first matching line with up to SEARCH_CONTEXT lines of that
@@ -1038,6 +1101,7 @@ SEARCH_SECTIONS = 3     # sections of one note a search shows
 SEARCH_CONTEXT = 1      # lines before and after a matching line (ripgrep -C)
 SEARCH_WIDTH = 160      # characters of one shown line
 _HEADING = re.compile(r"^## +(.+?)\s*$")
+_HEAD_LINE = re.compile(r"^\s*(?:-{3,}|(?:load|keys|class|recall)\s*:.*)\s*$", re.I)
 
 
 def _around(line: str, word) -> str:
@@ -1416,7 +1480,7 @@ UNCLASSED = "unclassed"     # a note without a class line: the leak rule judges 
 def head_line(text: str, key: str) -> list[str] | None:
     """What a note's `key:` head line says, lowercased and split at commas; None without
     one. Head lines are those before its first blank line, after the Last changed line
-    (a `---` line around them is fine): `load:`, `keys:`, `class:`."""
+    (a `---` line around them is fine): `load:`, `keys:`, `class:`, `recall:`."""
     pat = re.compile(rf"^\s*{re.escape(key)}\s*:\s*(.*?)\s*$", re.I)
     for line in unstamped(text).lstrip("\r\n").splitlines():
         if not line.strip():
@@ -1498,17 +1562,29 @@ def _head_at(root: Path, rel: str, mtime: int, size: int) -> str | None:
 SKILL_NOTE = re.compile(r"skills/[^/]+\.md")    # its note on a skill, which comes with it
 
 
-def recall_keys(root: Path, rel: str, user: str) -> list[str]:
-    """The keys a note comes up by on its own, in [your memory] (skills/recall.py) and a
-    routine's {{on_mind}} (schedules/variables.py): none for a note it carries in full or
-    with `load: off` (load_of), nor for its note on a skill (SKILL_NOTE), which comes with
-    skills__load and skills__read_guide."""
+def recall_head(root: Path, rel: str, user: str) -> str | None:
+    """The head of a note that may come up on its own, in [your memory] (skills/recall.py)
+    and a routine's {{on_mind}} (schedules/variables.py); None for a note it carries in
+    full or with `load: off` (load_of), and for its note on a skill (SKILL_NOTE), which
+    comes with skills__load and skills__read_guide."""
     if SKILL_NOTE.fullmatch(rel):
-        return []
+        return None
     head = note_head(root, rel)
     if head is None or load_of(rel, head, user) is not None:
-        return []
-    return keys_line(head)
+        return None
+    return head
+
+
+def recall_keys(root: Path, rel: str, user: str) -> list[str]:
+    """The keys a note comes up by on its own (recall_head)."""
+    head = recall_head(root, rel, user)
+    return keys_line(head) if head is not None else []
+
+
+def keys_only(head: str) -> bool:
+    """A note whose `recall: keys` line keeps it to its keys: it never comes up by
+    meaning (skills/recall.py)."""
+    return "keys" in (head_line(head, "recall") or [])
 
 
 def without_load(text: str) -> str:

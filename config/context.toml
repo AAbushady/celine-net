@@ -9,9 +9,12 @@
 #
 # The agent's memory: a note whose `keys:` line names a word or phrase of the new message or
 # the start of its last reply brings up its sections, graded by embedding similarity,
-# under [your memory] at the end of the message (server/celine/skills/recall.py).
+# under [your memory] at the end of the message (server/celine/skills/recall.py). With
+# Recall by meaning on (Settings, Features), a section also comes back with no key when it
+# is similar enough to the message on its own.
 
 memory_floor = 0.5  # how similar a section must be to the conversation to come back (0 to 1)
+memory_meaning_floor = 0.675  # the same for a section that comes with no key (0 to 1)
 memory_sections = 3 # at most this many sections per message
 memory_tokens = 1500  # in at most this many tokens
 

@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, TypeVar
 
 import anyio
+import sqlite_vec
 
 from ..db.migrate import BUSY_MS, log_path, notebook_db
 from .bus import TOOL_EVENTS, for_pages, lands, place_of
@@ -64,6 +65,10 @@ def connect(path: Path) -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     for p in _PRAGMAS:
         conn.execute(p)
+    # vector distances: the notebook's section vectors (skills/note_vectors.py)
+    conn.enable_load_extension(True)
+    sqlite_vec.load(conn)
+    conn.enable_load_extension(False)
     attach(conn, path)
     return conn
 

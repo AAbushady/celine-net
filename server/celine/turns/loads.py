@@ -34,8 +34,8 @@ from ..core.statuses import LIVE_TURNS_SQL
 from ..conversations.samples import PATH as SAMPLES   # carried whole, whatever its size
 from ..skills.notebook import carried_text, inside, load_of, note_head, read_note
 
-DEFAULTS = {"memory_floor": 0.5, "memory_sections": 3, "memory_tokens": 1500,
-            "result_tokens": 10_000}
+DEFAULTS = {"memory_floor": 0.5, "memory_meaning_floor": 0.675, "memory_sections": 3,
+            "memory_tokens": 1500, "result_tokens": 10_000}
 WHOLE = ("memory_sections", "memory_tokens", "result_tokens")
 KEY_REPLY = 300          # the characters of its last reply a key is looked for in
 ALWAYS_MAX = 1536        # bytes of an always-loaded note carried whole; past it its head
@@ -83,6 +83,8 @@ def share_problem(key: str, value) -> str | None:
         return f"unknown key {key}, ignored."
     if key == "memory_floor" and not (number and 0 <= value <= 1):
         return "memory_floor is a similarity from 0 to 1, such as 0.5."
+    if key == "memory_meaning_floor" and not (number and 0 <= value <= 1):
+        return "memory_meaning_floor is a similarity from 0 to 1, such as 0.675."
     if key == "memory_sections" and not (number and value == int(value)
                                          and 0 <= value <= 20):
         return "memory_sections is a whole number from 0 to 20, such as 3."

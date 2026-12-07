@@ -39,10 +39,11 @@ LINES = (
     "status from another one says which it came from. A feeling says where it came from: "
     "as you put it (mind__feel) with your why, or as the appraisal read that turn, which you "
     "can read back yourself.",
-    "- [your memory] at the end of a message: sections of your notes whose keys came up, "
-    "the best match first, each with its path, heading, similarity and date. A note you "
-    "changed in this chat says so and when: what it says about this chat is your own "
-    "account of it. Read the note for the rest.",
+    "- [your memory] at the end of a message: sections of your notes that came up by a key "
+    "or by meaning, the best match first, each with how it came, its path, heading, "
+    "similarity and date. A note you changed in this chat says so and when: what it says "
+    "about this chat is your own account of it. Read the note for the rest. A line under "
+    "the head instead says when no notes came and why, or that nothing matched.",
     "- [also working now]: your other chats working at the same time.",
     "- [your notes]: notes from your notebook, written by you unless their tag says "
     "otherwise.",

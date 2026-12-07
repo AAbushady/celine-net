@@ -406,7 +406,10 @@ profile `embedder` (`COMPOSE_PROFILES=embedder` in `.env`).
   does one input at a time anyway, so more slots buy nothing. For the same reason an index
   build sends 16 passages in one request at a time (`batch`, `workers` in `config/kb.toml`):
   a memory lookup waits behind a few seconds of it, not minutes. A lookup embeds only the
-  note sections no earlier one did (`skills/recall.py`).
+  note sections no earlier one did (`skills/recall.py`); with Recall by meaning on
+  (Settings, Features) and its index ready, only its own words: the notebook's sections
+  are embedded in the background, four in a request (`skills/note_vectors.py`), and their
+  vectors kept in `var/notebook/.index.db`.
 - **Another model.** Set `EMBEDDER_MODEL` in `.env` and check `query_prefix` in
   `config/kb.toml`, which fits Qwen3-Embedding. The larger 4B took 148 s for one batch of 128
   passages on 4 cores, and four at once ran past the app's 300 s limit. A larger model needs

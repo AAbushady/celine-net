@@ -260,7 +260,9 @@ schema. `var/log.db` is the append-only part, pruned by count: `events`
 `raw_responses` (what went to and came from the model), `terminal_commands`;
 `db/migrations/log/0001_schema.sql`. Every file keeps its version in its header
 (`PRAGMA user_version`). The notebook's index
-(`notebook_index`, `notebook_fts`) is `var/notebook/.index.db`, beside the notes and
+(`notebook_index`, `notebook_fts`, and the section vectors of Recall by meaning:
+`notebook_vec_notes`, `notebook_vec_sections`, `notebook_vecs`, `notebook_vec_meta`,
+`skills/note_vectors.py`) is `var/notebook/.index.db`, beside the notes and
 backed up with them; `db/migrations/notebook/0001_schema.sql` and later files; startup's
 reconcile rebuilds it from the files, by each note's text hash (`notebook_index.content`),
 so an edit outside the app that keeps the length is seen. The `Store` opens celine.db and attaches log.db as `log` and
@@ -521,11 +523,20 @@ an unfreeze; then it goes whole.
 The agent's memory block, before it in the same stored row, first line `[your memory]`
 (`skills/recall.py`): the sections of the notes whose `keys:` line comes up in the
 message or its last reply, graded by the cosine similarity of their embedding to the
-talk's (`kb/semantic.query_embedder`). Only a section at or over `memory_floor` comes
-back, the best first, at most `memory_sections` in `memory_tokens` tokens
-(`var/settings/context.toml`); each entry is `### path#heading (similarity, last
-changed)`, and a note this conversation's own call changed last adds `, you changed it in
-this chat, <when>` there (`recall.own_changes`: a call of the notebook or the mind that
+talk's (`kb/semantic.query_embedder`), and with Recall by meaning on (`settings/features.py`)
+and its index ready, the closest sections of the other notes too. That index
+(`skills/note_vectors.py`, the feature's runner in `skills/part.py`) keeps a vector per
+section as recall cuts it (a long one in chunks, scored by its best), made in the
+background in requests of four chunks on a BACKGROUND ticket, so a message embeds only
+its own words and waits behind at most one such request; the first model of the Topic
+search role owns it, another first model makes every vector again, and a later model that
+gives other vectors abstains. Until the index is ready, and while it abstains, the block is
+keyed and embeds the sections live. A keyed section comes back at or over
+`memory_floor`, one by meaning at or over `memory_meaning_floor`, never from a note with a
+`recall: keys` head line; the best first, at most `memory_sections` in `memory_tokens`
+tokens (`var/settings/context.toml`); each entry is `### path#heading (by key or by
+meaning, similarity, last changed)`, and a note this conversation's own call changed last
+adds `, you changed it in this chat, <when>` there (`recall.own_changes`: a call of the notebook or the mind that
 ended well names its note in `display.path`; the file is no newer than the call). A
 section the agent kept a feeling with ends its line with `, you felt "<its words>"`
 (`skills/note_feelings.py`: `felt` on notebook__write and notebook__edit, kept by the hash
@@ -536,8 +547,11 @@ a `notebook__read` on this branch shows (`recall.whole_reads`: its row's `displa
 since the last compaction and within `history_messages`, not shortened in the last
 request, the note no newer than the read), nor a section shown on this branch since the
 last compaction unless it changed. An embedding model that does not
-answer gives `[your memory] no notes came with this message: <why>` and nothing else. The report
-(`report.notebook`) keeps the query and every candidate with its score and state.
+answer gives `[your memory] no notes came with this message: <why>` and nothing else; by
+meaning, a message nothing matched gives `[your memory] nothing in your notes matched this
+message.`, and in a sub-agent's conversation `nothing under your folder <folder> matched
+this message.` The report (`report.notebook`) keeps the query and every candidate with how
+it came, its score and state.
 
 What the build decides is kept per conversation: the aging mark (`context_state`:
 `aged_through`, `turns`) and the summaries (`compactions`). The tail (rebuilt every
@@ -1162,7 +1176,8 @@ verb, as in Settings). Overrides carry a `client_seq`; an older one is ignored.
 `notebook`: `write(path, content, summary, mode)`, `read(path, from_line)` (each line as
 `<n>:<hash>| text`), `edit(path, edits, summary)` (hashline edits by `n:hash` anchors;
 every anchor is checked before anything changes, a stale one refuses the call),
-`search` (FTS5 over summary and body), `list`, `move`, `delete`, and over what the
+`search` (FTS5 over summary and body, merged by reciprocal rank with the notes closest in
+meaning once Recall by meaning's index is ready), `list`, `move`, `delete`, and over what the
 notebook keeps (below) `list_versions`, `read_version`, `list_deleted`, `read_deleted`,
 `restore`. Files live under
 `var/notebook/`, confined, any format; the index is `notebook_index` and `notebook_fts`

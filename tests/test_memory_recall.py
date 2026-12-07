@@ -83,7 +83,8 @@ async def test_sections_come_back_graded_best_first_over_the_floor(store, tmp_pa
     cid = await conversations.create(store)
     text, report = await _say(store, cfg, cid, "is NOOR climbing today?")
     assert text.startswith(recall.HEAD + " ")
-    assert text.index("### people/noor.md#Climbing (1.00, ") < text.index("### people/noor.md (0.")
+    assert text.index("### people/noor.md#Climbing (by key, 1.00, ") < \
+        text.index("### people/noor.md (by key, 0.")
     assert "bakery" not in text and "lore/plain.md" not in text, "below the floor; no keys"
     states = {c["id"]: c["state"] for c in report["candidates"]}
     assert states == {"people/noor.md#Climbing": recall.SHOWN, "people/noor.md": recall.SHOWN,
@@ -247,14 +248,14 @@ async def test_a_note_this_chats_own_call_changed_last_says_so(store, tmp_path):
     await store.write(lambda c: wrote(c, "2099-01-01T10:00:00.000+00:00"))
     text, _ = await _say(store, cfg, cid, "is noor climbing today?")
     mark = f", {recall.OWN}, Thu 1 Jan 10:00)\n"
-    assert "### people/noor.md#Climbing (1.00, " in text and text.count(mark) == 2, text
+    assert "### people/noor.md#Climbing (by key, 1.00, " in text and text.count(mark) == 2, text
     theirs, _ = await _say(store, cfg, other, "is noor climbing today?")
-    assert "### people/noor.md#Climbing (1.00, " in theirs and recall.OWN not in theirs
+    assert "### people/noor.md#Climbing (by key, 1.00, " in theirs and recall.OWN not in theirs
     # the note is newer than the call: someone else changed it last
     await _answer(store, cid)
     await store.write(lambda c: wrote(c, "2000-01-01T10:00:00.000+00:00"))
     later, _ = await _say(store, cfg, cid, "noor climbing again?")
-    assert "### people/noor.md#Climbing (1.00, " in later and recall.OWN not in later
+    assert "### people/noor.md#Climbing (by key, 1.00, " in later and recall.OWN not in later
     # a call that failed, a read and another skill's call changed nothing of the note
     await store.write(lambda c: c.execute(
         "UPDATE tool_calls SET finished_at='2099-01-01T10:00:00.000+00:00', state='error'"))
@@ -281,7 +282,7 @@ async def test_a_section_says_the_feeling_kept_with_its_text(store, tmp_path):
     await note_feelings.keep(store, "people/noor.md", NOOR, old, "worried", "c0")
     cid = await conversations.create(store)
     text, _ = await _say(store, cfg, cid, "is noor climbing today?")
-    assert '### people/noor.md#Climbing (1.00, ' in text
+    assert '### people/noor.md#Climbing (by key, 1.00, ' in text
     assert text.count(', you felt "glad")\n') == 2 and "worried" not in text, text
     assert text.index("#Climbing") < text.index("### people/noor.md ("), "similarity first"
 

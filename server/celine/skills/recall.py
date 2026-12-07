@@ -1,37 +1,51 @@
 """What a new user message brings back from its notebook, graded: `[your memory]`.
 
-Candidates: the notes whose `keys:` line comes up in the talk (the message and the first
-turns/loads.KEY_REPLY characters of its last reply before it; loads.key_in: a whole
-word or phrase, any case), cut into sections at their `## ` headings (the lines before
-the first heading are a section too), at most NOTE_SECTIONS of one note and CANDIDATES in
-all, taken from every note alike. Each section is graded by the cosine similarity of
-its embedding to the talk's (the Embeddings task, kb/semantic.query_embedder). A
-section's vector is kept in memory by its text and the model that made it (KEPT of
-them, the least recently used go first), so a message embeds the talk and only the
-sections no earlier message embedded, in one call. The message waits EMBED_SECONDS for
-it; a call still running then goes on, and the next message finds what it made (on a CPU
-embedder a section takes about a second). A section comes back only at or over `memory_floor`,
-the best first, at most `memory_sections` of them in at most `memory_tokens` tokens
-(var/settings/context.toml, turns/loads.read_shares).
+The notes that may come up (`_notes`): not one it carries in full now (an always note,
+one it or the user loaded, its note on a loaded skill) or with `load: off`
+(notebook.recall_head), not one left out here or outside a sub-agent's folder, nor one
+whose whole text a notebook__read shows on this branch (whole_reads: since the last
+compaction, within `history_messages`, not shortened in the last request, and the note
+no newer than the read). Each is cut into sections at its `## ` headings (the lines
+before the first heading are a section too).
 
-Never: a note it carries in full now (an always note, one it or the user loaded, its
-note on a loaded skill), a note with `load: off` (notebook.recall_keys), one left out
-here or outside a sub-agent's folder, one whose whole text a notebook__read shows on this
-branch (whole_reads: since the last compaction, within `history_messages`, not shortened
-in the last request, and the note no newer than the read), nor a section shown on this
-branch since the last compaction, unless it changed since. A note this conversation's
-own calls changed last says so in its section's line, with when (OWN): what it says
-about this conversation is its own account.
-A section it kept a feeling with (skills/note_feelings.py) says that feeling in its line;
-the order never uses it. When the embedding model does not answer, the block says so and
-nothing comes back: there is no word-only substitute.
+By key: a note whose `keys:` line comes up in the talk (the message and the first
+turns/loads.KEY_REPLY characters of its last reply before it; loads.key_in: a whole word
+or phrase, any case) brings its first NOTE_SECTIONS sections, taken from every note
+alike up to CANDIDATES in all. Each is graded by the cosine similarity of its embedding to
+the talk's and comes back at or over `memory_floor`.
+
+By meaning, with Recall by meaning on and its index ready (skills/note_vectors.py): the
+sections are embedded in the background, so a message embeds only the talk, and the
+sections of the notes with no key in the talk come too, the best first up to what is left
+of CANDIDATES, each at or over the higher `memory_meaning_floor`; a note with `recall:
+keys` never comes this way. A section whose stored vectors are not those of its text now
+is not graded until the index has it (NOT_YET). Until the index is ready, and while the
+model that answers gives other vectors than the index's, only keys bring notes, and the
+talk and their sections are embedded live: a section's vector is kept in memory by its
+text and the model that made it (KEPT of them, the least recently used go first), so a
+message embeds the talk and only the sections no earlier message embedded, in one call.
+
+The message waits EMBED_SECONDS for its vectors; a live call still running then goes on,
+and the next message finds what it made (on a CPU embedder a section takes about a
+second). The best come back first, at most `memory_sections` of them in at most
+`memory_tokens` tokens (var/settings/context.toml, turns/loads.read_shares), never a
+section shown on this branch since the last compaction, unless it changed since. Each
+line says how it came (by key or by meaning), its similarity and when the note last
+changed; a note this conversation's own calls changed last says so, with when (OWN): what
+it says about this conversation is its own account. A section it kept a feeling with
+(skills/note_feelings.py) says that feeling in its line; the order never uses it.
+
+What it says when nothing comes, one line under the head: the embedding model did not
+answer in time or at all (there is no word-only substitute); and, by meaning, nothing in
+the notes matched (NOTHING), or in a sub-agent's conversation nothing under its folder
+did (NOTHING_UNDER). Keyed and live, no key in the talk is no block at all.
 
 The block is added to the end of the message once (turns/message_context.py: stored, sent
 byte-identically after) by the notebook skill's message_context hook, where its mind runs
 (skills/places.py, the mind skill's places) and never with automatic context off. Its report
-(`message_context.report.notebook`): the query, the floor, every candidate section with
-its key, score and state (`shown`, `below the floor`, `shown before`, `no room`), and
-the error when the embedding model did not answer.
+(`message_context.report.notebook`): the query, the floors, every candidate section with
+how it came, its key, score and state (`shown`, `below the floor`, `shown before`, `no
+room`, `not indexed yet`), and the error when the embedding model did not answer.
 """
 from __future__ import annotations
 
@@ -59,10 +73,16 @@ CALL_SECONDS = 300.0     # one embedding call may take this long, after the mess
 KEPT = 4000              # section vectors kept in memory (about 4 KB each)
 LATE = (f"the embedding model took more than {EMBED_SECONDS:g} s; what it makes is kept "
         "for the next message")
+LATE_QUERY = f"the embedding model took more than {EMBED_SECONDS:g} s"
+NO_NOTES = f"{HEAD} no notes came with this message: "      # and why
+NOTHING = f"{HEAD} nothing in your notes matched this message."
+NOTHING_UNDER = HEAD + " nothing under your folder {folder} matched this message."
+BY_KEY, BY_MEANING = "by key", "by meaning"
 SHOWN = "shown"
 BELOW = "below the floor"
 BEFORE = "shown before"
 NO_ROOM = "no room"
+NOT_YET = "not indexed yet"
 _HEADING = re.compile(r"^## +(.+?)\s*$", re.M)
 
 
@@ -203,34 +223,48 @@ def _settled(work: asyncio.Future) -> None:
         work.exception()
 
 
+
+
 async def block(cfg, store, cid: str, tid: str, message: dict
                 ) -> tuple[str, dict] | None:
     """(the `[your memory]` block, its report) for the new user message `message`: the
-    block empty when no section passed, None when nothing came up (no key in the talk,
-    or not here)."""
-    from ..kb.embed import SemanticError, cosine
-    from . import notebook, notebook_index
+    block empty when no section passed and one did before or waits for the index, a
+    null line when nothing matched, None when nothing came up keyed and live (no key in
+    the talk) or it does not run here."""
+    from . import note_vectors
     from .places import offered
     from ..turns import loads
-    from ..backends import tokens
     from ..turns.message_context import history_limit
-    from . import note_feelings
     s = loads.shares(cfg)
     f = await store.read(lambda c: _facts(c, cid, tid, message["id"], history_limit(cfg)))
     if f is None or not offered("mind", f["place"]) or not f["auto"]:
         return None
     talk = "\n".join([message.get("content") or "", f["reply"][:loads.KEY_REPLY]]).strip()
-    root, user = cfg.agent.notebook, (getattr(cfg, "user", "") or "").lower()
+    notes = await _notes(cfg, store, cid, f, talk)
+    index = await note_vectors.index(cfg, store)
+    if index is not None:
+        got = await _by_vectors(cfg, store, f, s, talk, notes, index)
+        if got is not None:
+            return got
+    return await _keyed(cfg, store, f, s, talk, notes)
+
+
+async def _notes(cfg, store, cid: str, f: dict, talk: str) -> dict[str, dict]:
+    """The notes that may come up for this message, by path: {key, meaning, mtime},
+    `key` the one of its keys the talk names (None without), `meaning` whether it may
+    come by meaning (no `recall: keys` line)."""
+    from . import notebook, notebook_index
+    from ..turns import loads
     from ..turns.context import unseen
+    root, user = cfg.agent.notebook, (getattr(cfg, "user", "") or "").lower()
     stubbed = unseen(cid)                   # its newest read went short in the last request
-    found: list[dict] = []
+    out: dict[str, dict] = {}
     for r in await notebook_index.list(store, f["folder"]):
         rel = r["path"]
         if rel in f["off"] or not notebook.inside(rel, f["folder"]):
             continue
-        key = loads.key_in(talk, notebook.recall_keys(root, rel, user))
-        text = notebook.read_note(root, rel) if key else None
-        if text is None:
+        head = notebook.recall_head(root, rel, user)
+        if head is None:
             continue
         try:
             mtime = (root / rel).stat().st_mtime
@@ -238,21 +272,47 @@ async def block(cfg, store, cid: str, tid: str, message: dict
             continue
         if rel not in stubbed and _in_view(f["read"].get(rel), mtime):
             continue                        # a read shows all of it on this branch
-        date = f"{datetime.fromtimestamp(mtime):%-d %b %Y}" + _own(f["own"].get(rel), mtime, cfg)
-        shown = sections(cfg.substitute(text))
-        raw = note_feelings.hashes(text)       # a feeling is kept by the text as written
-        for i, (heading, part) in enumerate(shown[:NOTE_SECTIONS]):
-            sid = f"{rel}#{heading}" if heading else rel
-            found.append({"id": sid, "key": key, "date": date, "nth": i,
-                          "text": _cut(part, rel), "hash": _hash(part),
-                          "felt": raw[i][1] if len(raw) == len(shown) else None})
+        out[rel] = {"key": loads.key_in(talk, notebook.keys_line(head)),
+                    "meaning": not notebook.keys_only(head), "mtime": mtime}
+    return out
+
+
+def _entries(cfg, f: dict, rel: str, text: str, mtime: float, by: str, key: str | None,
+             nths: set[int] | None = None) -> list[dict]:
+    """The candidates of one note: its first NOTE_SECTIONS sections, or the ones `nths`
+    names, each with its id, how it came, the note's date, its text as shown and the hash
+    its feeling is kept by (skills/note_feelings.py)."""
+    from . import note_feelings
+    date = f"{datetime.fromtimestamp(mtime):%-d %b %Y}" + _own(f["own"].get(rel), mtime, cfg)
+    shown = sections(cfg.substitute(text))
+    raw = note_feelings.hashes(text)       # a feeling is kept by the text as written
+    out = []
+    for i, (heading, part) in enumerate(shown):
+        if (i >= NOTE_SECTIONS) if nths is None else (i not in nths):
+            continue
+        sid = f"{rel}#{heading}" if heading else rel
+        out.append({"id": sid, "by": by, "key": key, "date": date, "nth": i,
+                    "text": _cut(part, rel), "hash": _hash(part), "score": None,
+                    "felt": raw[i][1] if len(raw) == len(shown) else None})
+    return out
+
+
+async def _keyed(cfg, store, f: dict, s: dict, talk: str, notes: dict[str, dict]
+                 ) -> tuple[str, dict] | None:
+    """[your memory] by key alone, the talk and the sections embedded live."""
+    from ..kb.embed import SemanticError, cosine
+    from . import notebook
+    root = cfg.agent.notebook
+    found: list[dict] = []
+    for rel, n in notes.items():
+        text = notebook.read_note(root, rel) if n["key"] else None
+        if text is not None:
+            found += _entries(cfg, f, rel, text, n["mtime"], BY_KEY, n["key"])
     if not found:
         return None
     # each note's first section, then each one's second, and so on: the cut takes from
     # every note alike (a stable sort keeps the notes' order within one rank)
     found = sorted(found, key=lambda x: x["nth"])[:CANDIDATES]
-    felt = await store.read(lambda c: note_feelings.felt_of(
-        c, [x["felt"] for x in found if x["felt"]]))
     report: dict = {"query": talk, "floor": s["memory_floor"],
                     "candidates": [], "shown": []}
     work = asyncio.ensure_future(asyncio.to_thread(
@@ -266,32 +326,123 @@ async def block(cfg, store, cid: str, tid: str, message: dict
             raise SemanticError(LATE) from None
     except SemanticError as e:
         report["error"] = str(e)
-        report["candidates"] = [{"id": x["id"], "key": x["key"]} for x in found]
+        report["candidates"] = [{"id": x["id"], "by": x["by"], "key": x["key"]}
+                                for x in found]
         # it says that nothing came, so a memory it has cannot be laid at this block's door
-        return f"{HEAD} no notes came with this message: {e}", report
+        return f"{NO_NOTES}{e}", report
     for x, v in zip(found, vecs):
         x["score"] = round(cosine(q, v), 3)
+    return await _render(store, f, s, found, report, None)
+
+
+async def _by_vectors(cfg, store, f: dict, s: dict, talk: str, notes: dict[str, dict],
+                      index: dict) -> tuple[str, dict] | None:
+    """[your memory] from the stored section vectors (skills/note_vectors.py): only the
+    talk is embedded. The keyed notes' sections first, then the best of the others by
+    meaning. None when the model that answers gives other vectors than the index's: the
+    message is keyed and live then."""
+    from ..kb.embed import SemanticError
+    from . import note_vectors, notebook
+    report: dict = {"query": talk, "floor": s["memory_floor"],
+                    "meaning_floor": s["memory_meaning_floor"], "candidates": [],
+                    "shown": []}
+    work = asyncio.ensure_future(asyncio.to_thread(note_vectors.query, cfg, index, talk))
+    try:
+        try:
+            qv = await asyncio.wait_for(asyncio.shield(work), EMBED_SECONDS)
+        except TimeoutError:
+            _late.add(work)
+            work.add_done_callback(_settled)
+            raise SemanticError(LATE_QUERY) from None
+    except note_vectors.Mismatch:
+        return None
+    except SemanticError as e:
+        report["error"] = str(e)
+        return f"{NO_NOTES}{e}", report
+    scored = await store.read(lambda c: note_vectors.scores(c, qv, f["folder"]))
+    root = cfg.agent.notebook
+    texts: dict[str, str | None] = {}
+
+    def now(rel: str) -> tuple[str | None, dict[int, list[str]]]:
+        """The note's text and its sections' chunk hashes as it is now."""
+        if rel not in texts:
+            texts[rel] = notebook.read_note(root, rel)
+        text = texts[rel]
+        return text, note_vectors.hashes(note_vectors.cut(cfg, rel, text)) if text else {}
+
+    found: list[dict] = []
+    for rel, n in notes.items():
+        if not n["key"]:
+            continue
+        text, cut = now(rel)
+        if text is None:
+            continue
+        for x in _entries(cfg, f, rel, text, n["mtime"], BY_KEY, n["key"]):
+            got = scored.get((rel, x["nth"]))
+            if got is not None and got["hashes"] == cut.get(x["nth"]):
+                x["score"] = got["score"]
+            found.append(x)
+    found = sorted(found, key=lambda x: x["nth"])[:CANDIDATES]
+    per: dict[str, int] = {}
+    for (rel, nth), got in sorted(scored.items(), key=lambda kv: -kv[1]["score"]):
+        n = notes.get(rel)
+        if n is None or n["key"] or not n["meaning"] or per.get(rel, 0) >= NOTE_SECTIONS:
+            continue
+        if len(found) >= CANDIDATES:
+            break
+        per[rel] = per.get(rel, 0) + 1
+        sid = f"{rel}#{got['heading']}" if got["heading"] else rel
+        x: dict = {"id": sid, "by": BY_MEANING, "key": None, "score": got["score"]}
+        if got["score"] >= s["memory_meaning_floor"]:
+            text, cut = now(rel)
+            if text is not None and got["hashes"] == cut.get(nth):
+                x = _entries(cfg, f, rel, text, n["mtime"], BY_MEANING, None, {nth})[0]
+                x["score"] = got["score"]
+            else:
+                x["score"] = None              # the note changed since it was indexed
+        found.append(x)
+    null = NOTHING_UNDER.format(folder=f["folder"]) if f["folder"] else NOTHING
+    return await _render(store, f, s, found, report, null)
+
+
+async def _render(store, f: dict, s: dict, found: list[dict], report: dict,
+                  null: str | None) -> tuple[str, dict]:
+    """The block and its report from the graded candidates, the best first: each at or
+    over its floor (`memory_floor` by key, `memory_meaning_floor` by meaning), not shown
+    before on this branch, while there is room. With none shown, `null` when no candidate
+    passed its floor or waits for the index, else ""."""
+    from ..backends import tokens
+    from . import note_feelings
+    felt = await store.read(lambda c: note_feelings.felt_of(
+        c, [x["felt"] for x in found if x.get("felt")]))
     counter = tokens.counter(None)
     lines, used = [], 0
-    for x in sorted(found, key=lambda x: -x["score"]):
-        said = f', you felt "{felt[x["felt"]]}"' if x["felt"] in felt else ""
-        entry = f"### {x['id']} ({x['score']:.2f}, {x['date']}{said})\n{x['text']}"
-        cost = counter.estimate(entry)
-        if x["score"] < s["memory_floor"]:
+    for x in sorted(found, key=lambda x: (x["score"] is None, -(x["score"] or 0))):
+        floor = s["memory_floor"] if x["by"] == BY_KEY else s["memory_meaning_floor"]
+        if x["score"] is None:
+            x["state"] = NOT_YET
+        elif x["score"] < floor:
             x["state"] = BELOW
         elif f["shown"].get(x["id"]) == x["hash"]:
             x["state"] = BEFORE
-        elif len(lines) >= s["memory_sections"] or used + cost > s["memory_tokens"]:
-            x["state"] = NO_ROOM
         else:
-            x["state"] = SHOWN
-            lines.append(entry)
-            used += cost
-            report["shown"].append({"id": x["id"], "hash": x["hash"]})
-        report["candidates"].append({k: x[k] for k in ("id", "key", "score", "state")})
+            said = f', you felt "{felt[x["felt"]]}"' if x["felt"] in felt else ""
+            entry = (f"### {x['id']} ({x['by']}, {x['score']:.2f}, {x['date']}{said})\n"
+                     f"{x['text']}")
+            cost = counter.estimate(entry)
+            if len(lines) >= s["memory_sections"] or used + cost > s["memory_tokens"]:
+                x["state"] = NO_ROOM
+            else:
+                x["state"] = SHOWN
+                lines.append(entry)
+                used += cost
+                report["shown"].append({"id": x["id"], "hash": x["hash"]})
+        report["candidates"].append({k: x[k] for k in ("id", "by", "key", "score", "state")})
     report["tokens"] = used
-    if not lines:
-        return "", report
-    return "\n\n".join([f"{HEAD} sections of your notes this message brings up, "
-                        "the best match first (similarity from 0 to 1, last changed):",
-                        *lines]), report
+    if lines:
+        return "\n\n".join([f"{HEAD} sections of your notes this message brings up, the "
+                            "best match first (how it came, similarity from 0 to 1, last "
+                            "changed):", *lines]), report
+    if null is not None and not any(x["state"] in (BEFORE, NOT_YET) for x in found):
+        return null, report
+    return "", report

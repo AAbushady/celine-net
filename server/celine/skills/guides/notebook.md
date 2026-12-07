@@ -39,7 +39,12 @@ first blank line:
   {{username}}'s new message or the start of your last reply (a whole word or phrase, in
   any case; `art` does not come up in "start"), the parts of the note under its `## `
   headings that match the message best come back under [your memory]. Give a note the
-  words its topic comes up with: names, places, things, nicknames.
+  words its topic comes up with: names, places, things, nicknames. With Recall by meaning
+  on, a part of a note can also come back with no key, when the message is about what it
+  holds; each part under [your memory] says whether it came by key or by meaning.
+- `recall: keys` keeps the note to its keys: it comes back under [your memory] only when
+  one of its keys comes up, never by meaning. Give it to a note that should come back only
+  when you or {{username}} name it.
 - `class: public`, `informal`, `nsfw` or `sensitive` says what kind of text the note
   holds: public (anyone may see it), informal (personal but harmless), nsfw (adult, not for
   the public), sensitive (private: health, money, addresses, secrets). Give each note the
@@ -124,7 +129,9 @@ first blank line:
   first. Each note comes with its day, summary and keys, and each section that matches
   with its heading and the matching line between its neighbours, numbered as
   `notebook__read` numbers them: read from that line when you need more, or not at all
-  when the lines already answer. Use it before
+  when the lines already answer. With Recall by meaning on it also finds notes by what
+  they mean; one found that way alone shows its closest part's heading and first lines.
+  Use it before
   you redo work, and when {{username}} asks what you know about something. When searches
   keep finding only notes you have already seen, read them instead: after 8 such
   searches in a row, no search is run.

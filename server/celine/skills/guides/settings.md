@@ -31,8 +31,9 @@ thing Settings saves at once:
 - `tools`: each skill and tool, on or off.
 - `services`: the addresses of the shellbox, the browser and web search.
 - `email`, `vault`: their accounts.
-- `context`: your memory's numbers, `memory_floor`, `memory_sections`, `memory_tokens`,
-  and `result_tokens`, the most one tool result takes.
+- `context`: your memory's numbers, `memory_floor`, `memory_meaning_floor` (for a
+  section that comes by meaning, with no key), `memory_sections`, `memory_tokens`, and
+  `result_tokens`, the most one tool result takes.
 - `forms.<id>`: a plugin's form.
 - `forms.mac`: your Mac. While it is not connected, its `copy` holds the setup command:
   {{username}} pastes that one line into Terminal on the Mac, and it installs everything

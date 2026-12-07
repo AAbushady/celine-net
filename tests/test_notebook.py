@@ -326,6 +326,42 @@ async def test_a_search_shows_each_matching_section_with_its_lines_to_read_from(
     assert read.splitlines()[0].startswith("7:") and "Noor climbs" in read.splitlines()[0]
 
 
+async def test_a_search_finds_notes_by_meaning_once_the_index_is_ready(store, cfg, monkeypatch):
+    """With Recall by meaning's index ready (skills/note_vectors.py), the word matches and
+    the notes closest in meaning are merged; a note found by meaning alone shows its
+    closest section's heading and first lines. Before, words only."""
+    from celine.kb import semantic
+    from celine.kb.embed import PROBES, truncate
+    from celine.skills import note_vectors
+
+    def vec(t: str) -> list[float]:
+        t = t.lower()
+        return [float(t.count("kite") + t.count("gust")), float(t.count("tulip"))] + [0.05] * 6
+    fp = tuple(tuple(truncate(vec(p), 8)) for p in PROBES)
+    model = note_vectors.Model("home/embed", True, fp, {
+        "url": "http://embedder/v1/embeddings", "model": "embed", "dims": 8,
+        "query_prefix": ""}, lambda s, texts: [vec(t) for t in texts])
+    monkeypatch.setattr(note_vectors, "_models", lambda c: iter([model]))
+    monkeypatch.setattr(note_vectors, "_query_model", lambda c: model)
+    monkeypatch.setattr(semantic, "embeddings_available", lambda c: True)
+    nb = Notebook(cfg)
+    ctx = _ctx("c", store, cfg)
+    await nb.write(ctx, "hobbies/outdoors.md", "## Weekends\nFlying the red kite at the "
+                   "dunes.\nBack home by dark.\n\n## Gear\nSpare line in the blue box.\n",
+                   "outdoors")
+    await nb.write(ctx, "lore/garden.md", "## Spring\nTulip bulbs by the shed.\n", "garden")
+    assert (await nb.search(ctx, "gusts")).content == "No note contains 'gusts'."
+    while await note_vectors.one_pass(cfg, store):
+        pass
+    out = (await nb.search(ctx, "gusts")).content
+    head, *found = out.splitlines()
+    assert head.startswith("hobbies/outdoors.md (") and "garden" not in out, out
+    assert found[0] == "  ## Weekends (by meaning)"
+    assert re.fullmatch(r"  \d+- Flying the red kite at the dunes\.", found[1]), found
+    out = (await nb.search(ctx, "tulip gusts")).content
+    assert re.findall(r"^(\S+\.md) ", out, re.M) == ["lore/garden.md", "hobbies/outdoors.md"]
+
+
 async def test_the_stamp_has_no_anchor_and_text_as_a_list_is_joined(store, cfg):
     """The agent's real edits: 27 failed trying to edit line 1 (the stamp), and a text sent as a
     list of lines crashed. Line 1 shows plain, and a list joins instead of crashing."""
