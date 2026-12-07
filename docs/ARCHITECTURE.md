@@ -551,9 +551,11 @@ answer gives `[your memory] no notes came with this message: <why>` and nothing 
 meaning, a message nothing matched gives `[your memory] nothing in your notes matched this
 message.`, and in a sub-agent's conversation `nothing under your folder <folder> matched
 this message.` Once a day the first block in the agent's own conversations (not a
-sub-agent's) opens with `[your memory] yesterday, <day>: ...`: the sections yesterday's
-blocks showed by key and by meaning, and how many of each came from a note changed in the
-24 hours before its message (`recall._yesterday`, days in the app's zone). The report
+sub-agent's) opens with `[your memory] yesterday, <day>, in <n> blocks: ...`: the
+sections yesterday's blocks showed by key and by meaning, how many of each came from a
+note changed in the 24 hours before its message, the sections shown before the count
+began and the blocks the embedding model did not answer for (`recall._yesterday`, days in
+the app's zone); a day with no block says so. The report
 (`report.notebook`) keeps the query, every candidate with how it came, its score and
 state, every section shown with how it came and when its note last changed (`shown`), and
 on the day's first block `day` and the count (`yesterday`).

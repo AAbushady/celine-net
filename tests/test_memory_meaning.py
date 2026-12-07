@@ -201,9 +201,9 @@ async def test_the_first_block_of_a_day_counts_yesterdays_sections_and_the_fresh
     two = await conversations.create(store)
     text, report = await _kept(store, cfg, two, BREEZE, "2026-10-05T15:00:00.000+00:00")
     assert text.startswith(
-        "[your memory] yesterday, Sun 4 Oct: 0 sections of your notes came by key (0 from "
-        "notes changed in the 24 hours before) and 2 by meaning (0 from notes changed in "
-        "the 24 hours before).\n\n[your memory] sections of your notes"), text
+        "[your memory] yesterday, Sun 4 Oct, in 1 block: 0 sections of your notes came by "
+        "key (0 from notes changed in the 24 hours before) and 2 by meaning (0 from notes "
+        "changed in the 24 hours before).\n\n[your memory] sections of your notes"), text
     assert [(s["id"], s["by"], s["changed"]) for s in report["shown"]] == [
         (f"hobbies/outdoors.md{part}", recall.BY_MEANING, "2026-10-01T12:00:00.000+00:00")
         for part in ("", "#Weekends")], "the note's head and the Weekends part"
@@ -226,15 +226,52 @@ async def test_the_first_block_of_a_day_counts_yesterdays_sections_and_the_fresh
     text, report = await _kept(store, cfg, three, "any news from the lighthouse?",
                                "2026-10-06T13:00:00.000+00:00")
     assert text == (
-        "[your memory] yesterday, Mon 5 Oct: 1 section of your notes came by key (1 from "
-        "notes changed in the 24 hours before) and 3 by meaning (1 from notes changed in "
-        "the 24 hours before).\n\n" + recall.NOTHING)
+        "[your memory] yesterday, Mon 5 Oct, in 3 blocks: 1 section of your notes came by "
+        "key (1 from notes changed in the 24 hours before) and 3 by meaning (1 from notes "
+        "changed in the 24 hours before).\n\n" + recall.NOTHING)
     assert report["day"] == "2026-10-06"
-    assert report["yesterday"] == {recall.BY_KEY: [1, 1], recall.BY_MEANING: [3, 1]}
+    assert report["yesterday"] == {"blocks": 3, recall.BY_KEY: [1, 1],
+                                   recall.BY_MEANING: [3, 1], "unrecorded": 0, "unanswered": 0}
     await _answer(store, three)
     text, report = await _kept(store, cfg, three, "any news from the lighthouse?",
                                "2026-10-06T14:00:00.000+00:00")
     assert text == recall.NOTHING and "day" not in report
+
+
+async def test_the_count_says_which_kind_of_null_it_is(store, tmp_path, home):
+    """A zero is told from an empty day: the count names the sections shown before it
+    began (no lane kept) and the blocks the embedding model did not answer for, and a day
+    with no block says so. Before the first block there is nothing to count."""
+    cfg = _cfg(tmp_path)
+    await _notes(store, cfg, {"hobbies/outdoors.md": KITES})
+    await _index(store, cfg)
+
+    async def stored(at, report):
+        cid = await conversations.create(store)
+        mid, _, _ = await user_says(store, cid, "hello")
+        await store.write(lambda c: c.execute(
+            "UPDATE messages SET created_at=? WHERE id=?", (at, mid)))
+        await store.write(lambda c: c.execute(
+            "INSERT INTO message_context(message_id, text, report) VALUES(?,?,?) ON "
+            "CONFLICT(message_id) DO UPDATE SET text=excluded.text, report=excluded.report",
+            (mid, "", json.dumps({"notebook": report}))))
+    await stored("2026-10-03T09:00:00.000+00:00",
+                 {"shown": [{"id": "hobbies/outdoors.md#Gear", "hash": "0123456789ab"}]})
+    await stored("2026-10-03T10:00:00.000+00:00",
+                 {"shown": [], "candidates": [], "error": recall.LATE_QUERY})
+    text, _ = await _kept(store, cfg, await conversations.create(store), BREEZE,
+                          "2026-10-04T12:00:00.000+00:00")
+    assert text.startswith(
+        "[your memory] yesterday, Sat 3 Oct, in 2 blocks: 0 sections of your notes came by "
+        "key (0 from notes changed in the 24 hours before) and 0 by meaning (0 from notes "
+        "changed in the 24 hours before), 1 more came before the count began, with no "
+        "record of how, and 1 block brought no notes because the embedding model did not "
+        "answer.\n\n[your memory] sections of your notes"), text
+    text, report = await _kept(store, cfg, await conversations.create(store),
+                               "any news from the lighthouse?", "2026-10-06T12:00:00.000+00:00")
+    assert text == "[your memory] yesterday, Mon 5 Oct: no message brought a [your memory] " \
+                   "block.\n\n" + recall.NOTHING
+    assert report["yesterday"]["blocks"] == 0
 
 
 async def test_the_section_that_holds_the_answer_comes_with_its_date_and_feeling(

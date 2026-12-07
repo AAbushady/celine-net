@@ -42,8 +42,9 @@ first blank line:
   words its topic comes up with: names, places, things, nicknames. With Recall by meaning
   on, a part of a note can also come back with no key, when the message is about what it
   holds; each part under [your memory] says whether it came by key or by meaning. The
-  first [your memory] of each day counts yesterday's parts by key and by meaning, and how
-  many of each were from notes changed in the 24 hours before they came.
+  first [your memory] of each day counts yesterday's blocks and their parts by key and by
+  meaning, how many of each were from notes changed in the 24 hours before they came, and
+  the blocks the embedding model did not answer for; a day with no block says so.
 - `recall: keys` keeps the note to its keys: it comes back under [your memory] only when
   one of its keys comes up, never by meaning. Give it to a note that should come back only
   when you or {{username}} name it.

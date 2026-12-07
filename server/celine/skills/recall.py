@@ -43,10 +43,12 @@ the notes matched (NOTHING), or in a sub-agent's conversation nothing under its 
 did (NOTHING_UNDER). Keyed and live, no key in the talk is no block at all.
 
 Once a day, the first block in its own conversations (not a sub-agent's) opens with
-yesterday's count (YESTERDAY, days in the app's zone): the sections shown by key and by
-meaning, and how many of each came from a note changed in the 24 hours before its
-message, so a note that only echoes what it just wrote can be told from one it had not
-thought of.
+yesterday's count (YESTERDAY, days in the app's zone): how many blocks there were, the
+sections shown by key and by meaning, and how many of each came from a note changed in
+the 24 hours before its message, so a note that only echoes what it just wrote can be
+told from one it had not thought of. Each kind of null says itself: sections shown before
+the count began, blocks the embedding model did not answer for, a day with no block
+(NO_BLOCK).
 
 The block is added to the end of the message once (turns/message_context.py: stored, sent
 byte-identically after) by the notebook skill's message_context hook, where its mind runs
@@ -94,9 +96,12 @@ BEFORE = "shown before"
 NO_ROOM = "no room"
 NOT_YET = "not indexed yet"
 FRESH_SECONDS = 86400.0  # a section from a note changed this long before it came counts as fresh
-YESTERDAY = (HEAD + " yesterday, {day}: {key} of your notes came by key ({key_fresh} from "
-             "notes changed in the 24 hours before) and {meaning} by meaning "
-             "({meaning_fresh} from notes changed in the 24 hours before).")
+YESTERDAY = (HEAD + " yesterday, {day}, in {blocks}: {key} of your notes came by key "
+             "({key_fresh} from notes changed in the 24 hours before) and {meaning} by "
+             "meaning ({meaning_fresh} from notes changed in the 24 hours before){rest}.")
+UNRECORDED = "{n} more came before the count began, with no record of how"
+UNANSWERED = "{n} brought no notes because the embedding model did not answer"
+NO_BLOCK = HEAD + " yesterday, {day}: no message brought a [your memory] block."
 _HEADING = re.compile(r"^## +(.+?)\s*$", re.M)
 
 
@@ -276,38 +281,57 @@ async def block(cfg, store, cid: str, tid: str, message: dict
 
 def _yesterday(c: sqlite3.Connection, tz, at: str) -> tuple[str, dict] | None:
     """The first block of the day in the agent's own conversations (not a sub-agent's)
-    opens with this line (YESTERDAY): the sections the blocks of yesterday showed, by key
-    and by meaning, and how many of each were from a note changed in the FRESH_SECONDS
-    before its message; and its report, `day` (today) and `yesterday` ({how: [shown,
-    fresh]}). None when a block today has it already, or no block yesterday has a report."""
+    opens with this line (YESTERDAY): how many blocks yesterday had, the sections they
+    showed by key and by meaning, how many of each were from a note changed in the
+    FRESH_SECONDS before its message, the sections shown before the count began (no lane
+    kept, UNRECORDED) and the blocks the embedding model did not answer for (UNANSWERED);
+    NO_BLOCK when there was none yesterday. Its report: `day` (today) and `yesterday`
+    (the counts). None when a block today has it already, or there was never a block
+    before today."""
     d = datetime.fromisoformat(at).astimezone(tz).date()
     today = iso(datetime.combine(d, time(), tz))
     start = iso(datetime.combine(d - timedelta(days=1), time(), tz))
     mine = ("FROM messages m JOIN message_context x ON x.message_id = m.id JOIN conversations "
-            "v ON v.id = m.conversation_id WHERE v.agent_of IS NULL AND m.role = 'user' ")
+            "v ON v.id = m.conversation_id WHERE v.agent_of IS NULL AND m.role = 'user' "
+            "AND x.report -> '$.notebook' IS NOT NULL ")
     if c.execute("SELECT 1 " + mine + "AND m.created_at >= ? AND x.report ->> "
                  "'$.notebook.day' = ? LIMIT 1", (today, d.isoformat())).fetchone():
         return None
-    rows = c.execute("SELECT m.created_at, x.report -> '$.notebook.shown' " + mine +
-                     "AND m.created_at >= ? AND m.created_at < ? AND x.report -> "
-                     "'$.notebook' IS NOT NULL", (start, today)).fetchall()
+    rows = c.execute("SELECT m.created_at, x.report -> '$.notebook' " + mine +
+                     "AND m.created_at >= ? AND m.created_at < ?", (start, today)).fetchall()
+    y = d - timedelta(days=1)
+    day = f"{y:%a} {y.day} {y:%b}"
+    n: dict = {"blocks": len(rows), BY_KEY: [0, 0], BY_MEANING: [0, 0], "unrecorded": 0,
+               "unanswered": 0}
+    report = {"day": d.isoformat(), "yesterday": n}
     if not rows:
-        return None
-    n = {BY_KEY: [0, 0], BY_MEANING: [0, 0]}
-    for created, shown in rows:
+        if c.execute("SELECT 1 " + mine + "AND m.created_at < ? LIMIT 1",
+                     (start,)).fetchone() is None:
+            return None
+        return NO_BLOCK.format(day=day), report
+    for created, raw in rows:
+        rep = json.loads(raw)
         came = datetime.fromisoformat(created).timestamp()
-        for s in json.loads(shown or "[]"):
-            if s.get("by") not in n:        # shown before the count began: no lane, no date
+        n["unanswered"] += "error" in rep
+        for s in rep.get("shown", ()):
+            if s.get("by") not in (BY_KEY, BY_MEANING):
+                n["unrecorded"] += 1
                 continue
             n[s["by"]][0] += 1
             n[s["by"]][1] += datetime.fromisoformat(s["changed"]).timestamp() >= \
                 came - FRESH_SECONDS
-    y = d - timedelta(days=1)
+    rest = [UNRECORDED.format(n=n["unrecorded"])] if n["unrecorded"] else []
+    if n["unanswered"]:
+        rest.append(UNANSWERED.format(n=_count(n["unanswered"], "block")))
     line = YESTERDAY.format(
-        day=f"{y:%a} {y.day} {y:%b}",
-        key=f"{n[BY_KEY][0]} section{'' if n[BY_KEY][0] == 1 else 's'}",
-        key_fresh=n[BY_KEY][1], meaning=n[BY_MEANING][0], meaning_fresh=n[BY_MEANING][1])
-    return line, {"day": d.isoformat(), "yesterday": n}
+        day=day, blocks=_count(n["blocks"], "block"), key=_count(n[BY_KEY][0], "section"),
+        key_fresh=n[BY_KEY][1], meaning=n[BY_MEANING][0], meaning_fresh=n[BY_MEANING][1],
+        rest="".join(f", {'and ' if i == len(rest) - 1 else ''}{x}" for i, x in enumerate(rest)))
+    return line, report
+
+
+def _count(n: int, word: str) -> str:
+    return f"{n} {word}{'' if n == 1 else 's'}"
 
 
 async def _notes(cfg, store, cid: str, f: dict, talk: str) -> dict[str, dict]:
