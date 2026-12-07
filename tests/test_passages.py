@@ -62,6 +62,21 @@ def test_build_is_incremental_and_every_message_is_mapped(tmp_path, monkeypatch)
     assert kb.file.read_sync(passages.status)["ready"] is True
 
 
+def test_an_archive_never_built_is_due_and_an_empty_one_is_not(tmp_path, monkeypatch):
+    """The scheduled refresh skipped an archive that no build had cut yet, so an import
+    never reached topic search on its own."""
+    monkeypatch.setattr(semantic, "embed_sync", fake_embed)
+    empty = ChatKB(id="empty", title="Empty", platform="whatsapp", path=tmp_path / "e.db")
+    assert not empty.file.read_sync(semantic.due)
+    kb = chat_kb(tmp_path)
+    fill(kb, "g1", [(f"n{i}", T0 + i * MIN, None if i % 2 else "noor", f"boat talk {i}")
+                    for i in range(20)])
+    assert kb.file.read_sync(passages.status)["passages"] == 0
+    assert kb.file.read_sync(semantic.due)
+    semantic.build(embed_cfg(), kb, CTX)
+    assert not kb.file.read_sync(semantic.due)
+
+
 def test_a_new_way_of_writing_passages_cuts_every_chat_again_once(tmp_path, monkeypatch):
     monkeypatch.setattr(semantic, "embed_sync", fake_embed)
     kb = chat_kb(tmp_path)
