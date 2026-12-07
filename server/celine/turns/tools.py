@@ -565,15 +565,28 @@ def _lenient(args: dict | None, schema: dict) -> dict | None:
 def _takes(schema: dict) -> str:
     """A tool's parameters in one line: each name, its type, required ones marked."""
     props, required = schema.get("properties", {}), set(schema.get("required", []))
-    return ", ".join(f"{k} ({_WORD.get(_kind(p) or '', 'a value')}"
-                     + (", required)" if k in required else ")")
+    return ", ".join(f"{k} ({_says(p)}" + (", required)" if k in required else ")")
                      for k, p in props.items()) or "no parameters"
+
+
+def _says(prop: dict) -> str:
+    """A parameter's type in words: `one of best, first, last`, `a list of strings`, `a
+    string`. An enum or a list inside an anyOf (an optional one) is said as itself."""
+    one = next((x for x in [*(prop.get("anyOf") or ()), prop]
+                if x.get("enum") or _kind(x) == "array"), prop)
+    if opts := [o for o in one.get("enum") or () if o is not None]:
+        return "one of " + ", ".join(map(str, opts))
+    if _kind(one) == "array":
+        return "a list of " + _ITEMS.get(_kind(one.get("items") or {}) or "", "values")
+    return _WORD.get(_kind(prop) or "", "a value")
 
 
 # lists and objects are left to the tools: several read a string as one (a comma list)
 _FITS = {"string": (str,), "integer": (int,), "number": (int, float), "boolean": (bool,)}
 _WORD = {"string": "a string", "integer": "a whole number", "number": "a number",
          "boolean": "true or false"}
+_ITEMS = {"string": "strings", "integer": "whole numbers", "number": "numbers",
+          "boolean": "true or false values"}
 
 
 def _kind(prop: dict) -> str | None:

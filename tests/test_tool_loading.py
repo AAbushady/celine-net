@@ -137,6 +137,21 @@ async def test_a_call_by_name_is_checked_against_the_real_schema(store):
     assert rows[1][:2] == ("mac__tool02", "ok") and RAN == [{"tool": 2, "command": "sw_vers"}]
 
 
+def test_the_one_line_says_an_enum_by_its_values_and_a_list_by_its_items():
+    from celine.turns.tools import _takes
+    schema = {"type": "object", "required": ["order"], "properties": {
+        "order": {"type": "string", "enum": ["best", "first", "last"]},
+        "tags": {"type": "array", "items": {"type": "string"}},
+        "days": {"anyOf": [{"type": "array", "items": {"type": "integer"}}, {"type": "null"}]},
+        "mode": {"anyOf": [{"type": "string", "enum": ["fast", "slow"]}, {"type": "null"}]},
+        "parts": {"type": "array", "items": {"type": "object"}},
+        "limit": {"type": "integer"}}}
+    assert _takes(schema) == ("order (one of best, first, last, required), "
+                              "tags (a list of strings), days (a list of whole numbers), "
+                              "mode (one of fast, slow), parts (a list of values), "
+                              "limit (a whole number)")
+
+
 async def test_a_skill_loads_with_its_part_and_note_and_a_big_one_by_name(store, tmp_path):
     cfg = notes_cfg(tmp_path)
     reg = _registry(cfg)
