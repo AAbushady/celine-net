@@ -142,6 +142,28 @@ async def test_a_note_known_by_its_own_label_comes_back_by_meaning(store, tmp_pa
     assert "\u2014" not in text and "\u2013" not in text
 
 
+async def test_a_talk_naming_the_keys_of_many_notes_leaves_the_meaning_lane_its_room(
+        store, tmp_path, home):
+    """The keyed sections of a talk whose words are keys of many notes filled every
+    candidate slot, so in a busy chat no section ever came by meaning: each lane keeps
+    CANDIDATES of its own, and a keyed note is graded on every section, not its first ones."""
+    cfg = _cfg(tmp_path)
+    clubs = {f"clubs/night{i:02d}.md": f"keys: pier\n\n## Night {i}\nChess openings for "
+             f"the club.\n" for i in range(recall.CANDIDATES + 5)}
+    late = ("keys: pier\n\n" + "".join(f"## Tide {i}\nChess openings again.\n\n"
+                                       for i in range(recall.NOTE_SECTIONS + 2))
+            + "## Lamp\nThe breeze off the pier gets windy at dusk.\n")
+    await _notes(store, cfg, {"hobbies/outdoors.md": KITES, "lore/coast.md": late, **clubs})
+    await _index(store, cfg)
+    cid = await conversations.create(store)
+    text, report = await _say(store, cfg, cid, "down at the pier, what do you get up to "
+                                               "when the breeze picks up?")
+    assert "### hobbies/outdoors.md#Weekends (by meaning, " in text, text
+    assert "### lore/coast.md#Lamp (by key, " in text, "the answer past the first sections"
+    lanes = [c["by"] for c in report["candidates"]]
+    assert lanes.count(recall.BY_KEY) == recall.CANDIDATES and recall.BY_MEANING in lanes
+
+
 async def test_the_section_that_holds_the_answer_comes_with_its_date_and_feeling(
         store, tmp_path, home):
     """The answer sits in a later section's body, not in the note's head: that section

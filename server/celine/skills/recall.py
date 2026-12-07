@@ -15,9 +15,11 @@ alike up to CANDIDATES in all. Each is graded by the cosine similarity of its em
 the talk's and comes back at or over `memory_floor`.
 
 By meaning, with Recall by meaning on and its index ready (skills/note_vectors.py): the
-sections are embedded in the background, so a message embeds only the talk, and the
-sections of the notes with no key in the talk come too, the best first up to what is left
-of CANDIDATES, each at or over the higher `memory_meaning_floor`; a note with `recall:
+sections are embedded in the background, so a message embeds only the talk; every section
+of a keyed note is graded from its stored vector, the best CANDIDATES kept, and the
+sections of the notes with no key in the talk come too, the best CANDIDATES of their own
+(a talk whose words are keys of many notes never fills the meaning lane's room), each at
+or over the higher `memory_meaning_floor`; a note with `recall:
 keys` never comes this way. A section whose stored vectors are not those of its text now
 is not graded until the index has it (NOT_YET). Until the index is ready, and while the
 model that answers gives other vectors than the index's, only keys bring notes, and the
@@ -377,20 +379,26 @@ async def _by_vectors(cfg, store, f: dict, s: dict, talk: str, notes: dict[str, 
         text, cut = now(rel)
         if text is None:
             continue
-        for x in _entries(cfg, f, rel, text, n["mtime"], BY_KEY, n["key"]):
+        # every section of a keyed note is graded, its vector being stored: a later
+        # section's answer comes up as well as the first ones
+        for x in _entries(cfg, f, rel, text, n["mtime"], BY_KEY, n["key"], set(cut)):
             got = scored.get((rel, x["nth"]))
             if got is not None and got["hashes"] == cut.get(x["nth"]):
                 x["score"] = got["score"]
             found.append(x)
-    found = sorted(found, key=lambda x: x["nth"])[:CANDIDATES]
+    # the best CANDIDATES by key, then the best CANDIDATES by meaning: a talk whose words
+    # are keys of many notes leaves the meaning lane its own room
+    found = sorted(found, key=lambda x: (x["score"] is None, -(x["score"] or 0)))[:CANDIDATES]
     per: dict[str, int] = {}
+    meaning = 0
     for (rel, nth), got in sorted(scored.items(), key=lambda kv: -kv[1]["score"]):
         n = notes.get(rel)
         if n is None or n["key"] or not n["meaning"] or per.get(rel, 0) >= NOTE_SECTIONS:
             continue
-        if len(found) >= CANDIDATES:
+        if meaning >= CANDIDATES:
             break
         per[rel] = per.get(rel, 0) + 1
+        meaning += 1
         sid = f"{rel}#{got['heading']}" if got["heading"] else rel
         x: dict = {"id": sid, "by": BY_MEANING, "key": None, "score": got["score"]}
         if got["score"] >= s["memory_meaning_floor"]:
