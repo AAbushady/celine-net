@@ -380,3 +380,38 @@ async def test_a_stop_before_any_word_leaves_no_empty_reply(store, cfg):
         c.execute("SELECT active_leaf_id FROM conversations WHERE id=?", (cid,)).fetchone()[0],
         c.execute("SELECT id FROM messages WHERE role='user'").fetchone()[0]))
     assert (state, replies, leaf) == ("aborted", 0, user)
+
+
+class Edits:
+    name = "pages"
+    description = "Pages."
+
+    @tool(read_only=False)
+    async def edit(self, ctx, path: str, edits: list[dict]) -> ToolResult:
+        """Edit a page."""
+        return ToolResult(f"{len(edits)} edits to {path}: {', '.join(e['op'] for e in edits)}")
+
+
+async def test_a_list_sent_as_text_and_closed_twice_runs_and_its_result_says_what_was_left(
+        store, cfg):
+    """A model wrote edits as `[{...}]}]`, closing its call's own brackets again inside the
+    string, and each such call was refused: a whole list followed only by closing brackets
+    runs as the list, and its result says what the app left off. Other broken JSON is
+    still refused."""
+    reg = _registry(cfg, Edits())
+    cid = await conversations.create(store)
+    whole = '[{"op": "insert", "text": "a"}, {"op": "delete"}]'
+    b = Replies([_calls(("pages__edit", {"path": "a.md", "edits": whole + "}]"})),
+                 _calls(("pages__edit", {"path": "a.md", "edits": whole + " ] }"})),
+                 _calls(("pages__edit", {"path": "a.md", "edits": whole + ', "x"]'})),
+                 [TextDelta("done"), Done(reason="stop")]])
+    await _run(store, cfg, reg, cid, b)
+    rows = await store.read(lambda c: [tuple(r) for r in c.execute(
+        "SELECT tc.state, m.content FROM tool_calls tc JOIN messages m ON "
+        "m.id = tc.result_message_id ORDER BY tc.rowid")])
+    assert rows[0] == ("ok", "2 edits to a.md: insert, delete\n\n"
+                             "[The app read edits without the `}]` after its end.]")
+    assert rows[1] == ("ok", "2 edits to a.md: insert, delete\n\n"
+                             "[The app read edits without the `]}` after its end.]")
+    assert rows[2][0] == "error" and \
+        "edits is a list, and the string sent for it is not valid JSON: Extra data" in rows[2][1]

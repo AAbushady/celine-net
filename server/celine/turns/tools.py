@@ -8,6 +8,7 @@ import re
 import keyword
 import logging
 from dataclasses import replace
+from typing import Any
 
 import anyio
 
@@ -291,6 +292,9 @@ async def _resolve(turn, call, store, cfg, registry, overrides, token, jobs):
         await guard_passes.retell(store, gate.told)   # shutdown: its next result tells them
         return out
     state, result, withheld = out
+    if stray := _stray(call["args"], spec.schema):
+        result = replace(result, content=result.content + stray)
+        out = state, result, withheld
     if state == "error" and not NOT_REFUSED & set(result.display or {}):
         out = state, replace(result, content=result.content + _as_sent(spec, call)), withheld
     if not gate.lines:
@@ -556,10 +560,42 @@ def _lenient(args: dict | None, schema: dict) -> dict | None:
             try:
                 read = json.loads(t)
             except (ValueError, RecursionError):
-                continue
+                if (got := _closed_twice(t, kind)) is None:
+                    continue
+                read = got[0]
             if isinstance(read, _JSON[kind]):
                 out[key] = read
     return out
+
+
+def _closed_twice(text: str, kind: str | None) -> tuple[Any, str] | None:
+    """A list or object sent as a string whose JSON is whole and then followed only by
+    closing brackets, as a model writes `[{...}]}]` when it closes its call's own brackets
+    again inside the string: (the value, those brackets); None for anything else, which
+    _broken_json refuses."""
+    if kind not in _JSON:
+        return None
+    t = text.strip()
+    try:
+        read, end = json.JSONDecoder().raw_decode(t)
+    except (ValueError, RecursionError):
+        return None
+    rest = t[end:].strip()
+    if not re.fullmatch(r"[\]}\s]+", rest) or not isinstance(read, _JSON[kind]):
+        return None
+    return read, re.sub(r"\s+", "", rest)
+
+
+def _stray(args: Any, schema: dict) -> str:
+    """The line a result ends with when _lenient read a list or object without the
+    closing brackets sent after its end, "" when it did not."""
+    if not isinstance(args, dict):
+        return ""
+    props = schema.get("properties", {})
+    left = [f"{key} without the `{got[1]}` after its end"
+            for key, v in args.items() if isinstance(v, str)
+            and (got := _closed_twice(v, _kind(props.get(key) or {}))) is not None]
+    return f"\n\n[The app read {' and '.join(left)}.]" if left else ""
 
 
 def _takes(schema: dict) -> str:
