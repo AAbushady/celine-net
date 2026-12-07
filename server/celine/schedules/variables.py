@@ -5,7 +5,8 @@ when its run starts, each only when the prompt names it:
 - {{needs}}: the needs it feels now, in words (skills/mind.needs_line, skills/needs.py), the
   ones it keeps for its chats left out;
 - {{on_mind}}: the notes whose `keys:` come up in its last thoughts and its last
-  exchange with {{username}} (turns/loads.key_in), each with its summary;
+  exchange with {{username}} (turns/loads.key_in), each with its summary; not a note it
+  carries in full, one with `load: off` or its note on a skill (skills/notebook.recall_keys);
 - {{tool_failures}}: the calls that failed that night up to the run's start, under a line
   that names that window and the totals, then per tool how many and its most frequent
   errors, each with the conversations it happened in by title and short id (a digest
@@ -106,16 +107,18 @@ def last_exchange(c: sqlite3.Connection) -> list[str]:
 
 async def on_mind(app) -> str:
     """The notes its last thoughts and its last exchange name a key of, the most
-    recently touched ON_MIND."""
+    recently touched ON_MIND; a key counts as recall's does (notebook.recall_keys), so a
+    note it carries in full, one with `load: off` or its note on a skill is not named."""
     from ..skills import notebook_index
-    from ..skills.notebook import keys_of
+    from ..skills.notebook import recall_keys
     from ..turns.loads import key_in
     root = app.cfg.agent.notebook if getattr(app.cfg, "agent", None) else None
     said = "\n".join([*last_thoughts(root), *await app.store.read(last_exchange)])
     if root is None or not said.strip():
         return NONE
+    user = (getattr(app.cfg, "user", "") or "").lower()
     hits = [r for r in await notebook_index.list(app.store, order="touched")
-            if key_in(said, keys_of(root, r["path"]))]
+            if key_in(said, recall_keys(root, r["path"], user))]
     return "\n".join(f"- {r['path']}: {r['summary']}" for r in hits[:ON_MIND]) or NONE
 
 

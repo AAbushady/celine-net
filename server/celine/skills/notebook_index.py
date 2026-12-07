@@ -1,26 +1,54 @@
-"""The notebook index: a note's summary, size and last touch, and its full text search,
-next to the files in the notebook (skills/notebook.py), the one notebook.
+"""The notebook index: a note's summary, size, text hash and last touch, and its full
+text search, next to the files in the notebook (skills/notebook.py), the one notebook.
 Plain functions over the store."""
 from __future__ import annotations
 
+import hashlib
 import re
 import sqlite3
 
 from ..core.ids import now
 
 
+def content_hash(body: str) -> str:
+    """The hash of a note's text as the index keeps it (`content`), with its line ends as
+    a read gives them back (CRLF and CR as LF). Notebook.reconcile compares it, so an edit
+    outside the app that keeps the length is seen too."""
+    return hashlib.sha1(body.replace("\r\n", "\n").replace("\r", "\n").encode()
+                        ).hexdigest()[:16]
+
+
+def _words(c: sqlite3.Connection, path: str, summary: str, body: str) -> None:
+    c.execute("DELETE FROM notebook_fts WHERE path=?", (path,))
+    # the index is for finding a note, so the first 64 KB is enough
+    c.execute("INSERT INTO notebook_fts(path,summary,body) VALUES(?,?,?)",
+              (path, summary, body[:65536]))
+
+
 async def upsert(store, path: str, summary: str, nbytes: int, body: str = "") -> None:
     def fn(c: sqlite3.Connection) -> None:
         ts = now()
         c.execute(
-            "INSERT INTO notebook_index(path,summary,bytes,touched_at,created_at) "
-            "VALUES(?,?,?,?,?) ON CONFLICT(path) DO UPDATE SET "
-            "summary=excluded.summary, bytes=excluded.bytes, touched_at=excluded.touched_at",
-            (path, summary, nbytes, ts, ts))
-        c.execute("DELETE FROM notebook_fts WHERE path=?", (path,))
-        # the index is for finding a note, so the first 64 KB is enough
-        c.execute("INSERT INTO notebook_fts(path,summary,body) VALUES(?,?,?)",
-                  (path, summary, body[:65536]))
+            "INSERT INTO notebook_index(path,summary,bytes,touched_at,created_at,content) "
+            "VALUES(?,?,?,?,?,?) ON CONFLICT(path) DO UPDATE SET "
+            "summary=excluded.summary, bytes=excluded.bytes, touched_at=excluded.touched_at, "
+            "content=excluded.content",
+            (path, summary, nbytes, ts, ts, content_hash(body)))
+        _words(c, path, summary, body)
+
+    await store.write(fn)
+
+
+async def refresh(store, path: str, body: str) -> None:
+    """An entry indexed before the index kept a text hash (notebook/0002): its hash and
+    its words from `body`, its summary, size and last touch left as they are."""
+    def fn(c: sqlite3.Connection) -> None:
+        r = c.execute("SELECT summary FROM notebook_index WHERE path=?", (path,)).fetchone()
+        if r is None:
+            return
+        c.execute("UPDATE notebook_index SET content=? WHERE path=?",
+                  (content_hash(body), path))
+        _words(c, path, r["summary"], body)
 
     await store.write(fn)
 
@@ -42,7 +70,7 @@ async def delete(store, path: str) -> None:
 async def list(store, folder: str | None = None,  # noqa: A001 - the module's word
                order: str = "path") -> list[dict]:
     def fn(c: sqlite3.Connection) -> list[dict]:
-        sql = "SELECT path, summary, bytes, touched_at FROM notebook_index"
+        sql = "SELECT path, summary, bytes, touched_at, content FROM notebook_index"
         args: list = []
         if folder:
             cond, a = _under(folder)

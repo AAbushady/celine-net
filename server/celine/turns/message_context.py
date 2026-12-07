@@ -83,15 +83,15 @@ def history_limit(cfg) -> int | None:
 
 
 def reports(c: sqlite3.Connection, cid: str, mid: str, path: str,
-            limit: int | None) -> list[tuple[str, str, object]]:
+            limit: int | None) -> list[tuple[str, str, str, object]]:
     """The messages before `mid` on its branch that it still sees, newest first, back
-    to the newest compaction or `limit` messages (tool results not counted): (role,
+    to the newest compaction or `limit` messages (tool results not counted): (id, role,
     content, the value at JSON `path` of its block's report, None without one).
     note: the limit counts every message but tool results, so it errs toward one
     more message; context._Plan._cut is the exact cut, made at request time."""
     throughs = {r[0] for r in c.execute(
         "SELECT through_message_id FROM compactions WHERE conversation_id=?", (cid,))}
-    out: list[tuple[str, str, object]] = []
+    out: list[tuple[str, str, str, object]] = []
     seen = 0
     pid = (c.execute("SELECT parent_id FROM messages WHERE id=?", (mid,)).fetchone()
            or [None])[0]
@@ -101,7 +101,8 @@ def reports(c: sqlite3.Connection, cid: str, mid: str, path: str,
                       "WHERE m.id=?", (path, pid)).fetchone()
         if r is None:
             break
-        out.append((r[1], r[2] or "", json.loads(r[3]) if r[3] is not None else None))
+        out.append((pid, r[1], r[2] or "",
+                    json.loads(r[3]) if r[3] is not None else None))
         pid, seen = r[0], seen + (r[1] != "tool")
     return out
 
@@ -110,5 +111,5 @@ def last_report(c: sqlite3.Connection, cid: str, mid: str, path: str,
                 limit: int | None):
     """The newest value at JSON `path` of a block it still sees before `mid`
     (reports), None when there is none."""
-    return next((v for _, _, v in reports(c, cid, mid, path, limit) if v is not None),
+    return next((v for *_, v in reports(c, cid, mid, path, limit) if v is not None),
                 None)

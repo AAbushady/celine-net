@@ -1,14 +1,17 @@
 """[your memory] (skills/recall.py): the sections of the notes whose keys come up in the
 talk, graded by embedding similarity, only at or over the floor, at most the cap, the
 best first, each once per branch until it changes; not for notes it carries in full,
-`load: off`, left out here, outside a sub-agent's folder, nor with automatic context
-off; an embedding model that does not answer is said, with nothing instead."""
+`load: off`, left out here, outside a sub-agent's folder, one a read in view shows whole,
+nor with automatic context off; an embedding model that does not answer is said, with
+nothing instead."""
 from __future__ import annotations
 
 import json
 import math
+import os
 import threading
 from collections import OrderedDict
+from datetime import datetime
 
 import pytest
 
@@ -281,3 +284,70 @@ async def test_a_section_says_the_feeling_kept_with_its_text(store, tmp_path):
     assert '### people/noor.md#Climbing (1.00, ' in text
     assert text.count(', you felt "glad")\n') == 2 and "worried" not in text, text
     assert text.index("#Climbing") < text.index("### people/noor.md ("), "similarity first"
+
+
+READ_AT = "2026-10-01T10:00:00.000+00:00"
+
+
+def _mtime(cfg, rel: str, at: str) -> None:
+    t = datetime.fromisoformat(at).timestamp()
+    os.utime(cfg.agent.notebook / rel, (t, t))
+
+
+def _read(c, cid: str, whole: bool, rel: str = "people/noor.md") -> None:
+    """The one notebook__read (`r1`) of `rel`, by the newest reply in `cid`, ended at
+    READ_AT."""
+    reply = c.execute("SELECT id FROM messages WHERE conversation_id=? AND role='assistant' "
+                      "ORDER BY rowid DESC LIMIT 1", (cid,)).fetchone()[0]
+    c.execute("INSERT OR REPLACE INTO tool_calls(id, message_id, name, arguments, state, "
+              "display, finished_at) VALUES('r1', ?, 'notebook__read', ?, 'ok', ?, ?)",
+              (reply, json.dumps({"path": rel}),
+               json.dumps({"path": rel, "whole": whole}), READ_AT))
+
+
+async def test_a_note_a_read_in_view_shows_whole_stays_out(store, tmp_path, monkeypatch):
+    """Its text is in view as that read's result, so its sections under [your memory]
+    would be its words twice. It comes back when the read showed only part of it, the
+    note changed after the read, the last request shortened the read, or a summary
+    covers it."""
+    from celine.turns import context
+    cfg = _cfg(tmp_path)
+    await write_notes(store, cfg, {"people/noor.md": NOOR})
+    _mtime(cfg, "people/noor.md", "2026-10-01T09:00:00+00:00")
+    cid = await conversations.create(store)
+    assert await _say(store, cfg, cid, "hello") is None
+    await _answer(store, cid)
+    await store.write(lambda c: _read(c, cid, whole=True))
+    assert await _say(store, cfg, cid, "is noor climbing today?") is None, "read whole"
+    await _answer(store, cid)
+    assert await _say(store, cfg, cid, "and noor at the bakery?") is None, "still in view"
+    await _answer(store, cid)
+
+    await store.write(lambda c: _read(c, cid, whole=False))
+    text, _ = await _say(store, cfg, cid, "noor climbing?")
+    assert "### people/noor.md#Climbing (" in text, "a read of part of it"
+    await _answer(store, cid)
+
+    await store.write(lambda c: c.execute("UPDATE tool_calls SET display=? WHERE id='r1'",
+                                          (json.dumps({"path": "people/noor.md",
+                                                       "whole": True}),)))
+    _mtime(cfg, "people/noor.md", "2026-10-01T10:00:01+00:00")
+    text, _ = await _say(store, cfg, cid, "noor climbing?")
+    assert "### people/noor.md#Climbing (" in text, "changed after the read"
+    await _answer(store, cid)
+
+    _mtime(cfg, "people/noor.md", "2026-10-01T09:00:00+00:00")
+    monkeypatch.setitem(context._unseen, cid, frozenset({"people/noor.md"}))
+    text, _ = await _say(store, cfg, cid, "noor climbing?")
+    assert "### people/noor.md#Climbing (" in text, "the last request shortened the read"
+    await _answer(store, cid)
+    monkeypatch.delitem(context._unseen, cid)
+    assert await _say(store, cfg, cid, "noor climbing?") is None
+    await _answer(store, cid)
+
+    await store.write(lambda c: c.execute(
+        "INSERT INTO compactions(id, conversation_id, through_message_id, trigger, "
+        "covers_messages, created_at) VALUES('k', ?, "
+        "(SELECT message_id FROM tool_calls WHERE id='r1'), 'auto', 4, ?)", (cid, READ_AT)))
+    text, _ = await _say(store, cfg, cid, "noor climbing?")
+    assert "### people/noor.md#Climbing (" in text, "a summary covers the read"

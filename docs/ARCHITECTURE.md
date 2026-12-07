@@ -261,8 +261,9 @@ schema. `var/log.db` is the append-only part, pruned by count: `events`
 `db/migrations/log/0001_schema.sql`. Every file keeps its version in its header
 (`PRAGMA user_version`). The notebook's index
 (`notebook_index`, `notebook_fts`) is `var/notebook/.index.db`, beside the notes and
-backed up with them; `db/migrations/notebook/0001_schema.sql`; startup's reconcile
-rebuilds it from the files. The `Store` opens celine.db and attaches log.db as `log` and
+backed up with them; `db/migrations/notebook/0001_schema.sql` and later files; startup's
+reconcile rebuilds it from the files, by each note's text hash (`notebook_index.content`),
+so an edit outside the app that keeps the length is seen. The `Store` opens celine.db and attaches log.db as `log` and
 the index as `notebook` on the same connection, so a write spans them in one transaction
 and a read joins across them in one SQL; the attached files have no foreign keys into
 celine.db, so a purge deletes their rows by name (`conversations/store.py`,
@@ -529,8 +530,12 @@ ended well names its note in `display.path`; the file is no newer than the call)
 section the agent kept a feeling with ends its line with `, you felt "<its words>"`
 (`skills/note_feelings.py`: `felt` on notebook__write and notebook__edit, kept by the hash
 of the section's text, so a section that changes no longer shows it; the order never uses
-it). Not for a note it carries in full or with `load: off`, nor a section shown on
-this branch since the last compaction unless it changed. An embedding model that does not
+it). Not for a note it carries in full or with `load: off`, nor its note on a skill
+(`notebook.recall_keys`, the rule `{{on_mind}}` counts by too), nor a note whose whole text
+a `notebook__read` on this branch shows (`recall.whole_reads`: its row's `display.whole`,
+since the last compaction and within `history_messages`, not shortened in the last
+request, the note no newer than the read), nor a section shown on this branch since the
+last compaction unless it changed. An embedding model that does not
 answer gives `[your memory] no notes came with this message: <why>` and nothing else. The report
 (`report.notebook`) keeps the query and every candidate with its score and state.
 

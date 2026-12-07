@@ -183,9 +183,12 @@ class Notebook:
     async def reconcile(self, store) -> dict[str, int]:
         """The files and the index agree at startup. A
         text file the index does not know (restored from a backup, written outside the
-        app) is indexed with a stand-in summary; a file whose size changed outside the
-        app is re-indexed; an entry whose file is gone is dropped. tools/ is generated
-        and skipped."""
+        app) is indexed with a stand-in summary; a file whose text changed outside the
+        app (its hash, notebook_index.content_hash) is re-indexed with its summary; an
+        entry whose file is gone is dropped. An entry indexed before the index kept a
+        hash is re-indexed when its size changed, else only gets its hash and words
+        (notebook_index.refresh), so its last touch stays. tools/ is generated and
+        skipped."""
         return await self._reconcile_one(store)
 
     async def _reconcile_one(self, store) -> dict[str, int]:
@@ -208,10 +211,13 @@ class Notebook:
                 await notebook_index.upsert(store, rel, "found on disk, no summary yet",
                                              len(body), body)
                 added += 1
-            elif rows[rel]["bytes"] != len(body):
-                await notebook_index.upsert(store, rel, rows[rel]["summary"], len(body),
-                                             body)
-                changed += 1
+            elif (had := rows[rel]["content"]) != notebook_index.content_hash(body):
+                if had or rows[rel]["bytes"] != len(body):
+                    await notebook_index.upsert(store, rel, rows[rel]["summary"], len(body),
+                                                 body)
+                    changed += 1
+                else:
+                    await notebook_index.refresh(store, rel, body)
         for rel in rows:
             if not (self.root / rel).is_file():
                 await notebook_index.delete(store, rel)
@@ -394,9 +400,13 @@ class Notebook:
         content = head + body
         from ..turns import context
         context.seen(ctx.conversation_id, path)     # in view again: it may be changed
+        # every line shown: [your memory] leaves the note out while this result is in
+        # view (skills/recall.py whole_reads)
+        whole = first == 1 and end == len(lines) and shown >= total
         return ToolResult(content=content, display={"path": path, "bytes": len(text),
                                                     "owner": self.owner(path),
-                                                    "class": class_line(text)})
+                                                    "class": class_line(text),
+                                                    "whole": whole})
 
     @tool(read_only=False, destructive=False)
     async def export(
@@ -1005,8 +1015,8 @@ class Notebook:
 
     def _heads(self, rel: str) -> str:
         """` [keys: a, b] [class]` of one note, ` [no keys]` without keys."""
-        keys = keys_of(self.root, rel)
-        cls = class_line(read_note(self.root, rel, head=True) or "")
+        head = note_head(self.root, rel) or ""
+        keys, cls = keys_line(head), class_line(head)
         out = f" [keys: {', '.join(keys)}]" if keys else " [no keys]"
         return out + (f" [{cls}]" if cls != UNCLASSED else "")
 
@@ -1469,20 +1479,36 @@ def load_of(rel: str, head: str, user: str) -> str | None:
     return "always" if mine else None
 
 
-def keys_of(root: Path, rel: str) -> list[str]:
-    """A note's `keys:` words (keys_line), read again only when the note's mtime
-    changed."""
-    p = root / rel
+def note_head(root: Path, rel: str) -> str | None:
+    """A note's head (read_note with `head`), read again only when its mtime or size
+    changed: every turn start and every message look at each note's head lines, so a
+    note costs a stat there, not a read."""
     try:
-        mtime = p.stat().st_mtime_ns
+        st = (root / rel).stat()
     except OSError:
-        return []
-    return list(_keys_at(root, rel, mtime))
+        return None
+    return _head_at(root, rel, st.st_mtime_ns, st.st_size)
 
 
 @lru_cache(maxsize=4096)
-def _keys_at(root: Path, rel: str, mtime: int) -> tuple[str, ...]:
-    return tuple(keys_line(read_note(root, rel, head=True) or ""))
+def _head_at(root: Path, rel: str, mtime: int, size: int) -> str | None:
+    return read_note(root, rel, head=True)
+
+
+SKILL_NOTE = re.compile(r"skills/[^/]+\.md")    # its note on a skill, which comes with it
+
+
+def recall_keys(root: Path, rel: str, user: str) -> list[str]:
+    """The keys a note comes up by on its own, in [your memory] (skills/recall.py) and a
+    routine's {{on_mind}} (schedules/variables.py): none for a note it carries in full or
+    with `load: off` (load_of), nor for its note on a skill (SKILL_NOTE), which comes with
+    skills__load and skills__read_guide."""
+    if SKILL_NOTE.fullmatch(rel):
+        return []
+    head = note_head(root, rel)
+    if head is None or load_of(rel, head, user) is not None:
+        return []
+    return keys_line(head)
 
 
 def without_load(text: str) -> str:

@@ -477,6 +477,54 @@ async def test_a_read_stops_after_to_line(store, cfg):
     assert out.is_error and out.content == "to_line (2) is above from_line (3)."
 
 
+async def test_a_read_says_whether_it_showed_every_line(store, cfg):
+    """`display.whole`: [your memory] leaves a note out while such a read is in view
+    (skills/recall.py whole_reads)."""
+    nb = Notebook(cfg)
+    ctx = _ctx("c", store, cfg)
+    await _note(nb, ctx)
+    assert (await nb.read(ctx, "opinions/food.md")).display["whole"] is True
+    assert (await nb.read(ctx, "opinions/food.md", to_line=2)).display["whole"] is False
+    assert (await nb.read(ctx, "opinions/food.md", from_line=2)).display["whole"] is False
+    long = "".join(f"- day {i}: " + "waves and gulls " * 12 + "\n" for i in range(200))
+    await nb.write(ctx, "lore/sea.md", long, "the sea")
+    small = ToolContext("c", "t", "x", store, cfg, None,  # type: ignore[arg-type]
+                        max_output_tokens=600)
+    out = await nb.read(small, "lore/sea.md")
+    assert "Next part: notebook__read(" in out.content and out.display["whole"] is False
+
+
+async def test_reconcile_sees_an_outside_edit_that_keeps_the_length(store, cfg):
+    """The index keeps each note's text hash (notebook/0002), so a file changed outside
+    the app to the same length is indexed again with its summary. An entry from before the
+    hash gets its hash and words with its last touch kept, or is indexed again when its
+    size changed."""
+    nb = Notebook(cfg)
+    ctx = _ctx("c", store, cfg)
+    await nb.write(ctx, "opinions/food.md", NOTE, "food")
+    p = cfg.agent.notebook / "opinions/food.md"
+    p.write_text(p.read_text().replace("gross", "salty"))
+    assert await nb.reconcile(store) == {"added": 0, "changed": 1, "removed": 0}
+    hits = await notebook_index.search(store, "salty")
+    assert [(h["path"], h["summary"]) for h in hits] == [("opinions/food.md", "food")]
+    assert await nb.reconcile(store) == {"added": 0, "changed": 0, "removed": 0}
+
+    then = "2026-09-01T10:00:00.000+00:00"
+    await store.write(lambda c: c.execute(
+        "UPDATE notebook_index SET content='', touched_at=?", (then,)))
+    p.write_text(p.read_text().replace("salty", "sweet"))
+    assert await nb.reconcile(store) == {"added": 0, "changed": 0, "removed": 0}
+    [row] = await notebook_index.list(store)
+    assert row["content"] == notebook_index.content_hash(p.read_text())
+    assert row["touched_at"] == then and row["summary"] == "food"
+    assert [h["path"] for h in await notebook_index.search(store, "sweet")] == \
+        ["opinions/food.md"]
+    await store.write(lambda c: c.execute("UPDATE notebook_index SET content=''"))
+    p.write_text(p.read_text() + "- tea: yes\n")
+    assert await nb.reconcile(store) == {"added": 0, "changed": 1, "removed": 0}
+    assert notebook_index.content_hash("a\r\nb\rc") == notebook_index.content_hash("a\nb\nc")
+
+
 async def test_a_write_says_where_it_saved_and_the_list_has_dates(store, cfg):
     nb = Notebook(cfg)
     cid = await conversations.create(store)

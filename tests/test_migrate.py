@@ -52,7 +52,7 @@ def test_a_fresh_database_gets_every_table_and_its_words_are_searchable(tmp_path
     assert LOG_TABLES <= logs and not (EXPECTED_TABLES | NOTEBOOK_TABLES) & logs
     notes = _tables(notebook_db(db))
     assert NOTEBOOK_TABLES <= notes and not (EXPECTED_TABLES | LOG_TABLES) & notes
-    for f, n in ((log_path(db), 2), (notebook_db(db), 1)):
+    for f, n in ((log_path(db), 2), (notebook_db(db), 2)):
         assert sqlite3.connect(f).execute("PRAGMA user_version").fetchone() == (n,)
     c = sqlite3.connect(db)
     c.execute("INSERT INTO conversations(id, title, next_seq, created_at, updated_at) "
@@ -194,6 +194,32 @@ def test_a_retry_after_a_failed_upgrade_keeps_the_copy_from_before_it(tmp_path, 
             migrate(db)
     c = sqlite3.connect(tmp_path / "x.db.pre-3.bak")
     assert c.execute("SELECT k FROM kv").fetchall() == [("a",)]
+
+
+def test_notebook_0002_keeps_every_entry_with_an_empty_hash(tmp_path):
+    """An index from before the text hash upgrades in place: its entries and their words
+    stay, each hash '' until startup's reconcile fills it in (skills/notebook.py)."""
+    first = tmp_path / "first"
+    first.mkdir()
+    shutil.copy(m.NOTEBOOK_MIGRATIONS / "0001_schema.sql", first)
+    db = tmp_path / "notebook" / ".index.db"
+    assert migrate(db, first) == 1
+    c = sqlite3.connect(db)
+    c.execute("INSERT INTO notebook_index(path, summary, bytes, touched_at, created_at) "
+              "VALUES('lore/sea.md', 'the sea', 5, 't1', 't0')")
+    c.execute("INSERT INTO notebook_fts(path, summary, body) "
+              "VALUES('lore/sea.md', 'the sea', 'waves')")
+    c.commit()
+    c.close()
+    assert migrate(db, m.NOTEBOOK_MIGRATIONS) == 2
+    c = sqlite3.connect(db)
+    assert c.execute("SELECT path, summary, bytes, touched_at, created_at, content "
+                     "FROM notebook_index").fetchall() == \
+        [("lore/sea.md", "the sea", 5, "t1", "t0", "")]
+    assert c.execute("SELECT path FROM notebook_fts WHERE notebook_fts MATCH 'waves'"
+                     ).fetchall() == [("lore/sea.md",)]
+    c.close()
+    assert (db.parent / ".index.db.pre-2.bak").is_file(), "copied before"
 
 
 def test_0004_gives_each_sub_agent_call_the_link_of_its_conversation(tmp_path, monkeypatch):

@@ -32,7 +32,7 @@ from pathlib import Path
 
 from ..core.statuses import LIVE_TURNS_SQL
 from ..conversations.samples import PATH as SAMPLES   # carried whole, whatever its size
-from ..skills.notebook import carried_text, inside, load_of, read_note
+from ..skills.notebook import carried_text, inside, load_of, note_head, read_note
 
 DEFAULTS = {"memory_floor": 0.5, "memory_sections": 3, "memory_tokens": 1500,
             "result_tokens": 10_000}
@@ -186,9 +186,7 @@ async def _notes(store, cfg, conv, counter) -> list[dict]:
         rel = r["path"]
         if not inside(rel, folder):
             continue
-        # note: every note's head is read at each turn start; a column in the index
-        # when notebooks grow into the thousands
-        head = read_note(root, rel, head=True)
+        head = note_head(root, rel)        # a stat per note, read again when it changed
         if head is None or load_of(rel, head, user) != "always":
             continue
         text = cfg.substitute(carried_text(read_note(root, rel) or ""))   # a seeded note says {{username}}

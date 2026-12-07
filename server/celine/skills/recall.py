@@ -15,10 +15,13 @@ the best first, at most `memory_sections` of them in at most `memory_tokens` tok
 (var/settings/context.toml, turns/loads.read_shares).
 
 Never: a note it carries in full now (an always note, one it or the user loaded, its
-note on a loaded skill), a note with `load: off`, one left out here or outside a
-sub-agent's folder, nor a section shown on this branch since the last compaction, unless
-it changed since. A note this conversation's own calls changed last says so in its
-section's line, with when (OWN): what it says about this conversation is its own account.
+note on a loaded skill), a note with `load: off` (notebook.recall_keys), one left out
+here or outside a sub-agent's folder, one whose whole text a notebook__read shows on this
+branch (whole_reads: since the last compaction, within `history_messages`, not shortened
+in the last request, and the note no newer than the read), nor a section shown on this
+branch since the last compaction, unless it changed since. A note this conversation's
+own calls changed last says so in its section's line, with when (OWN): what it says
+about this conversation is its own account.
 A section it kept a feeling with (skills/note_feelings.py) says that feeling in its line;
 the order never uses it. When the embedding model does not answer, the block says so and
 nothing comes back: there is no word-only substitute.
@@ -60,7 +63,6 @@ SHOWN = "shown"
 BELOW = "below the floor"
 BEFORE = "shown before"
 NO_ROOM = "no room"
-SKILL_NOTE = re.compile(r"skills/[^/]+\.md")
 _HEADING = re.compile(r"^## +(.+?)\s*$", re.M)
 
 
@@ -94,23 +96,48 @@ def _facts(c: sqlite3.Connection, cid: str, tid: str, mid: str, limit: int | Non
 ) -> dict | None:
     """What the block needs from the database, in one read: the conversation's switch,
     folder and left-out notes, the place, its last reply before `mid`, the sections shown
-    on this branch since the last compaction ({id: hash}), and the notes its own calls
-    changed (own_changes)."""
+    on this branch since the last compaction ({id: hash}), the notes its own calls
+    changed (own_changes) and the notes a read in view shows whole (whole_reads)."""
     from .places import place_of
     conv = c.execute("SELECT auto_context, notebook_folder, notes_off FROM conversations "
                      "WHERE id=?", (cid,)).fetchone()
     if conv is None:
         return None
     from ..turns.message_context import reports
-    reply, shown = "", {}
-    for role, content, value in reports(c, cid, mid, "$.notebook.shown", limit):
-        if role == "assistant" and not reply and content.strip():
-            reply = content
+    reply, shown, replies = "", {}, []
+    for id_, role, content, value in reports(c, cid, mid, "$.notebook.shown", limit):
+        if role == "assistant":
+            replies.append(id_)
+            if not reply and content.strip():
+                reply = content
         for s in value or ():
             shown.setdefault(s["id"], s["hash"])
     return {"auto": bool(conv[0]), "folder": conv[1],
             "off": set(json.loads(conv[2] or "[]")), "place": place_of(c, cid, tid),
-            "reply": reply, "shown": shown, "own": own_changes(c, cid)}
+            "reply": reply, "shown": shown, "own": own_changes(c, cid),
+            "read": whole_reads(c, replies)}
+
+
+def whole_reads(c: sqlite3.Connection, replies: list[str]) -> dict[str, str]:
+    """{note: when its newest whole read ended}, from the notebook__read calls of the
+    replies `replies` that showed every line of their note (`display.whole`)."""
+    out: dict[str, str] = {}
+    for i in range(0, len(replies), 500):
+        part = replies[i:i + 500]
+        for path, at in c.execute(
+                "SELECT json_extract(display, '$.path'), max(finished_at) FROM tool_calls "
+                f"WHERE message_id IN ({','.join('?' * len(part))}) "
+                "AND name = 'notebook__read' AND state = 'ok' "
+                "AND json_extract(display, '$.whole') GROUP BY 1", part):
+            if path and at and at > out.get(path, ""):
+                out[path] = at
+    return out
+
+
+def _in_view(read: str | None, mtime: float) -> bool:
+    """Whether a read that ended at `read` still shows the note as it is: the file is no
+    newer than the read."""
+    return read is not None and mtime <= datetime.fromisoformat(read).timestamp()
 
 
 def own_changes(c: sqlite3.Connection, cid: str) -> dict[str, str]:
@@ -194,21 +221,23 @@ async def block(cfg, store, cid: str, tid: str, message: dict
         return None
     talk = "\n".join([message.get("content") or "", f["reply"][:loads.KEY_REPLY]]).strip()
     root, user = cfg.agent.notebook, (getattr(cfg, "user", "") or "").lower()
+    from ..turns.context import unseen
+    stubbed = unseen(cid)                   # its newest read went short in the last request
     found: list[dict] = []
     for r in await notebook_index.list(store, f["folder"]):
         rel = r["path"]
-        # a skill's note (skills/<name>.md) comes with skills__load and read_guide
-        if rel in f["off"] or SKILL_NOTE.fullmatch(rel) or \
-                not notebook.inside(rel, f["folder"]):
+        if rel in f["off"] or not notebook.inside(rel, f["folder"]):
             continue
-        key = loads.key_in(talk, notebook.keys_of(root, rel))
+        key = loads.key_in(talk, notebook.recall_keys(root, rel, user))
         text = notebook.read_note(root, rel) if key else None
-        if text is None or notebook.load_of(rel, text, user) is not None:   # always or off
+        if text is None:
             continue
         try:
             mtime = (root / rel).stat().st_mtime
         except OSError:
             continue
+        if rel not in stubbed and _in_view(f["read"].get(rel), mtime):
+            continue                        # a read shows all of it on this branch
         date = f"{datetime.fromtimestamp(mtime):%-d %b %Y}" + _own(f["own"].get(rel), mtime, cfg)
         shown = sections(cfg.substitute(text))
         raw = note_feelings.hashes(text)       # a feeling is kept by the text as written
