@@ -41,7 +41,9 @@ first blank line:
   headings that match the message best come back under [your memory]. Give a note the
   words its topic comes up with: names, places, things, nicknames. With Recall by meaning
   on, a part of a note can also come back with no key, when the message is about what it
-  holds; each part under [your memory] says whether it came by key or by meaning.
+  holds; each part under [your memory] says whether it came by key or by meaning. The
+  first [your memory] of each day counts yesterday's parts by key and by meaning, and how
+  many of each were from notes changed in the 24 hours before they came.
 - `recall: keys` keeps the note to its keys: it comes back under [your memory] only when
   one of its keys comes up, never by meaning. Give it to a note that should come back only
   when you or {{username}} name it.

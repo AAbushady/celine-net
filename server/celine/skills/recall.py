@@ -42,12 +42,20 @@ answer in time or at all (there is no word-only substitute); and, by meaning, no
 the notes matched (NOTHING), or in a sub-agent's conversation nothing under its folder
 did (NOTHING_UNDER). Keyed and live, no key in the talk is no block at all.
 
+Once a day, the first block in its own conversations (not a sub-agent's) opens with
+yesterday's count (YESTERDAY, days in the app's zone): the sections shown by key and by
+meaning, and how many of each came from a note changed in the 24 hours before its
+message, so a note that only echoes what it just wrote can be told from one it had not
+thought of.
+
 The block is added to the end of the message once (turns/message_context.py: stored, sent
 byte-identically after) by the notebook skill's message_context hook, where its mind runs
 (skills/places.py, the mind skill's places) and never with automatic context off. Its report
 (`message_context.report.notebook`): the query, the floors, every candidate section with
 how it came, its key, score and state (`shown`, `below the floor`, `shown before`, `no
-room`, `not indexed yet`), and the error when the embedding model did not answer.
+room`, `not indexed yet`), every section shown with how it came and when its note last
+changed, the error when the embedding model did not answer, and on the day's first block
+`day` and `yesterday` (the count).
 """
 from __future__ import annotations
 
@@ -59,11 +67,11 @@ import sqlite3
 import threading
 from array import array
 from collections import OrderedDict
-from datetime import datetime
+from datetime import datetime, time, timedelta, timezone
 from typing import Callable
 
 from ..clock import zone
-from ..core.ids import when
+from ..core.ids import iso, when
 
 HEAD = "[your memory]"
 OWN = "you changed it in this chat"   # on a section's line, before when
@@ -85,6 +93,10 @@ BELOW = "below the floor"
 BEFORE = "shown before"
 NO_ROOM = "no room"
 NOT_YET = "not indexed yet"
+FRESH_SECONDS = 86400.0  # a section from a note changed this long before it came counts as fresh
+YESTERDAY = (HEAD + " yesterday, {day}: {key} of your notes came by key ({key_fresh} from "
+             "notes changed in the 24 hours before) and {meaning} by meaning "
+             "({meaning_fresh} from notes changed in the 24 hours before).")
 _HEADING = re.compile(r"^## +(.+?)\s*$", re.M)
 
 
@@ -121,8 +133,8 @@ def _facts(c: sqlite3.Connection, cid: str, tid: str, mid: str, limit: int | Non
     on this branch since the last compaction ({id: hash}), the notes its own calls
     changed (own_changes) and the notes a read in view shows whole (whole_reads)."""
     from .places import place_of
-    conv = c.execute("SELECT auto_context, notebook_folder, notes_off FROM conversations "
-                     "WHERE id=?", (cid,)).fetchone()
+    conv = c.execute("SELECT auto_context, notebook_folder, notes_off, agent_of FROM "
+                     "conversations WHERE id=?", (cid,)).fetchone()
     if conv is None:
         return None
     from ..turns.message_context import reports
@@ -135,7 +147,8 @@ def _facts(c: sqlite3.Connection, cid: str, tid: str, mid: str, limit: int | Non
         for s in value or ():
             shown.setdefault(s["id"], s["hash"])
     return {"auto": bool(conv[0]), "folder": conv[1],
-            "off": set(json.loads(conv[2] or "[]")), "place": place_of(c, cid, tid),
+            "off": set(json.loads(conv[2] or "[]")), "sub": conv[3] is not None,
+            "place": place_of(c, cid, tid),
             "reply": reply, "shown": shown, "own": own_changes(c, cid),
             "read": whole_reads(c, replies)}
 
@@ -244,11 +257,57 @@ async def block(cfg, store, cid: str, tid: str, message: dict
     talk = "\n".join([message.get("content") or "", f["reply"][:loads.KEY_REPLY]]).strip()
     notes = await _notes(cfg, store, cid, f, talk)
     index = await note_vectors.index(cfg, store)
+    got = None
     if index is not None:
         got = await _by_vectors(cfg, store, f, s, talk, notes, index)
-        if got is not None:
-            return got
-    return await _keyed(cfg, store, f, s, talk, notes)
+    if got is None:
+        got = await _keyed(cfg, store, f, s, talk, notes)
+    if got is None or f["sub"]:
+        return got
+    at = message.get("created_at") or iso(datetime.now(timezone.utc))
+    day = await store.read(lambda c: _yesterday(c, zone(cfg), at))
+    if day is None:
+        return got
+    line, counts = day
+    text, report = got
+    report.update(counts)
+    return "\n\n".join(x for x in (line, text) if x), report
+
+
+def _yesterday(c: sqlite3.Connection, tz, at: str) -> tuple[str, dict] | None:
+    """The first block of the day in the agent's own conversations (not a sub-agent's)
+    opens with this line (YESTERDAY): the sections the blocks of yesterday showed, by key
+    and by meaning, and how many of each were from a note changed in the FRESH_SECONDS
+    before its message; and its report, `day` (today) and `yesterday` ({how: [shown,
+    fresh]}). None when a block today has it already, or no block yesterday has a report."""
+    d = datetime.fromisoformat(at).astimezone(tz).date()
+    today = iso(datetime.combine(d, time(), tz))
+    start = iso(datetime.combine(d - timedelta(days=1), time(), tz))
+    mine = ("FROM messages m JOIN message_context x ON x.message_id = m.id JOIN conversations "
+            "v ON v.id = m.conversation_id WHERE v.agent_of IS NULL AND m.role = 'user' ")
+    if c.execute("SELECT 1 " + mine + "AND m.created_at >= ? AND x.report ->> "
+                 "'$.notebook.day' = ? LIMIT 1", (today, d.isoformat())).fetchone():
+        return None
+    rows = c.execute("SELECT m.created_at, x.report -> '$.notebook.shown' " + mine +
+                     "AND m.created_at >= ? AND m.created_at < ? AND x.report -> "
+                     "'$.notebook' IS NOT NULL", (start, today)).fetchall()
+    if not rows:
+        return None
+    n = {BY_KEY: [0, 0], BY_MEANING: [0, 0]}
+    for created, shown in rows:
+        came = datetime.fromisoformat(created).timestamp()
+        for s in json.loads(shown or "[]"):
+            if s.get("by") not in n:        # shown before the count began: no lane, no date
+                continue
+            n[s["by"]][0] += 1
+            n[s["by"]][1] += datetime.fromisoformat(s["changed"]).timestamp() >= \
+                came - FRESH_SECONDS
+    y = d - timedelta(days=1)
+    line = YESTERDAY.format(
+        day=f"{y:%a} {y.day} {y:%b}",
+        key=f"{n[BY_KEY][0]} section{'' if n[BY_KEY][0] == 1 else 's'}",
+        key_fresh=n[BY_KEY][1], meaning=n[BY_MEANING][0], meaning_fresh=n[BY_MEANING][1])
+    return line, {"day": d.isoformat(), "yesterday": n}
 
 
 async def _notes(cfg, store, cid: str, f: dict, talk: str) -> dict[str, dict]:
@@ -294,6 +353,7 @@ def _entries(cfg, f: dict, rel: str, text: str, mtime: float, by: str, key: str 
             continue
         sid = f"{rel}#{heading}" if heading else rel
         out.append({"id": sid, "by": by, "key": key, "date": date, "nth": i,
+                    "changed": iso(datetime.fromtimestamp(mtime, timezone.utc)),
                     "text": _cut(part, rel), "hash": _hash(part), "score": None,
                     "felt": raw[i][1] if len(raw) == len(shown) else None})
     return out
@@ -444,7 +504,8 @@ async def _render(store, f: dict, s: dict, found: list[dict], report: dict,
                 x["state"] = SHOWN
                 lines.append(entry)
                 used += cost
-                report["shown"].append({"id": x["id"], "hash": x["hash"]})
+                report["shown"].append({"id": x["id"], "hash": x["hash"], "by": x["by"],
+                                        "changed": x["changed"]})
         report["candidates"].append({k: x[k] for k in ("id", "by", "key", "score", "state")})
     report["tokens"] = used
     if lines:

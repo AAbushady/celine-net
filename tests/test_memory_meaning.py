@@ -9,6 +9,7 @@ makes every vector again."""
 from __future__ import annotations
 
 import dataclasses
+import json
 import os
 import re
 import threading
@@ -162,6 +163,78 @@ async def test_a_talk_naming_the_keys_of_many_notes_leaves_the_meaning_lane_its_
     assert "### lore/coast.md#Lamp (by key, " in text, "the answer past the first sections"
     lanes = [c["by"] for c in report["candidates"]]
     assert lanes.count(recall.BY_KEY) == recall.CANDIDATES and recall.BY_MEANING in lanes
+
+
+async def _kept(store, cfg, cid, text, at):
+    """A user message at `at`, its block stored as turns/message_context.ensure keeps it."""
+    mid, tid, _ = await user_says(store, cid, text)
+    await store.write(lambda c: c.execute("UPDATE messages SET created_at=? WHERE id=?",
+                                          (at, mid)))
+    got = await recall.block(cfg, store, cid, tid, {"id": mid, "content": text,
+                                                    "created_at": at})
+    await store.write(lambda c: c.execute(
+        "INSERT INTO message_context(message_id, text, report) VALUES(?,?,?) ON CONFLICT"
+        "(message_id) DO UPDATE SET text=excluded.text, report=excluded.report",
+        (mid, got[0], json.dumps({"notebook": got[1]}))))
+    return got
+
+
+async def test_the_first_block_of_a_day_counts_yesterdays_sections_and_the_fresh_ones(
+        store, tmp_path, home):
+    """The first block of a day in the agent's own conversations opens with yesterday's
+    count, its days in the app's zone: the sections shown by key and by meaning, and how
+    many came from a note changed in the 24 hours before its message. A sub-agent's blocks
+    neither count nor carry it, and a later block that day does not."""
+    cfg = _cfg(tmp_path)
+    cfg.timezone = "America/New_York"
+    await _notes(store, cfg, {"hobbies/outdoors.md": KITES, "lore/garden.md": GARDEN})
+    t = datetime.fromisoformat("2026-10-05T10:00:00+00:00").timestamp()
+    os.utime(cfg.agent.notebook / "lore/garden.md", (t, t))
+    await _index(store, cfg)
+    one = await conversations.create(store)
+    sub = await conversations.create(store, agent_of=one, agent_name="scout")
+    tulips = "when do the tulips go in the ground?"
+    # Sun 4 Oct, 23:00 in New York
+    text, _ = await _kept(store, cfg, one, BREEZE, "2026-10-05T03:00:00.000+00:00")
+    assert not text.startswith(f"{recall.HEAD} yesterday"), "nothing to count before it"
+    # Mon 5 Oct: the first block counts Sunday
+    two = await conversations.create(store)
+    text, report = await _kept(store, cfg, two, BREEZE, "2026-10-05T15:00:00.000+00:00")
+    assert text.startswith(
+        "[your memory] yesterday, Sun 4 Oct: 0 sections of your notes came by key (0 from "
+        "notes changed in the 24 hours before) and 2 by meaning (0 from notes changed in "
+        "the 24 hours before).\n\n[your memory] sections of your notes"), text
+    assert [(s["id"], s["by"], s["changed"]) for s in report["shown"]] == [
+        (f"hobbies/outdoors.md{part}", recall.BY_MEANING, "2026-10-01T12:00:00.000+00:00")
+        for part in ("", "#Weekends")], "the note's head and the Weekends part"
+    text, report = await _kept(store, cfg, await conversations.create(store), tulips,
+                               "2026-10-05T16:00:00.000+00:00")
+    assert "#Spring (by meaning, " in text and "yesterday" not in text and "day" not in report
+    text, _ = await _kept(store, cfg, sub, BREEZE, "2026-10-05T17:00:00.000+00:00")
+    assert "#Weekends (by meaning, " in text, "a sub-agent's section, not counted"
+    # Mon 5 Oct, 22:00 in New York
+    text, _ = await _kept(store, cfg, await conversations.create(store),
+                          "what do my plot-notes say about the tulips?",
+                          "2026-10-06T02:00:00.000+00:00")
+    assert "### lore/garden.md#Spring (by key, " in text and "#Paths" not in text
+    # Tue 6 Oct: the sub-agent's first block carries no count, the agent's own does
+    await _answer(store, sub)
+    text, report = await _kept(store, cfg, sub, "any news from the lighthouse?",
+                               "2026-10-06T12:00:00.000+00:00")
+    assert text == recall.NOTHING and "day" not in report
+    three = await conversations.create(store)
+    text, report = await _kept(store, cfg, three, "any news from the lighthouse?",
+                               "2026-10-06T13:00:00.000+00:00")
+    assert text == (
+        "[your memory] yesterday, Mon 5 Oct: 1 section of your notes came by key (1 from "
+        "notes changed in the 24 hours before) and 3 by meaning (1 from notes changed in "
+        "the 24 hours before).\n\n" + recall.NOTHING)
+    assert report["day"] == "2026-10-06"
+    assert report["yesterday"] == {recall.BY_KEY: [1, 1], recall.BY_MEANING: [3, 1]}
+    await _answer(store, three)
+    text, report = await _kept(store, cfg, three, "any news from the lighthouse?",
+                               "2026-10-06T14:00:00.000+00:00")
+    assert text == recall.NOTHING and "day" not in report
 
 
 async def test_the_section_that_holds_the_answer_comes_with_its_date_and_feeling(

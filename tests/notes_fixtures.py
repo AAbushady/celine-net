@@ -18,7 +18,7 @@ TEXTS: dict[str, str] = {}        # what write_notes wrote, by path
 def notes_cfg(tmp_path, tools=None):
     return SimpleNamespace(
         agent=SimpleNamespace(notebook=tmp_path / "notebook"),
-        user="Joe", context=dict(loads.DEFAULTS),
+        user="Joe", context=dict(loads.DEFAULTS), timezone="UTC",
         substitute=lambda t: t.replace("{{username}}", "Joe"), skill=lambda _: {}, skill_enabled=lambda _: True,
         settings=SimpleNamespace(tools=tools or {}))
 
