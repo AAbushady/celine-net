@@ -649,9 +649,8 @@ async def search(app, *, hub: str, kind: str, query: str = "", preset: str = "",
                     f"them."), True, {}
         # an image preset takes files of its own catalog; a video preset takes the files
         # its workflow names (request: named), whatever the kind
-        if p.kind == "images" and not (p.loras if kind == "lora" else p.models):
-            return (f"{p.label} takes no LoRAs." if kind == "lora" else
-                    f"{p.label} takes no model choice."), True, {}
+        if p.kind == "images" and (why := presets_mod.takes_none(p, kind)):
+            return why, True, {}
     # a preset keeps a Civitai search to its base; without one the page is of every base
     every = ""
     if p is not None and not base.strip():

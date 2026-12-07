@@ -36,7 +36,7 @@ from typing import Any
 import anyio
 import httpx
 
-from .comfyui.presets import ImageError, options
+from .comfyui.presets import FILE_END, ImageError, options
 from .comfyui.server import object_info
 from .errors import answered
 
@@ -52,7 +52,6 @@ CATEGORIES = ("character", "style", "realism", "nsfw", "anatomy", "concept", "to
 NSFW_TAGS = {"nsfw", "explicit"}    # the catalog's own tags that mark the class
 LOADERS = {"model": ("UNETLoader", "unet_name"),
            "lora": ("LoraLoaderModelOnly", "lora_name")}
-_EXT = re.compile(r"\.(safetensors|gguf|ckpt|pt|pth|bin)$", re.I)
 
 
 @dataclass(frozen=True)
@@ -75,7 +74,7 @@ class Resource:
     @property
     def id(self) -> str:
         """The name without its extension: short, stable, unique."""
-        return _EXT.sub("", self.name)
+        return FILE_END.sub("", self.name)
 
     def line(self) -> str:
         bits = [f"`{self.id}`", self.category, self.label]
@@ -106,8 +105,10 @@ class Catalog:
     loaded: float = field(default_factory=time.monotonic)
 
     def scope(self, kind: str, prefixes: list[str] | tuple[str, ...]) -> list[Resource]:
-        return [r for r in self.resources if r.kind == kind and (
-            not prefixes or any(r.name.startswith(p) for p in prefixes))]
+        """The resources of `kind` a preset's prefixes name: none for no prefix, as a
+        preset whose catalog names no models takes none (#162)."""
+        return [r for r in self.resources if r.kind == kind and
+                any(r.name.startswith(p) for p in prefixes)]
 
     def list(self, kind: str, prefixes, *, category: str | None = None,
              search: str | None = None) -> list[Resource]:
@@ -196,7 +197,7 @@ async def _names(c: httpx.AsyncClient, cls: str, key: str) -> list[str]:
 
 
 def _key(name: str) -> str:
-    return _EXT.sub("", name.replace("\\", "/")).lower()
+    return FILE_END.sub("", name.replace("\\", "/")).lower()
 
 
 async def _lm_get(c: httpx.AsyncClient, path: str, **params) -> dict | None:
@@ -240,7 +241,7 @@ async def _triggers(c: httpx.AsyncClient, loras: list[str]) -> dict[str, list[st
     limit = anyio.Semaphore(AT_ONCE)
 
     async def one(name: str) -> None:
-        stem = Path(_EXT.sub("", name)).name
+        stem = Path(FILE_END.sub("", name)).name
         async with limit:
             data = await _lm_get(c, "/api/lm/loras/get-trigger-words", name=stem)
         words = (data or {}).get("trigger_words")
@@ -259,7 +260,7 @@ def _resource(kind: str, name: str, lm: dict | None, triggers: list[str] | None
     all_tags = [str(t).lower() for t in (lm.get("tags") or [])]
     own = {t[7:] for t in all_tags if t.startswith("celine-")}
     tags = tuple(dict.fromkeys(t for t in all_tags if not t.startswith("celine-")))
-    stem = Path(_EXT.sub("", name)).name
+    stem = Path(FILE_END.sub("", name)).name
     label = str(lm.get("model_name") or stem)[:100]
     if "nsfw" in own or "sfw" in own:
         nsfw = "nsfw" in own

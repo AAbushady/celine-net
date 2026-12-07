@@ -1,9 +1,9 @@
 """Images and music against a fake ComfyUI: a batch under one GPU lease (one unload, one
 free at its end, before the lease is released), a failed item that fails only its slot,
 a Stop, its call that returns at once and fills in place without a job or waking it,
-or waits with wait=true, which images an edit may start from, the routes, the
-preset files, and the user's presets (an upload with placeholders, an edit of a shipped
-one and its reset). A ComfyUI that starts on demand behind the comfy helper: the batch
+or waits with wait=true, which images an edit may start from, a model by its id or its
+file and what a preset takes, the routes, the preset files, and the user's presets (an
+upload with placeholders, an edit of a shipped one and its reset). A ComfyUI that starts on demand behind the comfy helper: the batch
 waits for the helper's lease, renews it while held and releases it at its end; a call
 with wait=true returns a batch that waits for the GPU, and the app's notice says when
 it is done. Fake servers only."""
@@ -1043,6 +1043,82 @@ async def test_a_lora_is_checked_against_the_catalog_and_a_broken_one_says_why(a
     app.fake.lm = 500
     b = await app.batches.create("images", [item])
     assert b["items"][0]["error"] == "LoRA-Manager at comfy:8188 returned 500: oops"
+
+
+UNETS = ["krea2/fast_q8.safetensors", "krea2/full_bf16.safetensors",
+         "other/video_v2.safetensors"]
+
+
+def _unets(fake: Fake) -> None:
+    """ComfyUI lists UNETS for UNETLoader, which the catalog reads too; the shipped
+    presets' own model files are none of them."""
+    from celine import image_catalog
+    image_catalog._cache.clear()
+    fake.answer["/object_info/UNETLoader"] = httpx.Response(200, json={"UNETLoader": {
+        "input": {"required": {"unet_name": [UNETS]}}}})
+
+
+async def test_an_items_model_is_the_file_its_workflow_gets_and_the_one_checked(app):
+    """#161: the slot named the item's model, then the run failed on the preset's own
+    default, which the check read from the preset's workflow. #160: a default given by its
+    id, as list_presets shows it, failed as a file ComfyUI does not have."""
+    fake, p = app.fake, presets.of("images")["krea2-turbo"]
+    _unets(fake)
+    b = await app.batches.create("images", [
+        {"prompt": "a", "preset": "krea2-turbo", "model": "krea2/full_bf16"},
+        {"prompt": "b", "preset": "krea2-turbo", "model": "krea2/fast_q8.safetensors"},
+        {"prompt": "c", "preset": "krea2-turbo"}])
+    assert [i.get("model") for i in b["items"]] == ["krea2/full_bf16", "krea2/fast_q8", None]
+    b = await app.batches.run(b["id"])
+    assert [i["state"] for i in b["items"]] == ["done", "done", "failed"]
+    assert [g["3"]["inputs"]["unet_name"] for g in fake.graphs] == [
+        "krea2/full_bf16.safetensors", "krea2/fast_q8.safetensors"]
+    assert b["items"][2]["error"] == (f"The preset Krea 2 turbo needs {p.default('model')} "
+                                      f"(UNETLoader), which ComfyUI does not have.")
+
+    data, wf = presets.edited(p, {"default.model": "krea2/fast_q8"})
+    p = presets.save("images", p.id, data, wf, "edited")
+    info = {n["class_type"]: {"input": {"required": {}}} for n in p.workflow.values()}
+    info["UNETLoader"] = {"input": {"required": {"unet_name": [UNETS]}}}
+    assert p.missing(info) is None, "a proposal's card and a new ComfyUI read it the same way"
+    b = await app.batches.run((await app.batches.create(
+        "images", [{"prompt": "d", "preset": "krea2-turbo"}]))["id"])
+    assert b["items"][0]["state"] == "done"
+    assert fake.graphs[-1]["3"]["inputs"]["unet_name"] == "krea2/fast_q8.safetensors"
+
+
+async def test_a_preset_without_models_says_so_in_its_guide_its_list_and_its_items(
+        tmp_path, monkeypatch, store):
+    """#162: Qwen 2.1 takes LoRAs and no model. Its guide line said it takes a model, and
+    list_presets listed every model of the server for it: a catalog with no model
+    prefixes matched them all."""
+    comfy = {**PROVIDERS["comfy"], "models": {**PROVIDERS["comfy"]["models"],
+                                              "qwen2.1-smart": {"label": "Qwen 2.1"}}}
+    scratch(tmp_path, monkeypatch, providers={**PROVIDERS, "comfy": comfy}, roles={
+        **ROLES, "image_generation": {"chain": ["comfy/qwen2.1-smart", "comfy/krea2-turbo"]}})
+    cfg = load()
+    fake = Fake()
+    _unets(fake)
+    gen = ImageGenerator(cfg)
+    gen.app = Services(cfg=cfg, store=store, bus=EventBus(),
+                       llm=LLM(cfg, router=Router(cfg, transport=httpx.MockTransport(fake))))
+    ctx = ToolContext("c", "t", "x", store, None, None)  # type: ignore[arg-type]
+    qwen = presets.of("images")["qwen2.1-smart"]
+    assert "Takes up to 2 LoRAs (list_presets lists them)." in presets.docs(qwen, True)
+    assert "Takes a model" not in presets.docs(qwen, True)
+    assert "Takes a model and up to 4 LoRAs (list_presets lists them)." in presets.docs(
+        presets.of("images")["krea2-turbo"], False)
+
+    out = await gen.list_presets(ctx, kind="model", preset="qwen2.1-smart")
+    assert (out.is_error, out.content) == (True, "Qwen 2.1 takes no model choice.")
+    out = await gen.list_presets(ctx, kind="model")
+    assert out.content.startswith("models of Krea 2 turbo (`krea2-turbo`):"), \
+        "no preset given: the first that takes a model"
+    assert "`krea2/fast_q8`" in out.content and "other/" not in out.content
+    assert Catalog([Resource("model", UNETS[2], "Video", "base")]).list(
+        "model", qwen.models) == [], "no prefix names no file"
+    with pytest.raises(presets.ImageError, match=r"^Qwen 2\.1 takes no model choice\.$"):
+        presets.choose(qwen, Catalog([]), model="krea2/fast_q8", loras=None)
 
 
 

@@ -621,14 +621,17 @@ class ImageGenerator(Generator):
                 f"{'edits' if p.task == 'edit' else 'new images'}: {p.good_at}{_its_files(p)}"
                 for p in found) or "No preset is set.", display={"count": len(found)})
         with_catalog = [p for p in found if p.models or p.loras]
+        takes = [p for p in with_catalog if not presets_mod.takes_none(p, kind)]
         want = preset or ""
-        p = next((x for x in with_catalog if want in (x.id, x.label)), None) \
-            if want else next((x for x in with_catalog if x.task == "generate"),
-                              with_catalog[0] if with_catalog else None)
+        p = next((x for x in found if want in (x.id, x.label)), None) \
+            if want else next((x for x in takes if x.task == "generate"),
+                              takes[0] if takes else None)
         if p is None:
             names = ", ".join(x.id for x in with_catalog) or "none"
             return ToolResult(content=f"No preset with models and LoRAs matches. Those "
                                       f"presets are: {names}.", is_error=True)
+        if why := presets_mod.takes_none(p, kind):
+            return ToolResult(content=why, is_error=True)
         s = self.cfg.settings
         pid = next(s.split(r)[0] for r in s.chain(presets_mod.ROLES["images"])
                    if s.split(r)[1] == p.id)

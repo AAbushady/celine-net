@@ -121,6 +121,8 @@ REQUIRED = {"generate": ("prompt", "seed", "width", "height"),
 VIDEO_TASKS = ("video", "sound")
 FRAMES_MAX = 241        # a clip's frames at most: ten seconds at 24 per second
 FRAME_STEP = 4          # a video model takes step * n + 1 frames: 4 for Wan, 8 for LTX
+# a model file's extension, which its id leaves out (image_catalog.Resource.id)
+FILE_END = re.compile(r"\.(safetensors|gguf|ckpt|pt|pth|bin)$", re.I)
 
 
 class ImageError(Exception):
@@ -198,28 +200,43 @@ class Preset:
         return graph
 
     def missing(self, info: dict[str, Any]) -> str | None:
-        """Why a server cannot run this preset, from its `/object_info` entries
-        ({class: entry or None}); None when it can. The source image of an edit, the clip
-        a sound is made for and the track a clip moves to are uploaded per call, so their
-        inputs are not checked."""
+        """Why a server cannot run this preset as it stands, from its `/object_info`
+        entries ({class: entry or None}); None when it can (`files`)."""
+        try:
+            self.files(self.workflow, info)
+        except ImageError as e:
+            return str(e)
+        return None
+
+    def files(self, graph: dict[str, Any], info: dict[str, Any]) -> dict[str, Any]:
+        """`graph`, this preset's workflow as built for one run, as ComfyUI takes it: a
+        file named by its id, the name without its extension as list_presets shows it,
+        becomes its name in the loader's list (`listed`). The graph is checked as it is
+        sent, so an item's model is the file checked, never the preset's default.
+        ImageError when the server lacks a node or a file. The source image of an edit,
+        the clip a sound is made for and the track a clip moves to are uploaded per call,
+        so their inputs are not checked."""
         filled = {p[:2] for name in (*IMAGES, *PER_CLIP) if name in self.parameters
                   for p in self.parameters[name].inputs}
-        for nid, node in self.workflow.items():
+        out = copy.deepcopy(graph)
+        for nid, node in out.items():
             cls = node["class_type"]
             entry = info.get(cls)
             if not entry:
-                return (f"The preset {self.label} needs the node {cls}, which ComfyUI does "
-                        f"not have.")
+                raise ImageError(f"The preset {self.label} needs the node {cls}, which "
+                                 f"ComfyUI does not have.")
             spec = {**(entry.get("input") or {}).get("required", {}),
                     **(entry.get("input") or {}).get("optional", {})}
-            for key, value in node["inputs"].items():
-                if (nid, key) in filled:
-                    continue
+            for key, value in list(node["inputs"].items()):
                 choices = options(spec.get(key))
-                if choices is not None and isinstance(value, str) and value not in choices:
-                    return (f"The preset {self.label} needs {value} ({cls}), which ComfyUI "
-                            f"does not have.")
-        return None
+                if (nid, key) in filled or choices is None or not isinstance(value, str):
+                    continue
+                name = listed(value, choices)
+                if name is None:
+                    raise ImageError(f"The preset {self.label} needs {value} ({cls}), which "
+                                     f"ComfyUI does not have.")
+                node["inputs"][key] = name
+        return out
 
     def fit(self, width: int | None, height: int | None,
             source: tuple[int, int] | None = None) -> tuple[int, int]:
@@ -285,6 +302,16 @@ def options(spec: Any) -> list | None:
     if spec[0] == "COMBO" and len(spec) > 1 and isinstance(spec[1], dict):
         return list(spec[1].get("options") or [])
     return None
+
+
+def listed(value: str, choices: list) -> str | None:
+    """The entry of a combo's `choices` that `value` names: itself, or the one file whose
+    name without its extension it is (a model's id, image_catalog.Resource.id). None when
+    there is neither."""
+    if value in choices:
+        return value
+    hits = [c for c in choices if isinstance(c, str) and FILE_END.sub("", c) == value]
+    return hits[0] if len(hits) == 1 else None
 
 
 # ---- loading -------------------------------------------------------------------------
@@ -575,9 +602,10 @@ def docs(p: Preset, first: bool) -> str:
             facts.append(f"Variants (the `variant` field): "
                          f"{', '.join(p.parameters['mode'].choices)} (default "
                          f"{p.default('mode')}).")
-        if p.models or p.loras:
-            facts.append("Takes a model" + (f" and up to {p.max_loras} LoRAs" if p.loras
-                                           else "") + " (list_presets lists them).")
+        takes = (["a model"] if p.models else []) + \
+            ([f"up to {p.max_loras} LoRAs"] if p.loras else [])
+        if takes:
+            facts.append(f"Takes {' and '.join(takes)} (list_presets lists them).")
     elif p.task == "sound":
         facts.append("Gives one of your clips its sound (video_generator__add_sound): the "
                      "picture stays as it was, the prompt says what is heard.")
@@ -1107,6 +1135,16 @@ def owns(p: Preset, ref: str) -> bool:
     return any(ref.strip().startswith(x) for x in p.models + p.loras)
 
 
+def takes_none(p: Preset, kind: str) -> str | None:
+    """The sentence that preset `p` takes no catalog file of `kind` (model, lora), for
+    generate, list_presets and search_models alike; None when its catalog names some."""
+    if kind == "model" and not p.models:
+        return f"{p.label} takes no model choice."
+    if kind == "lora" and not p.loras:
+        return f"{p.label} takes no LoRAs."
+    return None
+
+
 def choose(p: Preset, cat, *, model: str | None, loras: list[str] | None) -> Choice:
     """The model and LoRAs for this image, as given, checked against the preset and the
     catalog. Raises ImageError with the sentence why not."""
@@ -1125,10 +1163,9 @@ def choose(p: Preset, cat, *, model: str | None, loras: list[str] | None) -> Cho
         return r
 
     wanted = parse_loras(loras)
-    if model and not p.models:
-        raise ImageError(f"{p.label} takes no model choice.")
-    if wanted and not p.loras:
-        raise ImageError(f"{p.label} takes no LoRAs.")
+    for kind, asked in (("model", model), ("lora", wanted)):
+        if asked and (why := takes_none(p, kind)):
+            raise ImageError(why)
     if len(wanted) > p.max_loras:
         raise ImageError(f"{p.label} takes at most {p.max_loras} LoRAs.")
     m = get("model", model) if model and model.strip() else None

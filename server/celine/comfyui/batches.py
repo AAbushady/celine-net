@@ -902,7 +902,6 @@ class Batches:
     async def _image(self, b: dict, item: dict, servers: "_Servers", note) -> None:
         p = self._preset("images", item)
         comfy, timeout = await servers.get(item["provider"], note)
-        await servers.check(item["provider"], p)
         values: dict[str, Any] = {"prompt": item["prompt"], "seed": item["seed"],
                                   "width": item["width"], "height": item["height"]}
         if item.get("negative") and p.takes("negative"):
@@ -926,7 +925,7 @@ class Batches:
         for name in presets_mod.IMAGES[1:]:     # an image not given: its node goes
             if p.takes(name) and name not in values:
                 graph = presets_mod.unwire(graph, p.parameters[name].inputs[0][0])
-        graph = presets_mod.attach(graph, p, choice)
+        graph = await servers.check(item["provider"], p, presets_mod.attach(graph, p, choice))
         data, media_type = await server_mod.run(comfy, graph, note, timeout)
         w, h = image_size(data) or (item["width"], item["height"])
         ext = _EXT.get(media_type, ".png")
@@ -952,7 +951,6 @@ class Batches:
         from .. import attachments
         p = self._preset("video", item)
         comfy, timeout = await servers.get(item["provider"], note)
-        await servers.check(item["provider"], p)
         values: dict[str, Any] = {"prompt": item["prompt"], "seed": item["seed"],
                                   "width": item["width"], "height": item["height"],
                                   "length": item["length"], "fps": item["fps"]}
@@ -992,6 +990,7 @@ class Batches:
         for _, image in CLIP_PICTURES:                      # no picture: its node goes
             if p.takes(image) and image not in values:
                 graph = presets_mod.unwire(graph, p.parameters[image].inputs[0][0])
+        graph = await servers.check(item["provider"], p, graph)
         refs = await server_mod.run_refs(comfy, graph, note, timeout)
         clip = next((r for r in refs if server_mod.is_video(r)), None)
         if clip is None:
@@ -1037,12 +1036,12 @@ class Batches:
     async def _song(self, b: dict, item: dict, servers: "_Servers", note) -> None:
         p = self._preset("music", item)
         comfy, timeout = await servers.get(item["provider"], note)
-        await servers.check(item["provider"], p)
         values = {"style": item["style"], "lyrics": item["lyrics"], "seed": item["seed"],
                   "instrumental": item["instrumental"]}
         if "duration" in item:              # a preset without one leaves it out
             values["duration"] = float(item["duration"])
-        data, media_type = await server_mod.run(comfy, p.build(values), note, timeout)
+        graph = await servers.check(item["provider"], p, p.build(values))
+        data, media_type = await server_mod.run(comfy, graph, note, timeout)
         slug = re.sub(r"[^a-z0-9]+", "_", item["title"].lower()).strip("_")[:32] or "track"
         ext = ".mp3" if "mpeg" in media_type or "mp3" in media_type else ".flac"
         from . import frames
@@ -1159,18 +1158,17 @@ class _Servers:
             if waited:
                 batches.waited[bid] = batches.waited.get(bid, 0.0) + clock() - t0
 
-    async def check(self, pid: str, p: presets_mod.Preset) -> None:
-        """Before a prompt is queued: every node and every file the preset's workflow
-        names is on the server, else ImageError saying which. Asked once per node class
-        per batch."""
+    async def check(self, pid: str, p: presets_mod.Preset,
+                    graph: dict[str, Any]) -> dict[str, Any]:
+        """Before a prompt is queued: `graph`, p's workflow as built for its item, with
+        every file it names as ComfyUI lists it (Preset.files), else ImageError saying
+        which node or file the server lacks. Asked once per node class per batch."""
         comfy, _ = self.clients[pid]
         info = self.info.setdefault(pid, {})
-        want = {n["class_type"] for n in p.workflow.values()} - set(info)
+        want = {n["class_type"] for n in graph.values()} - set(info)
         if want:
             info.update(await comfy.object_info(want))
-        why = p.missing(info)
-        if why:
-            raise ImageError(why)
+        return p.files(graph, info)
 
     async def catalog(self, pid: str):
         if pid not in self.catalogs:
