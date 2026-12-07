@@ -504,5 +504,21 @@ def test_a_list_written_as_a_string_for_a_parameter_that_takes_both_is_read_as_a
 
 
 def test_a_parameter_of_several_types_is_named_in_words():
+    """A parameter of several kinds names each of them; one that names a list alone keeps
+    saying what its items are, as the test above this one holds it to."""
     from celine.turns.tools import _takes
-    assert _takes(UNION) == "path (a string or a list), only (a list)"
+    assert _takes(UNION) == "path (a string or a list), only (a list of strings)"
+
+
+def test_a_parameter_of_several_kinds_keeps_the_reading_of_a_broken_one():
+    """dev grew a recovery for a list sent as text and closed twice (`[{"a": 1}]}]`),
+    written for a parameter of one kind. A parameter of several kinds takes a list too, so
+    it must get the same reading rather than a refusal: what it takes is several kinds,
+    not none of them."""
+    from celine.turns.tools import _lenient, _stray
+    both = {"properties": {"steps": {"anyOf": [{"type": "string"},
+                                               {"type": "array", "items": {"type": "object"}}]}}}
+    sent = {"steps": '[{"do": "click"}]}]}'}
+    assert _lenient(sent, both) == {"steps": [{"do": "click"}]}
+    assert _stray(sent, both) == "\n\n[The app read steps without the `}]}` after its end.]"
+    assert _stray({"steps": '[{"do": "click"}]'}, both) == "", "whole JSON says nothing extra"

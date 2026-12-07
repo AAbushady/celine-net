@@ -641,13 +641,13 @@ def _says(prop: dict) -> str:
     """A parameter's type in words: `one of best, first, last`, `a list of strings`, a
     `string or a list`. An enum or a list is said as itself, whatever else the parameter
     takes; a parameter of several kinds names each of them."""
-    parts = [prop, *(prop.get("anyOf") or ())]
+    parts = [*(prop.get("anyOf") or ()), prop]
     if opts := [o for p in parts for o in p.get("enum") or () if o is not None]:
         return "one of " + ", ".join(map(str, opts))
-    arrays = [p for p in parts if _kinds(p) == ["array"]]
-    if arrays and set(_kinds(prop)) <= {"array"}:
+    branches = [*(prop.get("anyOf") or ())] or [prop]
+    if [k for b in branches for k in _kinds(b)] == ["array"]:
         return "a list of " + _ITEMS.get(
-            _kind(arrays[0].get("items") or {}) or "", "values")
+            _kind(branches[0].get("items") or {}) or "", "values")
     return _names(_kinds(prop))
 
 
