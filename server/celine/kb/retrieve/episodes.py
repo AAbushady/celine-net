@@ -1,5 +1,6 @@
 """Episodes: ranked units grouped into contiguous windows of one chat, rendered with a
-`[kb:id]` reference, a time and a resolved name on every line."""
+`[kb:id]` reference, a time and a resolved name on every line. A message is shown whole:
+nothing of it is cut, and its further lines are indented under its first."""
 from __future__ import annotations
 
 import json
@@ -10,8 +11,6 @@ from typing import Any
 
 from .. import names
 from .units import Span
-
-LINE_CHARS = 600
 
 
 @dataclass
@@ -63,8 +62,7 @@ def _text(r: sqlite3.Row) -> str:
         text = f"[{media.get('type', 'attachment')}] {text or cap or ''}".strip()
     elif r["kind"] == "system":
         text = f"({text})"
-    text = " ".join(text.split("\n"))
-    return text if len(text) <= LINE_CHARS else text[:LINE_CHARS] + "…"
+    return "\n    ".join(text.splitlines())
 
 
 def to_msg(r: sqlite3.Row, me: str) -> Msg:

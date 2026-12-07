@@ -87,11 +87,13 @@ class Units:
 
     # ---- lexical ---------------------------------------------------------------------
     def message_hits(self, conn: sqlite3.Connection, query: str, scope: Scope, n: int,
-                     order: str = "best") -> tuple[list[tuple[int, int]], int]:
+                     order: str = "best", exact: bool = False
+                     ) -> tuple[list[tuple[int, int]], int]:
         """-> ([(message_id, ts)] ranked, total matches in scope). `order`: best (bm25),
         first (oldest first), last (newest first). A variant with all words and few
-        hits falls back to any word."""
-        fast = self._instant_hits(conn, query, scope, n, order)
+        hits falls back to any word; with `exact` it does not, so a phrase matches only
+        as the phrase (what pipeline.exact_total counts)."""
+        fast = self._instant_hits(conn, query, scope, n, order, exact)
         if fast is not None:
             return fast
         where, args = scope.sql(self.kb, "m")
@@ -99,7 +101,7 @@ class Units:
         w = " AND ".join(["messages_fts MATCH ?", *where])
         sort = {"first": "m.ts ASC, m.id ASC", "last": "m.ts DESC, m.id DESC"}.get(order, "rank")
         best: tuple[list[tuple[int, int]], int] = ([], 0)
-        for match in fts_variants(query):
+        for match in fts_variants(query)[:1] if exact else fts_variants(query):
             try:
                 rows = conn.execute(
                     f"""SELECT m.id, m.ts FROM messages_fts JOIN messages m ON m.id = messages_fts.rowid
@@ -119,7 +121,8 @@ class Units:
         return best
 
     def _instant_hits(self, conn: sqlite3.Connection, text: str, scope: Scope, n: int,
-                      order: str) -> tuple[list[tuple[int, int]], int] | None:
+                      order: str, exact: bool = False
+                      ) -> tuple[list[tuple[int, int]], int] | None:
         """Instant search's normalised index (umlauts both ways, elongations, emoji,
         ß); None while it is not built, and messages_fts answers instead."""
         if not self.instant or not instant.is_ready(conn):
@@ -136,7 +139,7 @@ class Units:
         words = [w for w in text.replace('"', " ").split() if len(w) >= 3
                  and w.upper() not in ("AND", "OR", "NOT", "NEAR")]
         tries = [text]
-        if 1 < len(words) and not is_sentence(text):
+        if not exact and 1 < len(words) and not is_sentence(text):
             tries.append(" OR ".join(words))
         best: tuple[list[tuple[int, int]], int] = ([], 0)
         for t in tries:

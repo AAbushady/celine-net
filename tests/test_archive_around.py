@@ -83,3 +83,62 @@ async def test_a_search_stays_inside_its_scope(tmp_path, monkeypatch):
     out = await skill.search(SCOPE_CTX, about=["celine"], words=["celine"],
                              scope=["discord", "whatsapp:2"])
     assert out.is_error
+
+
+def _dm(tmp_path, monkeypatch, texts):
+    """One WhatsApp chat with Noor (chat 1), her messages (key, ts, text) as ids 1, 2, ..."""
+    from celine.skills import archive
+    monkeypatch.setattr(archive, "_chat_counts", {})
+    kbs = KBs(SimpleNamespace(data_dir=tmp_path, problems=[], kb={
+        "whatsapp": {"kind": "chat", "title": "WhatsApp", "platform": "whatsapp"}}),
+        lambda ev: None)
+    s = kbs.get("whatsapp").sink()
+    noor = s.person("491700000005@s.whatsapp.net", push_name="Noor")
+    dm = s.chat("491700000005@s.whatsapp.net", person_key="491700000005@s.whatsapp.net")
+    for key, ts, text in texts:
+        s.message(dm, key, ts=ts, text=text, sender=noor)
+    s.close()
+    return archive_skill(monkeypatch, kbs)
+
+
+async def test_read_session_follows_the_configured_session_gap(tmp_path, monkeypatch):
+    """Outside the semantic index a chat session was cut at 90 minutes, whatever the
+    session gap was set to."""
+    sk = _dm(tmp_path, monkeypatch, [("a", T0, "first line"),
+                                     ("b", T0 + 120 * 60_000, "two hours later")])
+    sk.cfg.embeddings = {"session_gap_minutes": 180}
+    assert ids(await sk.read_session(CTX, ref="whatsapp:2")) == [1, 2]
+    sk.cfg.embeddings = {}
+    assert ids(await sk.read_session(CTX, ref="whatsapp:2")) == [2]
+
+
+async def test_a_long_message_comes_back_whole_in_every_read(tmp_path, monkeypatch):
+    """A message was cut at 600 characters and its lines run together, in the read meant
+    for quoting too."""
+    long = "the harbour story " + "x" * 4960 + "\nsecond line END"
+    sk = _dm(tmp_path, monkeypatch, [("a", T0, "short one"), ("b", T0 + 60_000, long)])
+    whole = "the harbour story " + "x" * 4960 + "\n    second line END"
+    for out in (await sk.search(SCOPE_CTX, about=["the harbour story"], words=["harbour"],
+                                scope=["all"]),
+                await sk.read_session(CTX, ref="whatsapp:2"),
+                await sk.scroll(CTX, ref="whatsapp:1", direction="after"),
+                await sk.read_period(CTX, chat="whatsapp:1"),
+                await sk.read_period(CTX, chat="whatsapp:1", max_tokens=100),
+                await sk.get_messages(CTX, refs=["whatsapp:2"])):
+        assert not out.is_error and whole in out.content, out.content[:200]
+
+
+async def test_a_search_that_finds_nothing_says_what_it_found(tmp_path, monkeypatch):
+    from celine.kb.retrieve import rerank
+    skill = archive_skill(monkeypatch, build(tmp_path))
+    out = await skill.search(SCOPE_CTX, about=[], words=["zzzq"], scope=["all"])
+    assert not out.is_error and "exact word matches in scope: zzzq 0" in out.content
+    assert out.content.endswith("No message in scope has these words.")
+
+    class NoFit:
+        def score(self, query, docs):
+            return [-100.0] * len(docs)
+    monkeypatch.setattr(rerank, "from_config", lambda cfg: NoFit())
+    out = await skill.search(SCOPE_CTX, about=["celine"], scope=["whatsapp"], order="first")
+    assert out.content.endswith("No message in scope fits the description: the reranker "
+                                "scored the 3 closest results too low.")

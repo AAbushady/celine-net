@@ -153,16 +153,23 @@ def platform_ids(kbs) -> list[str]:
     return [k.id for k in kbs.chats()]
 
 
+def _chats_named(kbs, word: str) -> list[str]:
+    """The references of the chats whose name is `word`, in any case."""
+    from ..kb.retrieve.scope import chat_candidates
+    return [f"{kb.id}:{c['id']}" for kb in kbs.chats() for c in chat_candidates(kb, word)[0]]
+
+
 def check_scope(kbs, scope) -> tuple[str, list[str], list[str], str | None]:
     """`scope` as it passed it -> (kind, platform ids, chats, None), kind "all",
     "platforms" or "chats"; or ("", [], [], one sentence saying what to pass instead).
-    Runs before any search is spent."""
+    A source's id, title or platform and the all words match in any case; one that is
+    also the name of a chat is refused, never guessed. Runs before any search is spent."""
     ids = platform_ids(kbs)
-    platforms: dict[str, str] = {}
+    sources: dict[str, list[str]] = {}
     for k in kbs.chats():
         for word in (k.id, getattr(k, "title", ""), getattr(k, "platform", "")):
-            if word:
-                platforms[str(word)] = k.id
+            if word and k.id not in sources.setdefault(str(word).casefold(), []):
+                sources[str(word).casefold()].append(k.id)
     example = (f'["all"], ["{ids[0]}"] or chat references from chat_archive__look_up '
                f'like ["{ids[0]}:213"]') if ids else '["all"]'
     items = _as_list(scope)
@@ -170,8 +177,26 @@ def check_scope(kbs, scope) -> tuple[str, list[str], list[str], str | None]:
         return "", [], [], f"scope is required: {example}."
     if any(x in _ALL for x in items):
         return "all", [], [], None
-    plats = [platforms[x] for x in items if x in platforms and not REF.match(x)]
-    chats = [x for x in items if x not in platforms or REF.match(x)]
+    plats: list[str] = []
+    chats: list[str] = []
+    for x in items:
+        if REF.match(x):
+            chats.append(x)
+        elif x in ids:
+            plats.append(x)
+        elif (found := sources.get(x.casefold())) or x.casefold() in _ALL:
+            if named := _chats_named(kbs, x):
+                means = (f"the source{'s' if len(found) > 1 else ''} {', '.join(found)}"
+                         if found else "every chat")
+                use = ", ".join(f'"{f}"' for f in found) if found else '"all"'
+                return "", [], [], (f"{x!r} names {means} and the "
+                                    f"chat{'s' if len(named) > 1 else ''} "
+                                    f"{', '.join(named)}: pass {use} or the chat reference.")
+            if not found:
+                return "all", [], [], None
+            plats += found
+        else:
+            chats.append(x)
     if plats and chats:
         return "", [], [], (f"scope mixes sources ({', '.join(plats)}) and chats "
                             f"({', '.join(chats)}). Pass one kind: the source ids, or the "
@@ -266,6 +291,16 @@ def _labels(scope) -> list[str]:
             lab += " (only messages they wrote)"
         out.append(lab)
     return out
+
+
+def _no_match(res, about) -> str:
+    """What a search that returns no match window found."""
+    if not _as_list(about):
+        return "No message in scope has these words."
+    if res.below:
+        return (f"No message in scope fits the description: the reranker scored the "
+                f"{res.below} closest results too low.")
+    return "No message in scope fits the description."
 
 
 class ChatArchive:
@@ -492,10 +527,7 @@ class ChatArchive:
                         f"({what}). > marks the matching lines:")
             body += [t for _, t in shown]
         else:
-            body.append("No match in scope. Try other words (the other language, a "
-                        "synonym, a shorter form), a wider `when`, fewer filters, or "
-                        "chat_archive__count with the same words to check whether they "
-                        "occur at all.")
+            body.append(_no_match(res, about))
         tail = []
         if cut or res.more:
             tail.append(f"{cut + res.more} more not shown. Narrow with when, scope or "
@@ -711,8 +743,9 @@ class ChatArchive:
                                           "is cut around the message."] = None,
     ) -> ToolResult:
         """Read the chat session that contains one message, in order. A chat session is
-        the messages of one chat between two pauses of more than 90 minutes. Read it before
-        you quote a line. Several references from one session return the same session.
+        the messages of one chat between two pauses longer than the session gap, 90 minutes
+        unless it is set otherwise. Read it before you quote a line. Several references
+        from one session return the same session.
         Returns: the messages with references, the message marked >, then `earlier` and
         `later` references."""
         return await self._read_ref(ctx, ref, max_tokens)
@@ -1005,7 +1038,8 @@ class ChatArchive:
     def _session_around(self, kb, chat_id: int, m: dict, budget: int):
         """The chat session the message belongs to, trimmed around it to the budget: from
         the semantic topic search index's sessions when the message is in one, else cut
-        here by the same 90-minute pause rule. -> (messages shown, session size)."""
+        here by the same session gap ([embeddings] session_gap_minutes). -> (messages shown,
+        session size)."""
         import sqlite3
 
         from ..kb import sessions as S
@@ -1035,7 +1069,7 @@ class ChatArchive:
                                   f"ORDER BY m.ts, m.id LIMIT 400",
                                   (chat_id, m["ts"], m["id"])).fetchall()
                 allr = [*older, *me_, *newer]
-                gap = S.SessionParams().gap_ms
+                gap = S.SessionParams.from_settings(self.cfg.embeddings).gap_ms
                 for part in S.cut([(r["id"], r["ts"], 0) for r in allr], gap):
                     if any(x[0] == m["id"] for x in part):
                         keep = {x[0] for x in part}
@@ -1110,7 +1144,7 @@ class ChatArchive:
             for r in rows:
                 msg = E.to_msg(r, self.me)
                 used += E.tokens(msg.text) + 9
-                if used > budget:
+                if used > budget and out:       # the newest one comes whole, however long
                     break
                 out.append(msg)
             return n, est, out[::-1], None
@@ -1146,7 +1180,7 @@ class ChatArchive:
                           display={**disp, "messages": len(msgs), **hd})
 
     def _digest(self, conn, where: str, args: list, budget: int, kid: str):
-        """A long range as one line per chat session (cut at 90-minute pauses): start,
+        """A long range as one line per chat session (cut at the session gap): start,
         size, who, and its longest message with its reference. Only an index to read
         further: quotes come from read_session, never from here."""
         from ..kb import sessions as S
@@ -1155,7 +1189,7 @@ class ChatArchive:
                             args).fetchall()
         msgs = [E.to_msg(r, self.me) for r in rows]
         parts = S.cut([(i, x.ts, len(x.text)) for i, x in enumerate(msgs)],
-                      S.SessionParams().gap_ms)
+                      S.SessionParams.from_settings(self.cfg.embeddings).gap_ms)
         lines, used = [], 0
         shown_first = shown_last = None
         step = 1

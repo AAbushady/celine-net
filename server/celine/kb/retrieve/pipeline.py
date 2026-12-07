@@ -1,11 +1,14 @@
 """The one retrieval pipeline Celine uses.
 
     words (literal words and exact phrases) and about (sentences, by meaning)
+      → the exact count of each word in scope; words alone that no message has end it
       → per knowledge base: lexical (bm25 over the instant index, or messages_fts while
         it is built, lifted to units, and over passages_fts) ‖ dense (query
         embeddings → unit KNN, skipped with a note for an index of another model)
-      → RRF (k = 60) over every list
-      → cross-encoder rerank of the top ~50, each with its neighbours
+      → RRF (k = 60) over every list; with order first/last the earliest/latest exact
+        hits get slots of their own
+      → cross-encoder rerank of the top ~50, each with its neighbours; a unit scored
+        under the floor is left out unless an exact word is in it
       → episodes: contiguous windows per chat, `[kb:id]` on every line
 
 Sync; the caller runs it in a worker thread. The embedder and the reranker are
@@ -30,6 +33,9 @@ from .units import Units, detect
 
 log = logging.getLogger("celine.kb.retrieve")
 
+RERANK_LINE_CHARS = 600         # what the reranker reads of one message; results show it whole
+
+
 class Embed(Protocol):
     """Query vectors, and the fingerprint of the model that makes them (None: any
     index is taken as this model's)."""
@@ -46,7 +52,7 @@ class Settings:
     candidates: int = 50          # reranked
     rerank_queries: int = 3       # the first N `about` sentences score each candidate; max wins
     rerank_pad: int = 2           # neighbours on each side in the reranked text
-    rerank_floor: float = -4.0    # below this a candidate is "not about it" (bge logits)
+    rerank_floor: float = -4.0    # below this a candidate does not fit and is left out
     episode_gap_minutes: int = 30
     episode_pad: int = 2          # neighbours shown around an episode
     best_episodes: int = 8
@@ -60,7 +66,9 @@ class Result:
     episodes: list[E.Episode] = field(default_factory=list)
     totals: dict[str, int] = field(default_factory=dict)     # literal matches per variant
     years: dict[str, int] = field(default_factory=dict)      # literal matches per year
+    absent: list[str] = field(default_factory=list)          # variants no message has
     more: int = 0                                            # episodes found, not returned
+    below: int = 0                                           # candidates under the floor
     notes: list[str] = field(default_factory=list)
     reranked: bool = False
     took_ms: float = 0.0
@@ -70,7 +78,7 @@ def _years(conn, units: Units, variants: list[str], scope: Scope) -> dict[str, i
     """Literal matches per year for the union of the variants (mode=all coverage)."""
     ids: set[int] = set()
     for q in variants:
-        hits, _ = units.message_hits(conn, q, scope, 100_000, order="first")
+        hits, _ = units.message_hits(conn, q, scope, 100_000, order="first", exact=True)
         ids.update(m for m, _ in hits)
     out: dict[str, int] = {}
     if not ids:
@@ -124,6 +132,38 @@ def retrieve(kbs, words: list[str], scope: Scope, *, about: list[str] | None = N
     targets = [k for k in targets if k is not None]
     kinds = {k.id: k.file.read_sync(detect) for k in targets}
 
+    # each index caught up before anything is counted: what an import just wrote counts
+    units_of: dict[str, Units] = {}
+    for kb in targets:
+        fast = kb.search_ready
+        if not fast and getattr(kb, "search_error", None):
+            res.notes.append(f"The instant index of {kb.id} failed ({kb.search_error}); "
+                             f"searched its plain word index.")
+        if fast:
+            try:
+                kb.ix_catch_up()
+            except Exception as e:
+                fast = False
+                res.notes.append(f"Indexing new messages of {kb.id} failed ({e}); searched "
+                                 f"its plain word index.")
+        units_of[kb.id] = Units(kb.id, kinds[kb.id], instant=fast)
+
+    # the exact counts before any embedding: words alone that no message has end it here
+    if variants and targets:
+        for kb in targets:
+            counted = kb.file.read_sync(lambda conn, kid=kb.id: {
+                q: exact_total(conn, q, scope, kid) for q in variants})
+            for q, n in counted.items():
+                res.totals[q] = res.totals.get(q, 0) + n
+        res.absent = [q for q in variants if not res.totals.get(q)]
+        if len(res.absent) == len(variants) and not sentences:
+            res.took_ms = round((time.perf_counter() - t0) * 1000, 1)
+            return res
+        if res.absent:
+            res.notes.append(f"No message in scope has the exact "
+                             f"word{'s' if len(res.absent) > 1 else ''} "
+                             f"{', '.join(res.absent)}.")
+
     qvecs: list[list[float]] = []
     if embed is not None and any(v != "message" for v in kinds.values()):
         try:
@@ -143,35 +183,35 @@ def retrieve(kbs, words: list[str], scope: Scope, *, about: list[str] | None = N
     weights: list[float] = []
     chrono: list[list[str]] = []
     hits_of: dict[str, set[int]] = {}
-    units_of: dict[str, Units] = {}
+    literal: set[str] = set()          # units with an exact word in them
 
     for kb in targets:
-        fast = kb.search_ready
-        if not fast and getattr(kb, "search_error", None):
-            res.notes.append(f"The instant index of {kb.id} failed ({kb.search_error}); "
-                             f"searched its plain word index.")
-        if fast:
-            try:
-                kb.ix_catch_up()        # what an import just wrote is findable
-            except Exception as e:
-                fast = False
-                res.notes.append(f"Indexing new messages of {kb.id} failed ({e}); searched "
-                                 f"its plain word index.")
-        units = Units(kb.id, kinds[kb.id], instant=fast)
-        units_of[kb.id] = units
+        units = units_of[kb.id]
 
         def run(conn, units=units):
-            out_lists, out_chrono, totals = [], [], {}
-            for q in variants:
-                hits, _ = units.message_hits(conn, q, scope, s.lexical_n, order="best")
-                totals[q] = exact_total(conn, q, scope, units.kb)
+            out_lists, out_chrono, out_literal = [], [], set()
+
+            def keyed(hits) -> list[str]:
                 lifted = units.lift(conn, [m for m, _ in hits])
                 keys = []
                 for m, _ in hits:
                     k = units.key(lifted[m])
                     hits_of.setdefault(k, set()).add(m)
                     keys.append(k)
+                return keys
+
+            for q in variants:
+                hits, _ = units.message_hits(conn, q, scope, s.lexical_n, order="best",
+                                             exact=True)
+                keys = keyed(hits)
                 out_lists.append((keys, 1.0))
+                out_literal.update(keys)
+                if order in ("first", "last"):
+                    # the earliest (latest) exact hits, whatever their relevance
+                    ch, _ = units.message_hits(conn, q, scope, 30, order=order, exact=True)
+                    ck = keyed(ch)
+                    out_chrono.append(ck)
+                    out_literal.update(ck)
                 if units.kind == "passage":
                     out_lists.append(([units.key(p) for p in
                                        units.passage_hits(conn, q, scope, s.lexical_n)], 1.0))
@@ -181,13 +221,7 @@ def retrieve(kbs, words: list[str], scope: Scope, *, about: list[str] | None = N
                                        units.passage_hits(conn, q, scope, s.lexical_n)], 1.0))
                 if order in ("first", "last"):
                     ch, _ = units.message_hits(conn, q, scope, 30, order=order)
-                    lifted_c = units.lift(conn, [m for m, _ in ch])
-                    ck = []
-                    for m, _ in ch:
-                        k = units.key(lifted_c[m])
-                        hits_of.setdefault(k, set()).add(m)
-                        ck.append(k)
-                    out_chrono.append(ck)
+                    out_chrono.append(keyed(ch))
             if qvecs and units.kind == "passage" and fp is not None \
                     and not passages.matches(conn, fp):
                 res.notes.append(f"Semantic topic search skipped in {units.kb}: another "
@@ -197,24 +231,23 @@ def retrieve(kbs, words: list[str], scope: Scope, *, about: list[str] | None = N
                     out_lists.append(([units.key(u) for u in units.dense(
                         conn, qv, scope, s.dense_n, fp=fp)], 1.0))
             years = _years(conn, units, variants, scope) if mode == "all" else {}
-            return out_lists, out_chrono, totals, years
+            return out_lists, out_chrono, out_literal, years
 
-        ol, oc, totals, years = kb.file.read_sync(run)
+        ol, oc, lit, years = kb.file.read_sync(run)
         for keys, w in ol:
             if keys:
                 lists.append(keys)
                 weights.append(w)
         chrono.extend(c for c in oc if c)
-        for q, n in totals.items():
-            res.totals[q] = res.totals.get(q, 0) + n
+        literal |= lit
         for y, n in years.items():
             res.years[y] = res.years.get(y, 0) + n
 
     fused = [k for k, _ in rrf(lists, k=s.rrf_k, weights=weights)]
     cand = fused[: s.candidates]
     if chrono:
-        # the earliest (latest) literal matches get their own slots: RRF over relevance
-        # lists would otherwise push a first mention below the cut
+        # the earliest (latest) matches get their own slots: RRF over relevance lists
+        # would otherwise push a first mention below the cut
         extra = [k for k, _ in rrf(chrono, k=s.rrf_k) if k not in cand]
         cand = fused[: max(s.candidates - 15, 10)]
         cand += [k for k in extra if k not in cand][:15]
@@ -251,7 +284,8 @@ def retrieve(kbs, words: list[str], scope: Scope, *, about: list[str] | None = N
             c = info.get(span.chat_id, {})
             head = (f"{c.get('name', '')} ({c.get('kind', '')}), "
                     f"{datetime.fromtimestamp(span.start_ts / 1000):%Y-%m-%d}")
-            docs[key] = head + "\n" + "\n".join(f"{m.sender}: {m.text}" for m in ctx)
+            docs[key] = head + "\n" + "\n".join(f"{m.sender}: {m.text[:RERANK_LINE_CHARS]}"
+                                                for m in ctx)
         for cid, c in info.items():
             chats[(kid, cid)] = c
     cand = [k for k in cand if k in spans]
@@ -277,14 +311,11 @@ def retrieve(kbs, words: list[str], scope: Scope, *, about: list[str] | None = N
 
     ranked = sorted(cand, key=lambda k: -scores[k])
     if res.reranked:
-        keep = [k for k in ranked if scores[k] >= s.rerank_floor]
-        if order in ("first", "last") or mode == "all":
-            if not keep:
-                res.notes.append("Nothing is clearly about it. The closest matches follow.")
-                keep = ranked[:3]
-            ranked = keep
-        elif not keep:
-            res.notes.append("Nothing is clearly about it. The closest matches follow.")
+        # in every mode: under the floor a unit does not fit and is left out, unless an
+        # exact word is in it, which makes it a match by that word
+        keep = [k for k in ranked if scores[k] >= s.rerank_floor or k in literal]
+        res.below = len(ranked) - len(keep)
+        ranked = keep
 
     eps = E.merge([(spans[k], scores[k], hits_of.get(k, set()), *bounds[k]) for k in ranked],
                   gap_ms=s.episode_gap_minutes * 60_000)

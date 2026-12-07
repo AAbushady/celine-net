@@ -36,8 +36,9 @@ For what others said about Kit, pass `words=["Kit"]`.
 
 ## Two words for the units of chat text
 
-- A **chat session** is the messages of one chat between two pauses longer than 90
-  minutes. `chat_archive__read_session` returns one.
+- A **chat session** is the messages of one chat between two pauses longer than the
+  session gap, 90 minutes unless it is set otherwise. `chat_archive__read_session`
+  returns one.
 - A **match window** is one search result: the messages of one chat from the first to the
   last matching passage, plus up to 2 messages before and after. Matches less than 30
   minutes apart join one match window.
@@ -56,7 +57,9 @@ For what others said about Kit, pass `words=["Kit"]`.
 - `words`: exact words or phrases someone typed. Use it only when such a word exists: the
   name of a thing, a slang word, a phrase. Several words form one exact phrase. The result
   counts each entry exactly ("exact word matches in scope"). A count of 0 means nobody
-  typed it.
+  typed it. A passage with one of these words is never left out for a low reranker
+  score, and with `order="first"` or `"last"` the earliest or latest message with one
+  of them is in the result.
 
 ## How chat_archive__search works
 
@@ -73,9 +76,9 @@ For what others said about Kit, pass `words=["Kit"]`.
 4. The app merges both lists. A reranker scores the best fifty candidates, each with its
    neighbouring messages: a model reads your `about` sentence next to the passage and
    judges the fit. The order you see is that judgement. `>` marks the lines that matched.
-5. A match window is a lead, not proof. Read it before you rely on it. "nothing clearly
-   about it" means the reranker found no good fit. Then change the sentence, not only the
-   words.
+5. A match window is a lead, not proof. Read it before you rely on it. A passage the
+   reranker judges no fit is left out. "No message in scope fits the description" means
+   it found no good fit. Then change the sentence, not only the words.
 
 When to change the query: few or off-topic results from `about`: describe it differently
 (the situation, the feeling, what someone would say), or in the other language. A word
