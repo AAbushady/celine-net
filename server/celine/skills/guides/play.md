@@ -53,6 +53,8 @@ returns a compact text digest of the board after every turn.
     (when a `.ram.json` profile is paired with the ROM, live values appear on the `RAM:` line).
 - Native emulator save states persist under `save_id` after every turn and on stop, and resume with
   `play__start(game="retro", save_id="...")`.
+- A digest that opens with `WATCHING:` means {{username}} has the watch page open and sees your
+  screen, the numbers and the `reason` you give each turn.
 
 ## Reading the digest
 
