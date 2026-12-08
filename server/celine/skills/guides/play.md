@@ -29,6 +29,8 @@ returns a compact text digest of the board after every turn.
 
 - Pass `rom` as either a ROM name listed by `play__list_games` or the short attachment id of a ROM
   file (`.gb`, `.gbc`, `.gba`, `.nes`, `.sfc`, `.smc`) from the conversation.
+- PlayStation discs (system `PS1`) come from the library only, named by their folder and `.cue`
+  file as `play__list_games` lists them, such as `Some Game/Some Game.cue`.
 - Library ROMs from `play__list_games` and ROMs {{username}} attaches directly start right away.
   When you bring a ROM of your own (fetched or built yourself), pass `source` (an address or
   sentence saying where it came from); {{username}} sees an approval card with the file name,
@@ -41,8 +43,9 @@ returns a compact text digest of the board after every turn.
   {{username}} clicks `Wake P2`.
 - Retro actions:
   - Direct inputs: `press:<btn>`, `hold:<btn>:<frames>`, `combo:<b1+b2>:<frames>`, `seq:<b1,b2>`,
-    and `wait:<frames>` (buttons: `a`, `b`, `x`, `y`, `l`, `r`, `up`, `down`, `left`, `right`,
-    `start`, `select`).
+    and `wait:<frames>` (buttons: `a`, `b`, `x`, `y`, `l`, `r`, `l2`, `r2`, `up`, `down`, `left`,
+    `right`, `start`, `select`; on PlayStation also `cross`, `circle`, `square`, `triangle`, `l1`,
+    `r1`).
   - Interruptible 60 Hz pace actions: `hold_until:<btn>:<max_f>[:<trig>]`,
     `mash:<btn>:<max_f>[:<period>][:<trig>]`, `watch:<max_f>[:<trig>]`, and co-op
     `stance:<idle|hold:<btn>[:<trig>]|mash:<btn>[:<period>][:<trig>]>`. Triggers can combine
