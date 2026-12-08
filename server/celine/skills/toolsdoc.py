@@ -11,6 +11,8 @@ from . import guide_text
 def _kind(p: dict) -> str:
     if "enum" in p:
         return " | ".join(json.dumps(v) for v in p["enum"])
+    if any_of := p.get("anyOf"):
+        return " | ".join(_kind(o) for o in any_of)
     t = p.get("type", "any")
     if t == "array":
         return f"list of {_kind(p.get('items') or {})}"

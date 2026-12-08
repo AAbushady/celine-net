@@ -453,3 +453,101 @@ def test_a_plain_value_in_a_string_is_read_as_its_type_and_a_wrong_name_gets_a_h
     assert _meant("cmd", ["command", "terminal"], ["command", "terminal", "cwd"]) == "command"
     assert _meant("termnal", [], ["command", "terminal"]) == "terminal"
     assert _meant("zzz", [], ["command"]) is None
+
+
+# a parameter that takes a string or a list: `path: str | list[str]`, as notebook__export
+# and the shell's send, get_file and look all declare it
+UNION = {"properties": {"path": {"anyOf": [{"type": "string"},
+                                           {"type": "array", "items": {"type": "string"}}]},
+                        "only": {"type": "array", "items": {"type": "string"}}}}
+
+
+def test_a_parameter_of_several_types_ships_each_of_them():
+    """The bug: a parameter of several types shipped no type at all, so the model wrote
+    the list it meant as one sentence and the tool read it as one path."""
+    from celine.skills import derive_schema
+    from celine.skills.notebook import Notebook
+    from celine.skills.shell import Shell
+
+    def takes(a: str | list[str] | None = None):
+        pass
+
+    for name, spec in (("notebook__export", derive_schema(Notebook.export)),
+                       ("shell__send", derive_schema(Shell.send)),
+                       ("shell__look", derive_schema(Shell.look)),
+                       ("shell__get_file", derive_schema(Shell.get_file))):
+        p = spec["properties"].get("path") or spec["properties"].get("file")
+        assert p["anyOf"] == [{"type": "string"},
+                              {"type": "array", "items": {"type": "string"}}], name
+        assert "type" not in p, "several kinds: there is no one type to name"
+        assert p["description"], "and it still says in words what it takes"
+    assert derive_schema(takes)["properties"]["a"]["anyOf"] == [
+        {"type": "string"}, {"type": "array", "items": {"type": "string"}}, {"type": "null"}]
+    assert derive_schema(Notebook.read)["properties"]["path"]["type"] == "string", \
+        "a parameter of one kind is as it was"
+
+
+def test_a_list_written_as_a_string_for_a_parameter_that_takes_both_is_read_as_a_list():
+    from celine.turns.tools import _broken_json, _lenient, mistyped
+    assert _lenient({"path": '["a.md", "b.md"]'}, UNION) == {"path": ["a.md", "b.md"]}
+    for kept in ("a.md", "a.md, b.md", "true", "10", "[not json"):
+        assert _lenient({"path": kept}, UNION) == {"path": kept}, kept
+    assert _broken_json({"path": '["a.md", '}, UNION).startswith(
+        "path is a list, and the string sent for it is not valid JSON")
+    assert _broken_json({"path": "a.md"}, UNION) is None
+    assert mistyped({"path": ["a.md"]}, UNION) is None
+    assert mistyped({"path": "a.md"}, UNION) is None
+    assert mistyped({"path": 192}, UNION) == "path is a string or a list"
+    assert mistyped({"path": {"a": 1}}, UNION) == "path is a string or a list"
+    assert mistyped({"only": "one path"}, UNION) is None, \
+        "a parameter that names a list only is still the tool's to read"
+
+
+def test_a_parameter_of_several_types_is_named_in_words():
+    """A parameter of several kinds names each of them; one that names a list alone keeps
+    saying what its items are, as the test above this one holds it to."""
+    from celine.turns.tools import _takes
+    assert _takes(UNION) == "path (a string or a list), only (a list of strings)"
+
+
+def test_a_parameter_of_several_kinds_keeps_the_reading_of_a_broken_one():
+    """dev grew a recovery for a list sent as text and closed twice (`[{"a": 1}]}]`),
+    written for a parameter of one kind. A parameter of several kinds takes a list too, so
+    it must get the same reading rather than a refusal: what it takes is several kinds,
+    not none of them."""
+    from celine.turns.tools import _lenient, _stray
+    both = {"properties": {"steps": {"anyOf": [{"type": "string"},
+                                               {"type": "array", "items": {"type": "object"}}]}}}
+    sent = {"steps": '[{"do": "click"}]}]}'}
+    assert _lenient(sent, both) == {"steps": [{"do": "click"}]}
+    assert _stray(sent, both) == "\n\n[The app read steps without the `}]}` after its end.]"
+    assert _stray({"steps": '[{"do": "click"}]'}, both) == "", "whole JSON says nothing extra"
+
+
+def test_a_branch_that_names_no_type_takes_anything():
+    """A `$ref` or a `{}` (an `Any`) inside an anyOf names no JSON type. Dropping such a
+    branch would leave `["string"]` and have mistyped refuse a valid object with "spec is
+    a string", so a parameter with one is left to the tool, as it was on dev."""
+    from celine.turns.tools import _broken_json, _kinds, _lenient, _says, mistyped
+    ref = {"anyOf": [{"type": "string"}, {"$ref": "#/$defs/Spec"}]}
+    anyv = {"anyOf": [{"type": "string"}, {}]}
+    assert _kinds(ref) == _kinds(anyv) == [], "a kind we cannot name is not a kind we can check"
+    assert _says(ref) == "a value", "and it is said as what it is: anything"
+    for prop in (ref, anyv):
+        schema = {"properties": {"spec": prop}}
+        for v in ({"a": 1}, [1, 2], "a string", 192):
+            assert mistyped({"spec": v}, schema) is None, v
+            assert _lenient({"spec": v}, schema) == {"spec": v}
+        assert _broken_json({"spec": '[{"a": '}, schema) is None, \
+            "a list it might take as the ref is the tool's to read"
+
+
+def test_a_list_is_said_by_its_items_whatever_order_the_anyOf_is_in():
+    """`str | None` and `None | str` are the same parameter: the array branch is the one
+    that says what the items are, not whichever branch happens to come first."""
+    from celine.turns.tools import _takes
+    first = {"properties": {"tags": {"anyOf": [
+        {"type": "array", "items": {"type": "string"}}, {"type": "null"}]}}}
+    last = {"properties": {"tags": {"anyOf": [
+        {"type": "null"}, {"type": "array", "items": {"type": "string"}}]}}}
+    assert _takes(last) == _takes(first) == "tags (a list of strings)"

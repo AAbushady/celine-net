@@ -323,7 +323,13 @@ def _json_type(ann: Any) -> dict[str, Any]:
         inner = [a for a in get_args(ann) if a is not type(None)]
         if len(inner) == 1:
             return _json_type(inner[0])
-        return {}                               # genuinely any
+        # several kinds, each of them sent: a parameter whose schema names no type is one
+        # the model fills in from its description, and a list it means arrives as a
+        # sentence the tool reads as one path
+        any_of = [_json_type(a) for a in inner]
+        if len(inner) != len(get_args(ann)):
+            any_of.append({"type": "null"})
+        return {"anyOf": any_of}
     if typing.is_typeddict(ann):
         props: dict[str, Any] = {}
         # Required[...] read from the hint too: under `from __future__ import
