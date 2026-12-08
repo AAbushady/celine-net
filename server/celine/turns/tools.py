@@ -645,9 +645,10 @@ def _says(prop: dict) -> str:
     if opts := [o for p in parts for o in p.get("enum") or () if o is not None]:
         return "one of " + ", ".join(map(str, opts))
     branches = [*(prop.get("anyOf") or ())] or [prop]
+    arrays = [b for b in branches if _kinds(b) == ["array"]]
     if [k for b in branches for k in _kinds(b)] == ["array"]:
         return "a list of " + _ITEMS.get(
-            _kind(branches[0].get("items") or {}) or "", "values")
+            _kind(arrays[0].get("items") or {}) or "", "values")
     return _names(_kinds(prop))
 
 
@@ -687,10 +688,23 @@ def _fits(kind: str, v: Any) -> bool:
 
 def _kinds(prop: dict) -> list[str]:
     """The JSON types a parameter takes, null left out: its `type`, or those of its
-    anyOf (a parameter that takes a string or a list, an MCP server's `X | None`). Empty
-    when its schema names none."""
-    kinds = prop.get("type") or [k.get("type") for k in prop.get("anyOf") or ()]
-    kinds = [kinds] if isinstance(kinds, str) else kinds
+    anyOf (a parameter that takes a string or a list, an MCP server's `X | None`).
+
+    Empty when its schema names none, or names one we cannot name: a `$ref` or a bare
+    `{}` (an `Any`) inside an anyOf takes anything, and answering with the kinds the
+    OTHER branches name would have a parameter that takes a string or a spec refuse a
+    valid object with "spec is a string". Empty means leave it to the tool, which is
+    what a parameter of several kinds where one is a ref did before: it named several
+    kinds, so nothing was checked against it."""
+    if prop.get("type"):
+        kinds = [prop["type"]]
+    elif prop.get("anyOf"):
+        branches = prop["anyOf"]
+        if any(not b.get("type") for b in branches):
+            return [] # a branch that is a ref or an Any takes anything
+        kinds = [b.get("type") for b in branches]
+    else:
+        return []
     return [k for k in kinds if k and k != "null"]
 
 

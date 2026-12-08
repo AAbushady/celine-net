@@ -522,3 +522,32 @@ def test_a_parameter_of_several_kinds_keeps_the_reading_of_a_broken_one():
     assert _lenient(sent, both) == {"steps": [{"do": "click"}]}
     assert _stray(sent, both) == "\n\n[The app read steps without the `}]}` after its end.]"
     assert _stray({"steps": '[{"do": "click"}]'}, both) == "", "whole JSON says nothing extra"
+
+
+def test_a_branch_that_names_no_type_takes_anything():
+    """A `$ref` or a `{}` (an `Any`) inside an anyOf names no JSON type. Dropping such a
+    branch would leave `["string"]` and have mistyped refuse a valid object with "spec is
+    a string", so a parameter with one is left to the tool, as it was on dev."""
+    from celine.turns.tools import _broken_json, _kinds, _lenient, _says, mistyped
+    ref = {"anyOf": [{"type": "string"}, {"$ref": "#/$defs/Spec"}]}
+    anyv = {"anyOf": [{"type": "string"}, {}]}
+    assert _kinds(ref) == _kinds(anyv) == [], "a kind we cannot name is not a kind we can check"
+    assert _says(ref) == "a value", "and it is said as what it is: anything"
+    for prop in (ref, anyv):
+        schema = {"properties": {"spec": prop}}
+        for v in ({"a": 1}, [1, 2], "a string", 192):
+            assert mistyped({"spec": v}, schema) is None, v
+            assert _lenient({"spec": v}, schema) == {"spec": v}
+        assert _broken_json({"spec": '[{"a": '}, schema) is None, \
+            "a list it might take as the ref is the tool's to read"
+
+
+def test_a_list_is_said_by_its_items_whatever_order_the_anyOf_is_in():
+    """`str | None` and `None | str` are the same parameter: the array branch is the one
+    that says what the items are, not whichever branch happens to come first."""
+    from celine.turns.tools import _takes
+    first = {"properties": {"tags": {"anyOf": [
+        {"type": "array", "items": {"type": "string"}}, {"type": "null"}]}}}
+    last = {"properties": {"tags": {"anyOf": [
+        {"type": "null"}, {"type": "array", "items": {"type": "string"}}]}}}
+    assert _takes(last) == _takes(first) == "tags (a list of strings)"
