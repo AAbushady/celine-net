@@ -178,14 +178,15 @@ async def find(store, kind: str, ref: str) -> dict:
 
 async def list_batches(store, kind: str, conversation: str | None = None,
                        limit: int = 50) -> list[dict]:
-    """Newest first; `conversation` keeps one conversation's."""
+    """Newest first, and of two made in the same millisecond the later one first (their
+    ids are random, so the rowid orders them); `conversation` keeps one conversation's."""
     def fn(c: sqlite3.Connection) -> list[dict]:
         where, args = "kind=?", [kind]
         if conversation:
             where += " AND conversation_id=?"
             args.append(conversation)
         return [_row(c, r) for r in c.execute(
-            f"SELECT * FROM media_batches WHERE {where} ORDER BY created_at DESC, id DESC "
+            f"SELECT * FROM media_batches WHERE {where} ORDER BY created_at DESC, rowid DESC "
             "LIMIT ?", (*args, limit))]
     return await store.read(fn)
 

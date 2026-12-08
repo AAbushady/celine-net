@@ -634,6 +634,18 @@ async def test_a_clip_moves_to_a_track_from_the_second_it_is_given(app, store, m
     assert last["items"][0]["preset"] == "wan2.2-5b", "no track: a preset without one"
 
 
+async def test_two_batches_made_in_the_same_millisecond_list_the_later_one_first(store):
+    """A millisecond is coarse: two batches can share their created_at. Their ids are
+    random, so the later one is first by the order they were made in, never by id."""
+    at = "2026-10-05T10:00:00.000+00:00"
+    for bid in ("f" * 32, "0" * 32):        # made in this order, which their ids reverse
+        await batches_mod._insert(store, {
+            "id": bid, "kind": "video", "conversation_id": None, "tool_call_id": None,
+            "state": "done", "items": [], "created_at": at, "finished_at": at})
+    listed = await batches_mod.list_batches(store, "video")
+    assert [b["id"] for b in listed] == ["0" * 32, "f" * 32]
+
+
 # ---- ComfyUI's templates (comfyui/templates.py) ---------------------------------------------
 
 def _spec(*required: tuple) -> dict:
