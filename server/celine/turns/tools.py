@@ -690,6 +690,10 @@ def _kinds(prop: dict) -> list[str]:
     """The JSON types a parameter takes, null left out: its `type`, or those of its
     anyOf (a parameter that takes a string or a list, an MCP server's `X | None`).
 
+    A type LIST is read as the list it is, `{"type": ["string", "null"]}`, which an MCP
+    server sends for an optional parameter: wrapping it as if it named one kind would
+    answer `[["string", "null"]]` and every caller would raise on the unhashable list.
+
     Empty when its schema names none, or names one we cannot name: a `$ref` or a bare
     `{}` (an `Any`) inside an anyOf takes anything, and answering with the kinds the
     OTHER branches name would have a parameter that takes a string or a spec refuse a
@@ -697,15 +701,21 @@ def _kinds(prop: dict) -> list[str]:
     what a parameter of several kinds where one is a ref did before: it named several
     kinds, so nothing was checked against it."""
     if prop.get("type"):
-        kinds = [prop["type"]]
+        branches = [{"type": k} for k in _as_list(prop["type"])]
     elif prop.get("anyOf"):
         branches = prop["anyOf"]
-        if any(not b.get("type") for b in branches):
-            return [] # a branch that is a ref or an Any takes anything
-        kinds = [b.get("type") for b in branches]
     else:
         return []
+    if any(not b.get("type") for b in branches):
+        return [] # a branch that is a ref or an Any takes anything
+    kinds = [k for b in branches for k in _as_list(b["type"])]
     return [k for k in kinds if k and k != "null"]
+
+
+def _as_list(v: Any) -> list:
+    """A JSON Schema `type` is a string or, for an optional parameter an MCP server
+    sends, a list of them. One place turns it into a list."""
+    return v if isinstance(v, list) else [v]
 
 
 def _kind(prop: dict) -> str | None:

@@ -194,3 +194,24 @@ async def test_a_failed_call_logs_why(store, cfg, registry, caplog):
     done = [r for r in caplog.records if getattr(r, "event", None) == "tool.done"]
     assert done and done[-1].state == "error"
     assert done[-1].reason.startswith("invalid arguments")
+
+
+def test_a_type_list_for_an_optional_parameter_still_works():
+    """An MCP server sends `"type": ["string", "null"]` for an optional parameter, which
+    is the same parameter as an anyOf of the two: the one kind it takes is the one that
+    is not null. Wrapping a type list as if it were one kind made `_kinds` answer
+    `[["string", "null"]]` and every call that sent that parameter raise
+    `TypeError: unhashable type: 'list'`. The test above sends None, which is skipped
+    before the kinds are read, so it never reached them: this one sends a value."""
+    from celine.turns.tools import _kinds, _kind, _lenient, _takes, mistyped
+    tab = {"type": ["string", "null"]}
+    assert _kinds(tab) == ["string"] and _kind(tab) == "string"
+    schema = {"properties": {"tab": tab, "n": {"type": ["integer", "null"]}},
+              "required": []}
+    assert _takes(schema) == "tab (a string), n (a whole number)"
+    assert mistyped({"tab": "x", "n": 3}, schema) is None
+    assert mistyped({"tab": 192}, schema) == "tab is a string"
+    assert mistyped({"n": "3"}, schema) == "n is a whole number"
+    assert _lenient({"tab": "x", "n": 3}, schema) == {"tab": "x", "n": 3}
+    assert _lenient({"tab": '[{"a": 1}]'}, schema) == {"tab": '[{"a": 1}]'}, \
+        "a list-only parameter is still the tool's to read, as on dev"
