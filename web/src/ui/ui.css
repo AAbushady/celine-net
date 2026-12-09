@@ -321,6 +321,10 @@
 }
 .dialog--md { width: min(var(--dialog-md), 100%); }
 .dialog--lg { width: min(var(--dialog-lg), 100%); }
+/* a view over the app (the couch): as tall as the window allows; under the head one box that
+   fills the rest and scrolls inside, so the dialog itself never scrolls */
+.dialog--xl { width: min(var(--dialog-xl), 100%); height: calc(var(--vh, 100dvh) - 2 * var(--s-4)); overflow: hidden;
+  grid-template-rows: auto minmax(0, 1fr); }
 .dialog:focus { outline: none; }
 /* the one dialog header: the title left, on the X's line; the X pinned top right. It stays
    in view while a long dialog scrolls, as the buttons do at the bottom */
@@ -339,12 +343,15 @@
 /* in a head the close X stays in the row, inset like every other head action */
 :is(.place-head__acts, .drawer__head) > .close-x:last-child { position: static; }
 /* a sheet: a list to pick from; from the bottom edge on a phone */
-.dialog.sheet:not(.dialog--lg) { width: min(var(--dialog-md), 100%); }
+.dialog.sheet:not(.dialog--lg, .dialog--xl) { width: min(var(--dialog-md), 100%); }
 .dialog.sheet { --dialog-pad: var(--s-4); gap: var(--s-3); align-self: start; margin-top: calc(0.12 * var(--vh, 100dvh));
   max-height: calc(0.88 * var(--vh, 100dvh) - 2 * var(--s-4)); }
+.dialog.sheet.dialog--xl { align-self: center; margin-top: 0; max-height: none; }
 @media (max-width: 767px) {
   .dialog.sheet { margin-top: 0; max-height: calc(var(--vh, 100dvh) - var(--s-3)); align-self: end; border-bottom-left-radius: 0; border-bottom-right-radius: 0;
     animation: sheet-up var(--dur-slow) var(--ease); }
+  /* xl on a phone: the whole screen under the scrim's edge, its grabber a row of its own */
+  .dialog.sheet.dialog--xl { align-self: end; height: calc(var(--vh, 100dvh) - var(--s-3)); grid-template-rows: auto auto minmax(0, 1fr); }
 }
 /* the grabber: a phone only; drag it down to close */
 .sheet__grab { display: none; }
@@ -367,7 +374,7 @@
   .dialog-scrim { align-items: end; padding: var(--s-3); }
   /* a sheet sits on the bottom edge, only its top corners round */
   .dialog-scrim:has(> .sheet) { padding: var(--s-3) 0 0; }
-  .dialog.sheet, .dialog.sheet:not(.dialog--lg) { width: 100%; }
+  .dialog.sheet, .dialog.sheet:not(.dialog--lg, .dialog--xl) { width: 100%; }
   .dialog__actions .btn { height: var(--h-lg); flex: 1 0 auto; }
 }
 

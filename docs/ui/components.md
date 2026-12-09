@@ -312,8 +312,10 @@ The Toolbar's filter menus are Menus, so they get the faces, the search and the 
 ### Dialog
 **When:** a task that needs a few fields or a decision, over the page.
 **Props:** `title`, `onClose`, `actions` (Cancel first, then the primary or danger),
-`size` (`sm` 440, `md` 560, `lg` 720), `dismissable`, `closeButton`, `inline` (drawn in
-place; ConfirmDialog and Sheet take it too).
+`size` (`sm` 440, `md` 560, `lg` 720; `xl` 1120 is a view over the app, the couch: as tall as
+the window, its one child under the head a box that fills the rest and scrolls inside, the
+whole screen on a phone), `dismissable`, `closeButton`, `inline` (drawn in place;
+ConfirmDialog and Sheet take it too).
 **Do:** Escape and the scrim close a dismissable dialog; focus is trapped and returned;
 the server's error shows in the dialog above its actions.
 **Don't:** stack dialogs; put explainer paragraphs in it.

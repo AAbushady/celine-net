@@ -54,7 +54,8 @@ type DialogProps = {
   children?: ReactNode
   /** buttons row at the bottom, right-aligned (the primary action last) */
   actions?: ReactNode
-  size?: 'sm' | 'md' | 'lg'
+  /** xl: a view over the app (the couch), as tall as the window; its body one box that fills it */
+  size?: 'sm' | 'md' | 'lg' | 'xl'
   className?: string
   /** false while something must finish first: Escape and the scrim do nothing */
   dismissable?: boolean
