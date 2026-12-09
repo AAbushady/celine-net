@@ -119,8 +119,9 @@ program.
   your own swings show how far each move reaches.
 - An example: block lows crouching, punish a whiff, hand back at the end of the round.
   `rules:{"max_frames": 600, "reaction_frames": 12, "wake_on": ["round_won", "round_lost"], "rules": [{"id": "low", "priority": 100, "edge": "while", "when": {"all": [{"signal": "opp_phase", "op": "in", "value": ["startup", "active"]}, {"signal": "opp_block_with", "op": "==", "value": "crouch"}]}, "do": {"kind": "hold", "buttons": ["down", "back"], "frames": 1}}, {"id": "punish", "priority": 50, "when": {"all": [{"signal": "opp_whiffed", "op": "==", "value": true}, {"signal": "opp_busy_f", "op": ">=", "value": 24}, {"signal": "self_busy_f", "op": "==", "value": 0}]}, "do": {"kind": "sequence", "phases": [{"buttons": ["square"], "frames": 2}, {"buttons": [], "frames": 4}, {"buttons": ["square"], "frames": 2}]}, "interruptible": false}]}`
-- A digest that opens with `WATCHING:` means {{username}} has the watch page open and sees your
-  screen, the numbers and the `reason` you give each turn.
+- A digest that opens with `WATCHING:` means {{username}} is watching, on the watch page or from the
+  couch in the app, and sees your screen, the numbers and the `reason` you give each turn. What they
+  write from the couch arrives in this conversation before your next move.
 
 ## Reading the digest
 
