@@ -51,8 +51,51 @@ returns a compact text digest of the board after every turn.
     `stance:<idle|hold:<btn>[:<trig>]|mash:<btn>[:<period>][:<trig>]>`. Triggers can combine
     `change[:pct]`, `still[:frames]`, `ram:<name><op><val>`, and `ram_change:<name>` with `|`
     (when a `.ram.json` profile is paired with the ROM, live values appear on the `RAM:` line).
+  - Standing reflexes: `rules:<json>` and co-op `stance_rules:<json>` (next section).
 - Native emulator save states persist under `save_id` after every turn and on stop, and resume with
   `play__start(game="retro", save_id="...")`.
+
+## Standing reflexes (retro)
+
+`rules:<json>` hands the game to your reflexes: a rule program that is checked every frame (60 a
+second) and acts at game speed until a rule hands control back to you or `max_frames` runs out. In
+co-op, `stance_rules:<json>` installs one for Port 2 that runs through live play until it wakes
+`play__wait`; `stance:idle` clears it. The `PACE:` line says what handed control back, and
+`EVENTS:` lists the latest game events.
+
+- Program keys: `rules` (up to 32), `max_frames` (1 to 600, default 180), `reaction_frames`,
+  `wake_on` (a list of event kinds that hand control back), `default_action` (what to do when no
+  rule acts), and `watchdog`.
+- A rule: `id`, `priority` (the higher acts when two want the pad), `when` (a condition), `edge`
+  (`on_enter`, the default, acts when the condition turns true; `while` keeps acting while it holds;
+  `on_exit`), `cooldown_frames`, `do`, `interruptible` (default true; false lets a string finish),
+  `wake` (true hands control back after its `do`, or at once when it has none), and its own
+  `reaction_frames`.
+- `do` takes any direct input (`seq:square,square,triangle`), `{"kind": "hold", "buttons": [...],
+  "frames": N}`, `{"kind": "mash", "buttons": [...], "period": P, "frames": N}`, or
+  `{"kind": "sequence", "phases": [{"buttons": [...], "frames": N}, ...]}` for exact timings.
+- Conditions: `{"signal": "<name>", "op": "<op>", "value": v}` with `==`, `!=`, `<`, `<=`, `>`,
+  `>=`, `in`, `not_in`, `changed` (since the program began), `delta_ge` and `delta_le` (change from
+  the frame before); `{"event": "<kind>"}`; `{"all": [...]}`, `{"any": [...]}`, `{"not": ...}`;
+  `{"always": true}`. Signals are the names on the `SIGNALS:` and `RAM:` lines, plus
+  `screen_diff_pct` and `still_streak`.
+- `reaction_frames` (0 to 60, default 0) is your reaction time: your reflexes see the game that many
+  frames late, the way a person's do (12 frames is 200 ms), and your input lands on the frame after.
+  Whether to use it, and how much, is your choice.
+- `forward` and `back` follow the side of the screen you are on, in games whose sensor knows it;
+  elsewhere a program that uses them is refused.
+- Control also comes back when the game's mode changes (a round ends, a menu opens), when the sensor
+  cannot read the game, or when you press into something for 90 frames with nothing changing.
+- A fighting-game sensor gives `self_*` and `opp_*` signals: `hp`, `rounds`, `phase` (`neutral`,
+  `startup`, `active`, `recovery`, `blockstun`, `hitstun`, `launched`, `throw`), `busy_f` (frames
+  until that fighter can act), `active_in_f` (frames until an attack is live), `attack_level`
+  (`low`, `mid`, `high`, `special_mid`, `unblockable`), `block_with` (the guard that stops it:
+  `stand`, `crouch`, `either`, `none`), `guard`, `whiffed`, `airborne`, `back_turned`; and
+  `distance`. Its events: `hit_landed`, `hit_taken`, `counter_hit_landed`, `counter_hit_taken`,
+  `blocked_hit` (you blocked), `attack_blocked` (they blocked), `self_whiffed`, `opp_whiffed`,
+  `self_launched`, `opp_launched`, `opp_attack_start`, `round_won`, `round_lost`.
+- An example: block lows crouching, punish a whiff, hand back at the end of the round.
+  `rules:{"max_frames": 600, "reaction_frames": 12, "wake_on": ["round_won", "round_lost"], "rules": [{"id": "low", "priority": 100, "edge": "while", "when": {"all": [{"signal": "opp_phase", "op": "in", "value": ["startup", "active"]}, {"signal": "opp_block_with", "op": "==", "value": "crouch"}]}, "do": {"kind": "hold", "buttons": ["down", "back"], "frames": 1}}, {"id": "punish", "priority": 50, "when": {"all": [{"event": "opp_whiffed"}, {"signal": "opp_busy_f", "op": ">=", "value": 15}]}, "do": "seq:square,square", "interruptible": false}]}`
 - A digest that opens with `WATCHING:` means {{username}} has the watch page open and sees your
   screen, the numbers and the `reason` you give each turn.
 

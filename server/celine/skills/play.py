@@ -459,7 +459,8 @@ class Play:
                                "\"pickup\", \"eat:f\", \"wield:a\", \"wait\", \"state\", \"more\", \"reply:y\"; "
                                "Retro: \"press:a\", \"hold:right:30\", \"combo:b+right:20\", \"seq:down,a\", "
                                "\"wait:30\", \"hold_until:right:180:change:4\", \"mash:a:60:6\", "
-                               "\"watch:120:change:3\", \"stance:mash:a:6:change:3\", \"stance:idle\")."],
+                               "\"watch:120:change:3\", \"stance:mash:a:6:change:3\", \"stance:idle\", "
+                               "\"rules:<json>\" for standing reflexes, see the play guide)."],
         reason: Annotated[str | None, "Optional short note recorded in the session log for why you chose this action."] = None,
     ) -> ToolResult:
         """Take one action in a running game session and return the resulting state (or a safety VETO if refused)."""
