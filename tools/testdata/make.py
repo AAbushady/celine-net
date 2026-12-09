@@ -717,7 +717,7 @@ class Gen:
                          (cid, title, sev, what, where, wish, "closed" if closed else "open",
                           self.at(mins), self.at(mins - 300) if closed else None)).lastrowid
             subject, text = bug_message({"severity": sev, "what": what, "where": where,
-                                     "wish": wish, "id": rid, "title": title})
+                                     "wish": wish, "id": rid, "title": title, "checked": None})
             iid = self.send(f"agent:{cid}", "user", text, self.at(mins), subject=subject,
                             read=closed)
             self.x("UPDATE bugreports SET thread=? WHERE id=?", (iid, rid))
