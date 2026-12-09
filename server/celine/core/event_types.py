@@ -37,6 +37,8 @@ CONVERSATION_SETTINGS = "conversation.settings"
 CONVERSATION_TITLE = "conversation.title"
 CONVERSATION_UNARCHIVED = "conversation.unarchived"
 
+COUCH_STATE = "couch.state"
+
 DOCUMENTS_CHANGED = "documents.changed"
 DOCUMENTS_DELETED = "documents.deleted"
 DOCUMENTS_ITEM = "documents.item"

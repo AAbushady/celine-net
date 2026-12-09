@@ -33,6 +33,7 @@ from .sub_agents.part import part as sub_agents_part
 from .intercom.part import part as intercom_part
 from .terminals.part import part as terminals_part
 from .browser.part import part as browser_part
+from .couch.part import part as couch_part
 from .artifacts.part import part as artifacts_part
 from .shares import part as shares_part
 from .push import part as push_part
@@ -150,7 +151,7 @@ def preflight(argv: argparse.Namespace) -> config_mod.Config:
 PARTS: tuple[Part, ...] = (
     api_part, jobs_part, conversations_part, sub_agents_part, leftovers_part, routines_part,
     guard_part, missions_part, skills_part, kb_part, comfyui_part, intercom_part,
-    terminals_part, browser_part, artifacts_part, shares_part, push_part, bugreports_part,
+    terminals_part, browser_part, couch_part, artifacts_part, shares_part, push_part, bugreports_part,
     events_part,
 )
 

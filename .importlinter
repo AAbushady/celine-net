@@ -34,6 +34,7 @@ forbidden_modules =
     celine.bugreports
     celine.comfyui
     celine.conversations
+    celine.couch
     celine.devices
     celine.events
     celine.guard

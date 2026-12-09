@@ -175,6 +175,55 @@ export type ConversationPatch = {
   notes_off?: string[] | null
 }
 
+/** The agent's game as the couch shows it; `playing` false and the rest empty while it plays none of its own. */
+export type CouchNow = {
+  playing: boolean
+  game: string | null
+  role: string | null
+  /** its move: one per action it took */
+  step: number | null
+  /** seconds since its last move */
+  since_s: number | null
+  /** its last move */
+  action: string | null
+  /** its reason for its last move */
+  reason: string | null
+  /** what handed control back to it */
+  wake: string | null
+  /** the last plays, oldest first */
+  events: string[]
+  /** the game's signals, ' | ' between two */
+  signals: string | null
+  /** the game's numbers, ' | ' between two */
+  ram: string | null
+  /** the game has a picture (frame); else `digest` */
+  has_frame: boolean
+  /** the game as text, for a game with no picture */
+  digest: string | null
+  /** the move whose replay is kept */
+  clip_step: number | null
+  /** the conversation it plays from */
+  conversation_id: string | null
+}
+
+/** The agent's last move, every second frame of it. */
+export type CouchReplay = {
+  /** the move it replays */
+  step: number
+  /** frames per second to play it at */
+  fps: number
+  /** JPEG frames, base64 */
+  frames: string[]
+}
+
+/** Whether the agent plays a game of its own on the game helper now (the banner); the same as the event couch.state. */
+export type CouchState = {
+  playing: boolean
+  game: string | null
+  /** the conversation it plays from */
+  conversation_id: string | null
+}
+
 export type CredentialIn = {
   kind: string
   secret: string

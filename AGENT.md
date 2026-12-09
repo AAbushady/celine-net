@@ -48,6 +48,7 @@ The map of the code and the rules it follows.
 | `attachments.py`, `box_files.py` | files on a message; files between the app and the box |
 | `comfyui/`, `image_catalog.py`, `vision.py` | images and music; the model catalog; one question about one image |
 | `terminals/`, `browser/`, `vault/`, `artifacts/`, `shares.py` | terminals, browser, vault (bw), pages, and shares of its box at /share/<token>/ |
+| `couch/` | the couch: whether the agent plays a game of its own on the game helper (the banner, `couch.state`), and the game as you watch it (its picture, the replay of its last move) |
 | `mcp.py` | MCP servers as skills |
 | `shellbox.py`, `speech.py` | the app's client for its shellbox; the speech HTTP client |
 | `commands/` | slash commands the composer runs |
@@ -62,7 +63,7 @@ The map of the code and the rules it follows.
 | `App.tsx`, `main.tsx` | routes, the rail, the socket, the global overlays |
 | `ui/` | the kit; `ui/index.ts` exports it; `ui/ui.css` styles it |
 | `views/` | one place each: `Celine`, `Missions`, `Routines`, `Notebook`, `Documents`, `Chats`, `Intercom`, `Terminals`, `Terminal`, `Browser`, `Events`, `Search`, `Artifact`, `Welcome`, `settings/` |
-| `components/` | app parts made of kit parts: Transcript, Composer, ToolRow, ConversationList, ConversationPanel, Markdown, Plan, ProviderFields |
+| `components/` | app parts made of kit parts: Transcript, Composer, ToolRow, ConversationList, ConversationPanel, Markdown, Plan, ProviderFields, Couch |
 | `lib/` | api clients, `api.gen.ts` (the server's route models as types, written by `celine.page_types`, never edited), socket and bus, `nav.tsx`, `prefs.ts` (this device's conveniences in localStorage), hooks (`useResource`, `useAction`, `useReveal`, `useConversation`) |
 | `styles/` | `tokens.css` (every value), `base.css` (keyframes, resets) |
 
