@@ -3,7 +3,7 @@
    plays (the banner). GET /api/couch is the game now, and every ask tells the agent you
    watch, so it is asked only while the couch is on screen and the page is visible
    (useWatch). The types are the server's route models (api.gen.ts). */
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { request } from './api'
 import type { CouchNow, CouchReplay, CouchState } from './api.gen'
 import { useServerEvents } from './bus'
@@ -24,11 +24,11 @@ export const couchApi = {
 
 const OFF: CouchState = { playing: false, game: null, conversation_id: null }
 
-/** whether it plays a game of its own: the server's state, then each couch.state. `ended`:
-    the couch heard first that the game is over */
-export function useCouchState(): { state: CouchState; ended: () => void } {
+/** whether it plays a game of its own: the server's state, then each couch.state. `reload`:
+    the couch found the game over first, so the server's state is asked again */
+export function useCouchState(): { state: CouchState; reload: () => void } {
   const res = useResource(signal => couchApi.status(signal), [], { onReconnect: true })
-  const set = res.set
+  const { set, reload } = res
   useServerEvents(ev => {
     if (ev.type !== 'couch.state') return
     set({
@@ -37,8 +37,7 @@ export function useCouchState(): { state: CouchState; ended: () => void } {
       conversation_id: typeof ev.conversation_id === 'string' ? ev.conversation_id : null,
     })
   })
-  const ended = useCallback(() => set(OFF), [set])
-  return { state: res.data ?? OFF, ended }
+  return { state: res.data ?? OFF, reload }
 }
 
 /** how often the couch asks for the game */

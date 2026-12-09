@@ -139,8 +139,11 @@ async def test_the_pages_hear_each_change_once(store, cfg, helper, monkeypatch):
     await banner.look()
     assert told == [{"type": "couch.state", "playing": True, "game": "retro", "conversation_id": cid}]
 
+    # its game is over for the pages only at the second look in a row that finds none: a
+    # moment's lost connection keeps the couch open
     helper.plays(GUEST, yours=False)
     await banner.look()
+    assert len(told) == 1
     await banner.look()
     assert told[1:] == [{"type": "couch.state", "playing": False, "game": None, "conversation_id": None}]
 

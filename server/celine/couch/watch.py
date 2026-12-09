@@ -160,11 +160,16 @@ async def replay(cfg: Any) -> dict[str, Any] | None:
 
 class Banner:
     """What every page was told last (couch.state), so a page hears each change once. It
-    starts at not playing: a page loads the state itself (GET /api/couch/status)."""
+    starts at not playing: a page loads the state itself (GET /api/couch/status). A game
+    that was playing ends for the pages only after MISSES looks in a row find none, so a
+    moment's lost connection to the helper leaves the couch open."""
+
+    MISSES = 2
 
     def __init__(self, cfg: Any, store: Store):
         self.cfg, self.store = cfg, store
         self.told: dict[str, Any] = NOT_PLAYING
+        self.missed = 0
 
     def tell(self, now: dict[str, Any]) -> None:
         if now != self.told:
@@ -172,7 +177,15 @@ class Banner:
             self.store.emit_global({"type": COUCH_STATE, **now})
 
     async def look(self) -> None:
-        self.tell(await state(self.cfg, self.store))
+        now = await state(self.cfg, self.store)
+        if now["playing"] or not self.told["playing"]:
+            self.missed = 0
+            self.tell(now)
+            return
+        self.missed += 1
+        if self.missed >= self.MISSES:
+            self.missed = 0
+            self.tell(now)
 
     async def run(self) -> None:
         """Every EVERY seconds while Playing is on."""

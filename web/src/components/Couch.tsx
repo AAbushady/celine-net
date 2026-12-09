@@ -5,7 +5,7 @@
    (lib/couch.ts useWatch). A move with a replay plays it, every frame decoded first, then
    shows the still; a game with no picture shows its text. When the game ends the couch
    closes and the banner goes. */
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Sofa } from 'lucide-react'
 import { ComposerBox, Fold, InlineError, LoadingRow, Notice, Screen, Sheet, StateWord, SubHead, coarse, cx, usePhone } from '../ui'
 import { conversationApi } from '../lib/api'
@@ -17,12 +17,21 @@ import './Couch.css'
 /** how many of the messages you sent from the couch stay in view */
 const SENT = 3
 
+/** answers in a row that find no game before the couch closes: a moment's lost connection keeps it open */
+const MISSES = 2
+
+/** the game's name as a person says it: the helper's role without its system and its file's
+    ending (GBA:demo-quest.gba is demo-quest), else the game */
+const gameTitle = (role: string | null, game: string | null) =>
+  role?.replace(/^[A-Za-z0-9]+:/, '').replace(/\.[A-Za-z0-9]{2,4}$/, '') || game
+
 export function Couch() {
   const name = useName()
-  const { state, ended } = useCouchState()
+  const { state, reload } = useCouchState()
   const [open, setOpen] = useState(false)
   // the game ended: the couch closes, and a game started later shows its banner again
   useEffect(() => { if (!state.playing) setOpen(false) }, [state.playing])
+  const ended = useCallback(() => { setOpen(false); reload() }, [reload])
   if (!state.playing) return null
   if (open) return <CouchSheet game={state.game} onClose={() => setOpen(false)} onEnded={ended} />
   return name ? (
@@ -34,19 +43,25 @@ export function Couch() {
 function CouchSheet({ game, onClose, onEnded }: { game: string | null; onClose: () => void; onEnded: () => void }) {
   const name = useName()
   const { now, error } = useWatch()
-  const over = now !== null && !now.playing
-  useEffect(() => { if (over) onEnded() }, [over, onEnded])
-  const title = (now?.playing ? [now.game, now.role] : [game]).filter(Boolean).join(', ') || name
+  // the last answer with the game stays on screen through a missed one
+  const [shown, setShown] = useState<CouchNow | null>(null)
+  const misses = useRef(0)
+  useEffect(() => {
+    if (now === null) return
+    if (now.playing) { misses.current = 0; setShown(now); return }
+    if (++misses.current >= MISSES) onEnded()
+  }, [now, onEnded])
+  const title = (shown ? gameTitle(shown.role, shown.game) : game) || name
   return (
     <Sheet title={title} size="xl" onClose={onClose}>
       <div className="couch">
-        {now?.playing ? (<>
-          {now.has_frame
-            ? <Frames step={now.step} clip={now.clip_step} />
-            : <Screen mono className="couch__screen">{now.digest ?? ''}</Screen>}
+        {shown ? (<>
+          {shown.has_frame
+            ? <Frames step={shown.step} clip={shown.clip_step} />
+            : <Screen mono className="couch__screen">{shown.digest ?? ''}</Screen>}
           <div className="couch__side">
-            <Moves now={now} error={error} />
-            {now.conversation_id && <Talk conversation={now.conversation_id} />}
+            <Moves now={shown} error={error} />
+            {shown.conversation_id && <Talk conversation={shown.conversation_id} />}
           </div>
         </>) : error ? <InlineError message={error} /> : <LoadingRow />}
       </div>
