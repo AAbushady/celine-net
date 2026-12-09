@@ -73,8 +73,11 @@ program.
   `wake` (true hands control back after its `do`, or at once when it has none), and its own
   `reaction_frames`.
 - `do` takes any direct input (`seq:square,square,triangle`), `{"kind": "hold", "buttons": [...],
-  "frames": N}`, `{"kind": "mash", "buttons": [...], "period": P, "frames": N}`, or
-  `{"kind": "sequence", "phases": [{"buttons": [...], "frames": N}, ...]}` for exact timings.
+  "frames": N}`, `{"kind": "mash", "buttons": [...], "period": P, "frames": N}`, or `{"kind":
+  "sequence", "phases": [{"buttons": [...], "frames": N}, ...]}` for exact timings. Direct inputs
+  keep a menu's pace: `press` holds a button 6 frames and rests 10, and `seq` holds each button 6
+  frames and rests 8, so `seq:square,triangle` takes 28 frames. A `sequence` holds each step for
+  exactly the frames you give it.
 - Conditions: `{"signal": "<name>", "op": "<op>", "value": v}` with `==`, `!=`, `<`, `<=`, `>`,
   `>=`, `in`, `not_in`, `changed` (since the program began), `delta_ge` and `delta_le` (change from
   the frame before); `{"event": "<kind>"}`; `{"all": [...]}`, `{"any": [...]}`, `{"not": ...}`;
@@ -86,9 +89,16 @@ program.
   old too, so an opening has to outlast your reaction time plus your attack's startup. A whiff whose
   `busy_f` reads only a few frames (an attack flowing into the next one) is an opening for no one, at
   any reaction time.
+- Some games act on an input one frame after it lands, so there an attack whose `active_in_f` at its
+  start is your reaction time plus one or less can't be blocked on sight.
+- Your own movement acts on old numbers too: a rule that walks you in sees where the opponent was
+  your reaction time ago, and walking forward holds no guard. `guard` says which guard you hold each
+  frame; in some games standing still guards on its own, and `guard` reads `stand` there with no
+  button held.
 - An event is true for one frame only; when a higher-priority rule acts on that frame, a rule on the
   event never fires. The latched signals (such as `opp_whiffed`, true until that fighter's next
-  move) stay true long enough.
+  move) stay true long enough. A rule on `blocked_hit` needs a higher priority than the guard rule
+  still holding on that frame.
 - A program started between rounds hands control back when the next round begins.
 - `forward` and `back` follow the side of the screen you are on, in games whose sensor knows it;
   elsewhere a program that uses them is refused.
@@ -97,18 +107,18 @@ program.
 - A fighting-game sensor gives `self_*` and `opp_*` signals: `hp`, `rounds`, `move` (the id of the
   move that fighter is in; each fighter's moves keep their ids, so the move that comes before an
   attack is a tell a rule can watch for), `phase` (`neutral`, `startup`, `active`, `recovery`,
-  `blockstun`, `hitstun`, `launched`, `throw`), `busy_f` (frames until that fighter can act),
-  `active_in_f` (frames until an attack is live), `attack_level` (`low`, `mid`, `high`,
-  `special_mid`, `unblockable`), `block_with` (the guard that stops it: `stand`, `crouch` or
-  `either`; `none` when no guard does, so get out of its way), `guard`, `whiffed`, `airborne`,
-  `back_turned`; and `distance` (in the game's own units: read it on the `SIGNALS:` line before you
-  pick a threshold). Its events: `hit_landed`, `hit_taken`, `counter_hit_landed`,
-  `counter_hit_taken`, `blocked_hit` (you blocked), `attack_blocked` (they blocked), `self_whiffed`,
-  `opp_whiffed`, `self_launched`, `opp_launched`, `opp_attack_start`, `round_won`, `round_lost`. The
-  hit, block and whiff lines give the distance they happened at, so your own swings show how far
-  each move reaches.
+  `blockstun`, `hitstun`, `launched`, `throw`, `down` on the floor or getting up), `busy_f` (frames
+  until that fighter can act), `active_in_f` (frames until an attack is live), `attack_level`
+  (`low`, `mid`, `high`, `special_mid`, `unblockable`), `block_with` (the guard that stops it:
+  `stand`, `crouch` or `either`; `none` when no guard does, so get out of its way), `guard`,
+  `whiffed`, `airborne`, `back_turned`; and `distance` (in the game's own units: read it on the
+  `SIGNALS:` line before you pick a threshold). Its events: `hit_landed`, `hit_taken`,
+  `counter_hit_landed`, `counter_hit_taken`, `blocked_hit` (you blocked), `attack_blocked` (they
+  blocked), `self_whiffed`, `opp_whiffed`, `self_launched`, `opp_launched`, `opp_attack_start`,
+  `round_won`, `round_lost`. The hit, block and whiff lines give the distance they happened at, so
+  your own swings show how far each move reaches.
 - An example: block lows crouching, punish a whiff, hand back at the end of the round.
-  `rules:{"max_frames": 600, "reaction_frames": 12, "wake_on": ["round_won", "round_lost"], "rules": [{"id": "low", "priority": 100, "edge": "while", "when": {"all": [{"signal": "opp_phase", "op": "in", "value": ["startup", "active"]}, {"signal": "opp_block_with", "op": "==", "value": "crouch"}]}, "do": {"kind": "hold", "buttons": ["down", "back"], "frames": 1}}, {"id": "punish", "priority": 50, "when": {"all": [{"signal": "opp_whiffed", "op": "==", "value": true}, {"signal": "opp_busy_f", "op": ">=", "value": 24}, {"signal": "self_busy_f", "op": "==", "value": 0}]}, "do": "seq:square,square", "interruptible": false}]}`
+  `rules:{"max_frames": 600, "reaction_frames": 12, "wake_on": ["round_won", "round_lost"], "rules": [{"id": "low", "priority": 100, "edge": "while", "when": {"all": [{"signal": "opp_phase", "op": "in", "value": ["startup", "active"]}, {"signal": "opp_block_with", "op": "==", "value": "crouch"}]}, "do": {"kind": "hold", "buttons": ["down", "back"], "frames": 1}}, {"id": "punish", "priority": 50, "when": {"all": [{"signal": "opp_whiffed", "op": "==", "value": true}, {"signal": "opp_busy_f", "op": ">=", "value": 24}, {"signal": "self_busy_f", "op": "==", "value": 0}]}, "do": {"kind": "sequence", "phases": [{"buttons": ["square"], "frames": 2}, {"buttons": [], "frames": 4}, {"buttons": ["square"], "frames": 2}]}, "interruptible": false}]}`
 - A digest that opens with `WATCHING:` means {{username}} has the watch page open and sees your
   screen, the numbers and the `reason` you give each turn.
 
