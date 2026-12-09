@@ -251,7 +251,7 @@ async def test_games_start_state_act_veto_log_wait_and_stop(store, cfg):
     assert not started.is_error
     assert started.display == {"session": "sess01"}
     assert started.content.startswith("Started session #sess01 (nethack, Ranger, seed 1042).")
-    assert "Viewer: http://127.0.0.1:8793/view/sess01?token=tok1" in started.content
+    assert "Viewer" not in started.content and "tok1" not in started.content
     assert "little dog called Pebble" in started.content
     assert h.posted[-1] == {"game": "nethack", "mode": "solo", "role": "Ranger", "seed": 1042, "max_steps": 100}
 

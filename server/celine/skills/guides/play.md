@@ -12,9 +12,9 @@ returns a compact text digest of the board after every turn.
    resumable saves, and any open or recent sessions.
 2. `play__start(game, rom?, source?, role?, seed?, save_id?, mode?, max_steps?, max_minutes?)`:
    starts a new session or resumes a saved run when `save_id` is given, and returns its session id
-   and opening digest (and screen image for visual games). If the helper gives a viewer link or P1
-   Co-op page link, you can share it with {{username}}; both are loopback addresses, so they open
-   only on the PC the helper runs on.
+   and opening digest (and screen image for visual games). If the helper gives a P1 Co-op page
+   link, you can share it with {{username}}; it is a loopback address, so it opens only on the PC
+   the helper runs on.
 3. `play__look(session_id)`: returns the current board digest with a fresh local map or frame.
 4. `play__act(session_id, action, reason?)`: takes one turn and returns the updated digest (and
    updated screen image for visual games).

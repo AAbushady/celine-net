@@ -425,9 +425,6 @@ class Play:
             head = f"Started session #{sid} (save #{got_save}, {', '.join(meta_parts)})."
         else:
             head = f"Started session #{sid} ({', '.join(meta_parts)})."
-        viewer = str(got.get("viewer_url") or "").strip()
-        if viewer:
-            head += f" Viewer: {viewer}"
         coop_url = str(got.get("coop_url") or "").strip()
         if coop_url:
             head += f" P1 Co-op page: {coop_url}"
