@@ -94,17 +94,19 @@ program.
   elsewhere a program that uses them is refused.
 - Control also comes back when the game's mode changes (a round ends, a menu opens), when the sensor
   cannot read the game, or when you press into something for 90 frames with nothing changing.
-- A fighting-game sensor gives `self_*` and `opp_*` signals: `hp`, `rounds`, `phase` (`neutral`,
-  `startup`, `active`, `recovery`, `blockstun`, `hitstun`, `launched`, `throw`), `busy_f` (frames
-  until that fighter can act), `active_in_f` (frames until an attack is live), `attack_level`
-  (`low`, `mid`, `high`, `special_mid`, `unblockable`), `block_with` (the guard that stops it:
-  `stand`, `crouch` or `either`; `none` when no guard does, so get out of its way), `guard`,
-  `whiffed`, `airborne`, `back_turned`; and `distance` (in the game's own units: read it on the
-  `SIGNALS:` line before you pick a threshold). Its events: `hit_landed`, `hit_taken`,
-  `counter_hit_landed`, `counter_hit_taken`, `blocked_hit` (you blocked), `attack_blocked` (they
-  blocked), `self_whiffed`, `opp_whiffed`, `self_launched`, `opp_launched`, `opp_attack_start`,
-  `round_won`, `round_lost`. The hit, block and whiff lines give the distance they happened at, so
-  your own swings show how far each move reaches.
+- A fighting-game sensor gives `self_*` and `opp_*` signals: `hp`, `rounds`, `move` (the id of the
+  move that fighter is in; each fighter's moves keep their ids, so the move that comes before an
+  attack is a tell a rule can watch for), `phase` (`neutral`, `startup`, `active`, `recovery`,
+  `blockstun`, `hitstun`, `launched`, `throw`), `busy_f` (frames until that fighter can act),
+  `active_in_f` (frames until an attack is live), `attack_level` (`low`, `mid`, `high`,
+  `special_mid`, `unblockable`), `block_with` (the guard that stops it: `stand`, `crouch` or
+  `either`; `none` when no guard does, so get out of its way), `guard`, `whiffed`, `airborne`,
+  `back_turned`; and `distance` (in the game's own units: read it on the `SIGNALS:` line before you
+  pick a threshold). Its events: `hit_landed`, `hit_taken`, `counter_hit_landed`,
+  `counter_hit_taken`, `blocked_hit` (you blocked), `attack_blocked` (they blocked), `self_whiffed`,
+  `opp_whiffed`, `self_launched`, `opp_launched`, `opp_attack_start`, `round_won`, `round_lost`. The
+  hit, block and whiff lines give the distance they happened at, so your own swings show how far
+  each move reaches.
 - An example: block lows crouching, punish a whiff, hand back at the end of the round.
   `rules:{"max_frames": 600, "reaction_frames": 12, "wake_on": ["round_won", "round_lost"], "rules": [{"id": "low", "priority": 100, "edge": "while", "when": {"all": [{"signal": "opp_phase", "op": "in", "value": ["startup", "active"]}, {"signal": "opp_block_with", "op": "==", "value": "crouch"}]}, "do": {"kind": "hold", "buttons": ["down", "back"], "frames": 1}}, {"id": "punish", "priority": 50, "when": {"all": [{"signal": "opp_whiffed", "op": "==", "value": true}, {"signal": "opp_busy_f", "op": ">=", "value": 24}, {"signal": "self_busy_f", "op": "==", "value": 0}]}, "do": "seq:square,square", "interruptible": false}]}`
 - A digest that opens with `WATCHING:` means {{username}} has the watch page open and sees your
