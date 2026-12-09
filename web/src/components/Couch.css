@@ -1,0 +1,25 @@
+/* The couch (Couch.tsx): the game's screen, and beside it the agent's moves over the box that
+   writes to it; on a phone the screen over the moves. Only the moves scroll. */
+.couch { min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) var(--drawer-w); gap: var(--s-4); }
+.couch__screen { min-height: 0; }
+.couch__canvas { display: block; width: 100%; height: 100%; object-fit: contain; image-rendering: pixelated; }
+.couch__canvas--empty { visibility: hidden; }
+.couch__side { min-height: 0; display: grid; grid-template-rows: minmax(0, 1fr) auto; gap: var(--s-3); }
+.couch__moves { min-height: 0; overflow-y: auto; display: grid; align-content: start; gap: var(--s-3);
+  font-size: var(--t-md); line-height: var(--lh-body); color: var(--text-secondary); overflow-wrap: anywhere; }
+.couch__moves p { margin: 0; }
+.couch__now { display: flex; flex-wrap: wrap; gap: var(--s-1) var(--s-3); color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.couch__reason { color: var(--text-primary); white-space: pre-wrap; }
+.couch__action, .couch__numbers { font-family: var(--font-mono); font-size: var(--t-xs); line-height: var(--lh-ui); }
+.couch__plays, .couch__numbers, .couch__sent { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--s-1); }
+.couch__talk { display: grid; gap: var(--s-2); }
+.couch__sent { font-size: var(--t-md); line-height: var(--lh-body); color: var(--text-secondary); }
+.couch__sent > li { display: flex; align-items: baseline; gap: var(--s-2); }
+.couch__sent-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+
+/* a phone: the screen at its own shape over the moves, the box at the foot */
+@media (max-width: 767px) {
+  .couch { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: var(--s-3); }
+  .couch__screen { max-height: calc(0.4 * var(--vh, 100dvh)); }
+  .couch__canvas { height: auto; max-height: calc(0.4 * var(--vh, 100dvh)); }
+}

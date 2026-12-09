@@ -1,0 +1,228 @@
+/* The couch: while the agent plays a game of its own on the game helper, a banner across the
+   top opens it. On it the game's screen, the agent's move and its reason beside it, and a
+   box that writes to the conversation it plays from (a turn that runs reads it at its next
+   step). The game is asked once a second while the couch is open and the page visible
+   (lib/couch.ts useWatch). A move with a replay plays it, every frame decoded first, then
+   shows the still; a game with no picture shows its text. When the game ends the couch
+   closes and the banner goes. */
+import { useEffect, useRef, useState } from 'react'
+import { Sofa } from 'lucide-react'
+import { ComposerBox, Fold, InlineError, LoadingRow, Notice, Screen, Sheet, StateWord, SubHead, coarse, cx, usePhone } from '../ui'
+import { conversationApi } from '../lib/api'
+import { couchApi, useCouchState, useWatch, type CouchNow } from '../lib/couch'
+import { useName } from '../lib/name'
+import { useAction } from '../lib/useAction'
+import './Couch.css'
+
+/** how many of the messages you sent from the couch stay in view */
+const SENT = 3
+
+export function Couch() {
+  const name = useName()
+  const { state, ended } = useCouchState()
+  const [open, setOpen] = useState(false)
+  // the game ended: the couch closes, and a game started later shows its banner again
+  useEffect(() => { if (!state.playing) setOpen(false) }, [state.playing])
+  if (!state.playing) return null
+  if (open) return <CouchSheet game={state.game} onClose={() => setOpen(false)} onEnded={ended} />
+  return name ? (
+    <Notice icon={Sofa} className="couch-banner" title={`Sit on the couch with ${name}`}
+            action={{ label: 'Open', onClick: () => setOpen(true) }} />
+  ) : null
+}
+
+function CouchSheet({ game, onClose, onEnded }: { game: string | null; onClose: () => void; onEnded: () => void }) {
+  const name = useName()
+  const { now, error } = useWatch()
+  const over = now !== null && !now.playing
+  useEffect(() => { if (over) onEnded() }, [over, onEnded])
+  const title = (now?.playing ? [now.game, now.role] : [game]).filter(Boolean).join(', ') || name
+  return (
+    <Sheet title={title} size="xl" onClose={onClose}>
+      <div className="couch">
+        {now?.playing ? (<>
+          {now.has_frame
+            ? <Frames step={now.step} clip={now.clip_step} />
+            : <Screen mono className="couch__screen">{now.digest ?? ''}</Screen>}
+          <div className="couch__side">
+            <Moves now={now} error={error} />
+            {now.conversation_id && <Talk conversation={now.conversation_id} />}
+          </div>
+        </>) : error ? <InlineError message={error} /> : <LoadingRow />}
+      </div>
+    </Sheet>
+  )
+}
+
+/** the game's picture: the still after each move, and before it the move's replay when it has one */
+function Frames({ step, clip }: { step: number | null; clip: number | null }) {
+  const canvas = useRef<HTMLCanvasElement>(null)
+  const screen = useRef<Projector | null>(null)
+  const [drawn, setDrawn] = useState(false)
+  useEffect(() => {
+    const p = screen.current = new Projector(canvas.current!, () => setDrawn(true))
+    return () => p.stop()
+  }, [])
+  useEffect(() => { screen.current?.follow(step, clip) }, [step, clip])
+  return (
+    <Screen className="couch__screen">
+      <canvas ref={canvas} className={cx('couch__canvas', !drawn && 'couch__canvas--empty')} />
+    </Screen>
+  )
+}
+
+async function decoded(src: string): Promise<HTMLImageElement> {
+  const img = new Image()
+  img.src = src
+  await img.decode()
+  return img
+}
+
+/* What the canvas shows. A move made before you came stays its still; a move with a replay
+   plays it (every frame decoded before the first is drawn, so each one paints), then the
+   still of the newest move. A replay that comes while one plays waits for it. */
+class Projector {
+  private canvas: HTMLCanvasElement
+  private onDrawn: () => void
+  private drawn = false
+  private stopped = false
+  private playing = false
+  private waiting = false
+  /** the move the still shows, and the last move whose replay played */
+  private step: number | null = null
+  private played: number | null = null
+  private seen = false
+  /** the newest still asked for: an older one that decodes later is dropped */
+  private still = 0
+
+  constructor(canvas: HTMLCanvasElement, onDrawn: () => void) {
+    this.canvas = canvas
+    this.onDrawn = onDrawn
+  }
+
+  stop() { this.stopped = true }
+
+  follow(step: number | null, clip: number | null) {
+    const moved = !this.seen || step !== this.step
+    const fresh = this.seen && clip !== null && clip === step && this.played !== step
+    if (!this.seen && clip === step) this.played = step
+    this.seen = true
+    this.step = step
+    if (fresh) {
+      this.played = step
+      void this.replay()
+    } else if (moved && !this.playing) {
+      this.showStill()
+    }
+  }
+
+  private async replay() {
+    if (this.playing) { this.waiting = true; return }
+    this.playing = true
+    try {
+      do {
+        this.waiting = false
+        const clip = await couchApi.replay()
+        if (this.stopped) return
+        const frames = await Promise.all(clip.frames.map(f => decoded(`data:image/jpeg;base64,${f}`)))
+        if (this.stopped) return
+        await this.play(frames, clip.fps)
+      } while (this.waiting && !this.stopped)
+    } catch {
+      // no replay after all: the still
+    } finally {
+      this.playing = false
+    }
+    if (!this.stopped) this.showStill()
+  }
+
+  private play(frames: HTMLImageElement[], fps: number): Promise<void> {
+    return new Promise(done => {
+      let start: number | null = null
+      let shown = -1
+      const tick = (t: number) => {
+        if (this.stopped) return done()
+        start ??= t
+        const at = Math.floor((t - start) * fps / 1000)
+        const frame = frames[at]
+        if (!frame) return done()
+        if (at !== shown) { this.draw(frame); shown = at }
+        requestAnimationFrame(tick)
+      }
+      requestAnimationFrame(tick)
+    })
+  }
+
+  private showStill() {
+    const n = ++this.still
+    decoded(couchApi.frame(this.step)).then(img => {
+      if (!this.stopped && !this.playing && n === this.still) this.draw(img)
+    }, () => { /* none yet: the last picture stays */ })
+  }
+
+  private draw(img: HTMLImageElement) {
+    const c = this.canvas
+    if (c.width !== img.naturalWidth || c.height !== img.naturalHeight) {
+      c.width = img.naturalWidth
+      c.height = img.naturalHeight
+    }
+    c.getContext('2d')?.drawImage(img, 0, 0)
+    if (!this.drawn) { this.drawn = true; this.onDrawn() }
+  }
+}
+
+/** its move: the move's number, how long it has been thinking, its reason and its move, what
+    handed control back to it, the last plays and the game's numbers */
+function Moves({ now, error }: { now: CouchNow; error: string | null }) {
+  const phone = usePhone()
+  const numbers = [now.signals, now.ram].flatMap(s => (s ? s.split(' | ') : []))
+  const thinking = now.since_s !== null && now.since_s >= 1 ? Math.floor(now.since_s) : null
+  return (
+    <div className="couch__moves">
+      <p className="couch__now">
+        {now.step !== null && <span>Move {now.step}</span>}
+        {thinking !== null && <StateWord tone="running">Thinking for {thinking} s</StateWord>}
+      </p>
+      {now.reason && <p className="couch__reason">{now.reason}</p>}
+      {now.action && <p className="couch__action">{now.action}</p>}
+      {now.wake && <p className="couch__wake">Handed back: {now.wake}</p>}
+      {now.events.length > 0 && (
+        <div>
+          <SubHead>Recent</SubHead>
+          <ul className="couch__plays">{now.events.map((e, i) => <li key={i}>{e}</li>)}</ul>
+        </div>
+      )}
+      {numbers.length > 0 && (
+        <Fold title="Numbers" defaultOpen={!phone} remember="couch-numbers">
+          <ul className="couch__numbers">{numbers.map((n, i) => <li key={i}>{n}</li>)}</ul>
+        </Fold>
+      )}
+      {error && <InlineError compact message={error} />}
+    </div>
+  )
+}
+
+/** the box that writes to the conversation it plays from, and what you sent from here */
+function Talk({ conversation }: { conversation: string }) {
+  const name = useName()
+  const [text, setText] = useState('')
+  const [sent, setSent] = useState<string[]>([])
+  const send = useAction(async (words: string) => {
+    await conversationApi.send(conversation, words)
+    setText(t => (t === words ? '' : t))
+    setSent(s => [...s, words].slice(-SENT))
+  })
+  return (
+    <div className="couch__talk">
+      {sent.length > 0 && (
+        <ul className="couch__sent">
+          {sent.map((s, i) => <li key={i}><span className="couch__sent-text">{s}</span><StateWord>Sent</StateWord></li>)}
+        </ul>
+      )}
+      {send.error && <InlineError compact message={send.error} />}
+      <ComposerBox value={text} onChange={setText} placeholder={`Message ${name}`} autoFocus={!coarse()}
+                   ready={!!text.trim() && !send.busy} running={send.busy}
+                   onSend={() => void send.run(text)} />
+    </div>
+  )
+}

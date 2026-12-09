@@ -10,8 +10,8 @@
 }
 /* the names hidden on this device: the rail is its icons */
 .app--names-hidden { --rail-w: var(--rail-w-fold); }
-/* the vault is locked: one line across the top, above the rail */
-.vault-banner { flex: none; max-width: none; border-radius: 0; align-items: center; }
+/* the vault is locked, the agent plays a game (the couch): one line across the top, above the rail */
+.vault-banner, .couch-banner { flex: none; max-width: none; border-radius: 0; align-items: center; }
 .frame {
   flex: 1; min-height: 0; display: grid;
   grid-template-columns: var(--rail-w) minmax(0, 1fr);

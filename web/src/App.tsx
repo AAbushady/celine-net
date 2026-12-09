@@ -22,6 +22,7 @@ import { WaitingCount } from './lib/intercom'
 import { SectionBoundary } from './components/SectionBoundary'
 import { ServerDown } from './components/ServerDown'
 import { VaultBanner } from './components/VaultBanner'
+import { Couch } from './components/Couch'
 import { Shortcuts, Switcher } from './components/Switcher'
 import { isTyping } from './lib/keys'
 import { Button, ConfirmDialog, ICON, IconButton, coarse, isNarrow, isPhone, ListRow, ListSection, LoadingRow, Sheet, TipLayer, ToastHost, cx, ms, reduced, useCompact, usePhone } from './ui'
@@ -229,6 +230,8 @@ function Shell() {
         <Suspense fallback={<LoadingRow />}><Welcome status={status} onSaved={shown.onStatus} /></Suspense>
       ) : (<>
       <VaultBanner locked={!!status?.vault_locked} />
+      {/* the agent plays a game of its own: the banner that opens the couch, and the couch */}
+      <Couch />
       <div className="frame">
         <nav className={cx('rail', folded && 'rail--folded')} aria-label="Sections">
           {/* the agent: its face, its name and its mood; it opens its place. Its tip says which build this is */}

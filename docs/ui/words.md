@@ -153,6 +153,8 @@ block at the end of this file lists the words no UI string uses.
 | Ask (its name) | the agent's draft beside a long text | |
 | Bastet | the guard who checks the agent's actions before they run; a sender on the Intercom; the Guard setting | a name like the agent's |
 | Created | when it was made; the sort option | Finder "Date Created" |
+| Sit on the couch with (its name), Open | the banner while it plays a game of its own on the game helper; Open opens the couch, where you watch it play and write to it | the owner's words (2026-12-09) |
+| Move 12, Thinking for 12 s, Handed back: (what), Recent, Numbers, Sent | the couch: the move it is on (one per action it takes; Turn stays its turn at the model), the time since its last move, what handed control back to it, its last plays, the game's numbers, a message you wrote it from there | chess apps "Move 12"; Claude "Thought for 12s"; Gmail "Sent" |
 
 ### Settings and models
 
