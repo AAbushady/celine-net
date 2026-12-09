@@ -201,6 +201,35 @@ async def test_aged_results_keep_cited_lines_and_a_full_window_warns(store, cfg)
     assert built.messages[0]["content"] == "sys", "the system prompt as given, no warning"
 
 
+async def test_a_summary_is_written_with_thinking_off(store, cfg):
+    from celine.settings.thinking import OFF
+
+    class Queued(Model):
+        """A queued backend's surface: a copy for one message, with its thinking level."""
+
+        def __init__(self, thinking=None, asked=None):
+            super().__init__(window=20_000)
+            self.thinking = thinking
+            self.asked = asked if asked is not None else []
+
+        def for_message(self, mid, thinking=None):
+            return Queued(thinking or self.thinking, self.asked)
+
+        async def stream(self, messages, tools):
+            if messages[0]["content"].startswith("You write the memory"):
+                self.asked.append(self.thinking)
+            async for ev in super().stream(messages, tools):
+                yield ev
+
+    cid = await long_conversation(store, n=10)
+    context.POLICY = SMALL
+    b = Queued()
+    built = await context.build(store, cfg, b, cid, system="PERSONA", tools=[])
+    assert SUMMARY in built.messages[0]["content"]
+    assert b.asked and all(t == OFF for t in b.asked), "every piece of the summary, thinking off"
+    assert b.thinking is None, "the turn's own calls keep the conversation's thinking"
+
+
 async def test_a_completion_past_its_time_is_a_failure_never_the_part_so_far():
     import anyio
 

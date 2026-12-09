@@ -17,6 +17,7 @@ from .. import prompts
 from ..backends.base import BackendError, Done, TextDelta
 from ..backends import tokens
 from ..core.cancel import until_stop
+from ..settings.thinking import OFF
 from .verify import MSG_REF
 
 log = logging.getLogger("celine.compact")
@@ -269,10 +270,13 @@ async def summarize(backend, cfg, previous: str, items: list[dict], *, window: i
                     focus: str | None = None, cap_tokens: int = 3000,
                     input_share: float = 0.5, limit: float = 300.0) -> str:
     """The rolling summary: previous summary + these messages -> one new summary, with
-    the conversation's chat model and nothing else (thinking off is the model default).
+    the conversation's chat model and nothing else, thinking off (a model that thinks by
+    default spent the whole time limit reasoning over the input).
     Input larger than `input_share` of the window goes in pieces, each folding into the
     summary so far. Raises SummaryFailed with the reason when the model gives nothing
     usable: its error, its time limit, or no text."""
+    if hasattr(backend, "for_message"):         # a queued backend (backends/llm.py)
+        backend = backend.for_message(getattr(backend, "message_id", None), thinking=OFF)
     words = max(150, int(cap_tokens * 0.6 / 1.3))
     system = prompts.fill(cfg, __file__, "compact.md", words=words)
     if focus:
