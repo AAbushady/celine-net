@@ -494,6 +494,108 @@ async def test_a_listing_that_changed_keeps_the_one_it_replaced_the_newest_few(
     assert listing.read_bytes() == out.rsplit("\n", 1)[0].encode()
 
 
+async def _picnic(store) -> tuple[str, str]:
+    """(a conversation with one outside call, k1, the asking one)."""
+    a = await conversations.create(store, "Picnic")
+    here = await conversations.create(store, "The review")
+    label = json.dumps({"outside": {"source": "example.org/park", "by": None}})
+
+    def chat(c):
+        m = tree.append(c, store, a, None, "user", "when does the park open", "user")
+        r = tree.append(c, store, a, m["id"], "assistant", "", "model")
+        res = tree.append(c, store, a, r["id"], "tool", "The park opens at nine.", "model")
+        c.execute("INSERT INTO tool_calls(id, message_id, result_message_id, name, arguments, "
+                  "state, display) VALUES('k1', ?, ?, 'web__read_page', ?, 'ok', ?)",
+                  (r["id"], res["id"], '{"url": "example.org/park"}', label))
+        tree.append(c, store, a, res["id"], "assistant", "It opens at nine.", "model")
+    await store.write(chat)
+    return a, here
+
+
+async def test_a_read_and_a_raw_call_land_in_its_box_as_the_results_own_bytes(home, cfg, store):
+    """Review runs quote transcripts word for word, and their model retyped every slice it
+    read (bug 168): a read's slice and a raw call land in its box as the result's own bytes,
+    each call in a file of its own, a slice with other bytes keeping the one it replaced."""
+    from celine.skills.conversations import PastConversations
+    skill = PastConversations(cfg)
+    a, here = await _picnic(store)
+    ctx = ToolContext(conversation_id=here, turn_id="t", tool_call_id="x", store=store, config=cfg, emit=None)
+    folder = home / "past-conversations"
+    read = folder / f"{a}.txt"
+    out = (await skill.read(ctx, a[:8])).content
+    body, last = out.rsplit("\n", 1)
+    assert "It opens at nine." in body and "The park opens at nine." not in body
+    assert last == f"[this slice is in your box at ~/past-conversations/{a}.txt]"
+    assert read.read_bytes() == body.encode()
+    os.utime(read, (1_767_225_600, 1_767_225_600))          # 2026-01-01 00:00 UTC
+    assert (await skill.read(ctx, a[:8])).content == out
+    assert sorted(p.name for p in folder.iterdir()) == [f"{a}.txt"], "the same bytes keep no copy"
+
+    full = (await skill.read(ctx, a[:8], tools="full")).content
+    body, last = full.rsplit("\n", 1)
+    assert "The park opens at nine." in body
+    assert last == (f"[this slice is in your box at ~/past-conversations/{a}.txt; the slice it "
+                    f"replaced is kept at ~/past-conversations/{a}@20260101T000000Z.txt]")
+    assert read.read_bytes() == body.encode()
+    assert (folder / f"{a}@20260101T000000Z.txt").read_bytes() == out.rsplit("\n", 1)[0].encode()
+
+    raw = (await skill.read_tool_call(ctx, "k1")).content
+    body, last = raw.rsplit("\n", 1)
+    call = folder / f"{a}-call-k1.txt"
+    assert last == f"[the whole call is in your box at ~/past-conversations/{a}-call-k1.txt]"
+    assert call.read_bytes() == body.encode() and body.endswith("result:\nThe park opens at nine.")
+    assert os.getxattr(call, "user.celine.origin") == b"example.org/park", \
+        "an outside call's text is outside text to a command that reads its copy"
+    assert read.read_bytes() == full.rsplit("\n", 1)[0].encode(), "a call never replaces the slice"
+
+    names = sorted(p.name for p in folder.iterdir())
+    assert (await skill.read(ctx, "nobody")).is_error
+    assert (await skill.read_tool_call(ctx, "k9")).is_error
+    assert sorted(p.name for p in folder.iterdir()) == names, "an error writes nothing"
+
+
+async def test_a_read_too_long_for_the_room_keeps_room_for_its_box_line(home, cfg, store):
+    """The line naming the box's copy comes after a slice cut to the room, and the result
+    backstop still takes the result whole."""
+    from celine.skills import ToolResult
+    from celine.skills.conversations import PastConversations
+    from celine.turns.tools import _capped
+    from parts_fixtures import ROOM
+    a = await conversations.create(store, "Long letter")
+    await store.write(lambda c: tree.append(c, store, a, None, "user", "word " * 4000, "user"))
+    ctx = ToolContext(conversation_id="x", turn_id="t", tool_call_id="x", store=store, config=cfg,
+                      emit=None, max_output_tokens=ROOM)
+    out = (await PastConversations(cfg).read(ctx, a[:8])).content
+    assert out.endswith(f"\n[this slice is in your box at ~/past-conversations/{a}.txt]")
+    assert _capped(ToolResult(content=out), {"max_output_tokens": ROOM}).content == out
+    assert (home / "past-conversations" / f"{a}.txt").read_bytes() == out.rsplit("\n", 1)[0].encode()
+
+
+async def test_no_shellbox_no_line_and_a_box_that_fails_says_so(cfg, store, monkeypatch):
+    import httpx
+    from celine.skills.conversations import PastConversations
+    monkeypatch.delenv("CELINE_SHELL_URL", raising=False)
+    skill = PastConversations(cfg)
+    a, here = await _picnic(store)
+    ctx = ToolContext(conversation_id=here, turn_id="t", tool_call_id="x", store=store, config=cfg, emit=None)
+    slice_, call = (await skill.read(ctx, a[:8])).content, (await skill.read_tool_call(ctx, "k1")).content
+    assert slice_.endswith("</message>") and call.endswith("The park opens at nine.")
+
+    monkeypatch.setenv("CELINE_SHELL_URL", "http://shellbox:8770")
+
+    async def down(*args, **kw):
+        raise httpx.ConnectError("refused")
+    monkeypatch.setattr(box_files, "put", down)
+    assert (await skill.read(ctx, a[:8])).content == \
+        slice_ + "\n[the slice did not reach your box: the shellbox is not reachable]"
+
+    async def full(*args, **kw):
+        raise RuntimeError("The home disk has 0 MB left and the file is 1 MB.")
+    monkeypatch.setattr(box_files, "put", full)
+    assert (await skill.read_tool_call(ctx, "k1")).content == \
+        call + "\n[the call did not reach your box: The home disk has 0 MB left and the file is 1 MB.]"
+
+
 def test_keep_takes_a_number_up_to_a_hundred(home):
     import httpx
     r = httpx.put(os.environ["CELINE_SHELL_URL"] + "/file", params={"path": "a.txt", "keep": "x"},

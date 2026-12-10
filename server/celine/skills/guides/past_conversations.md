@@ -41,10 +41,16 @@ your background runs are here too.
   job ended ("error, job 406381a2 failed"): the call's own result is the line that said the
   job began, and the job's result came later as its own message. A long one comes in
   slices: without `start` from the end back, with `start` on from there. Its `earlier:` and
-  `later:` lines read on.
+  `later:` lines read on. The slice also lands in your shellbox at
+  `~/past-conversations/<conversation id>.txt`, the result's own text before its last line:
+  a script quotes, greps or counts from that file byte for byte, instead of a copy you
+  typed. When a new slice differs, the one it replaces is kept beside it as
+  `<conversation id>@<when it was written, UTC>.txt`, the newest 20, as a listing is.
 - `past_conversations__read_tool_call(id)`: one tool call raw, its arguments and its whole
   result, and after it the result of the job it went on as; a long one in parts: the
-  `earlier:` and `later:` lines after the text read the part before and after.
+  `earlier:` and `later:` lines after the text read the part before and after. The whole
+  call, its parts joined, lands in your shellbox at
+  `~/past-conversations/<conversation id>-call-<call id>.txt`, kept the same way.
 - `past_conversations__find_sent(text, conversation)`: whether a text was ever sent to you, and
   from where. The app keeps every request it sent to your model word for word, and
   everything you wrote. It says where the text first reached you from (a message, the

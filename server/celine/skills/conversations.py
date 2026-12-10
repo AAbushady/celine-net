@@ -96,8 +96,8 @@ KNOBS = (
          "How much text each match shows around the words found."),
 )
 READ_TOKENS = 8000          # one read, before the result cap
-LISTINGS = "past-conversations"     # the folder in its box home a day's listing lands in
-LISTINGS_KEPT = 20          # earlier listings of one day (and kind) kept beside it
+LISTINGS = "past-conversations"     # the folder in its box home a listing, a read, a call land in
+LISTINGS_KEPT = 20          # earlier copies of one file there kept beside it
 FRAME = 200                 # a read's head and its earlier: and later: lines
 LINE = 120                  # characters of a first or last line in the day's index
 LISTED = 50                 # conversations past_conversations__list gives at most
@@ -574,12 +574,16 @@ class PastConversations:
         and the tools you used. Each message is one block from <message n="its number"
         at="its time" from="who wrote it"> to </message>, its tool calls inside it; your
         own carry yours="yes". A long one comes in slices: `earlier:` and `later:` lines
-        read on. A tool call's id reads it raw with past_conversations__read_tool_call."""
+        read on. A tool call's id reads it raw with past_conversations__read_tool_call.
+        The slice also lands in your shellbox at
+        ~/past-conversations/<conversation id>.txt, the bytes of this result before its
+        last line, for a command to grep or count."""
         from ..backends import tokens
         conv, wrong = await self._find(ctx, conversation)
         if wrong:
             return wrong
         cid, here = conv["id"], ctx.conversation_id
+        box = (cid, "slice", "this slice")                 # its copy in the box (_to_box)
         items, ended, lock, cls, subs = await ctx.store.read(
             lambda c: (_items(c, cid), _ended(c, cid, conv["trigger_key"]),
                        conversations.lock_archived(c), classify.of(c, [cid]),
@@ -589,8 +593,10 @@ class PastConversations:
                  for i in items]
         # counted as the result backstop counts a tool result (turns/tools.py _capped), so
         # the backstop never cuts messages out of a slice's middle; FRAME holds its head
-        # and its earlier: and later: lines
-        budget = min(READ_TOKENS, int(ctx.max_output_tokens or READ_TOKENS))
+        # and its earlier: and later: lines, `budget` keeps room for the line naming its
+        # copy in the box
+        budget = min(READ_TOKENS, int(ctx.max_output_tokens or READ_TOKENS)) - \
+            _box_room(self.cfg, *box)
         lo = max(1, int(start)) if start else None
         hi = min(len(items), int(end)) if end else len(items)
         picked: list[int] = []
@@ -614,9 +620,9 @@ class PastConversations:
             out.append(f"later: past_conversations__read(conversation=\"{cid[:8]}\", "
                        f"start={picked[-1] + 1})")
         text, _, _ = tokens.cut_to("\n".join(out), budget, "tool")
-        return ToolResult(content=text, display={"conversation": cid,
-                                                 "title": conv["title"] or "Untitled",
-                                                 "messages": len(picked), "class": cls})
+        return ToolResult(content=text + await _to_box(self.cfg, text, *box),
+                          display={"conversation": cid, "title": conv["title"] or "Untitled",
+                                   "messages": len(picked), "class": cls})
 
     def _item(self, i: dict, tools: str, who: tuple[str, bool]) -> str:
         """One message of a read as its block (`block`), its tool calls inside it."""
@@ -865,7 +871,10 @@ class PastConversations:
     ) -> ToolResult:
         """One tool call of an earlier conversation, raw: its tool, how it ended, its
         arguments and its whole result, a long one in parts that joined are the call. A
-        call that went on as a job: how the job ended and the job's result after it."""
+        call that went on as a job: how the job ended and the job's result after it. The
+        whole call also lands in your shellbox at
+        ~/past-conversations/<conversation id>-call-<id>.txt, for a command to grep or
+        count."""
         def fn(c: sqlite3.Connection):
             r = c.execute(
                 "SELECT tc.id, tc.name, tc.state, tc.arguments, tc.started_at, tc.display, "
@@ -893,11 +902,16 @@ class PastConversations:
                 f"{r['conversation_id'][:8]}, {self._at(r['started_at'])}"
                 f"\narguments:\n{args}\nresult:\n{r['result'] or '(none)'}"
                 + (f"\njob result:\n{r['job_result']}" if r["job_result"] else ""))
+        # an outside call read again is outside text again, with its label (guard/), and
+        # so is its copy in the box to a command that reads it (shellboxd's origin tag)
+        label = json.loads(r["display"] or "{}").get("outside")
+        saved = await _to_box(self.cfg, text, f"{r['conversation_id']}-call-{r['id']}", "call",
+                              "the whole call", origin=str(label.get("source") or "outside")
+                              if isinstance(label, dict) else "")
         cut, _, _ = parts.read(text, part, ctx, cap=READ_TOKENS,
                                call=f"past_conversations__read_tool_call(id=\"{r['id']}\"",
-                               after=[_picture_line(pictures)] if pictures else [])
-        # an outside call read again is outside text again, with its label (guard/)
-        label = json.loads(r["display"] or "{}").get("outside")
+                               after=[*([_picture_line(pictures)] if pictures else []),
+                                      *([saved.lstrip("\n")] if saved else [])])
         return ToolResult(content=cut, display={"tool_call": r["id"], "name": r["name"],
                                                 "class": _kept_class(r, chat),
                                                 **({"outside": label} if label else {})})
