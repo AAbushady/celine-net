@@ -108,6 +108,19 @@ async def test_nobodys_words_a_short_phrase_and_what_this_turn_wrote(store, cfg)
         f"(conversation {here[:8]}, #1, Thu 1 Oct 23:30).\nSam never wrote these words.")
 
 
+async def test_the_question_that_started_the_turn_is_no_source_of_its_words(store, cfg):
+    here = await conversations.create(store, "Chat")
+
+    def ask(c):
+        m = tree.append(c, store, here, None, "user",
+                        'did I ever say "the kettle sings at noon"?', "user")
+        return tree.queue_turn(c, store, here, m["id"])[0]
+    turn = await store.write(ask)
+    got = await _ask(store, cfg, "the kettle sings at noon", here, turn=turn)
+    assert got.content.startswith("No message or intercom message in this app holds ")
+    assert "Nor did Sam write anything like them." in got.content
+
+
 async def test_a_tools_result_a_sub_agent_and_a_message_through_the_intercom(store, cfg):
     film = await conversations.create(store, "Film")
 

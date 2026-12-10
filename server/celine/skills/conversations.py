@@ -726,6 +726,15 @@ class PastConversations:
                 (ctx.turn_id,))}
             first = quotes.written_first(c, n, asking, set(), before)
             like = quotes.users_like(c, n, before)
+            # the message that started this turn ("did I ever say ...?") holds the words
+            # because it asks about them: it is no source of them, and with nothing written
+            # before it, nobody wrote them
+            root = (c.execute("SELECT root_message_id FROM turns WHERE id=?",
+                              (ctx.turn_id,)).fetchone() or [None])[0]
+            if root is not None and first is not None and first["message_id"] == root:
+                first = None
+            if root is not None and like is not None and like["message_id"] == root:
+                like = None
 
             def at(f: dict) -> str:
                 return quotes.place(c, f["at"], f["conversation_id"], f["message_id"],
