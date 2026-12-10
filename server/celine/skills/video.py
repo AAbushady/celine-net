@@ -281,8 +281,9 @@ class Video:
         if state in ("fetching", "watching"):
             done = f", up to {clock(j['done_to'])}" if j.get("done_to") else ""
             state = f"{j.get('stage') or state}{done}"
-        elif state == "failed":
-            state = f"failed: {j.get('error')}"
+        elif state == "failed":     # where its log ends, or a stretch read as watched to its end (bug 173)
+            got = f"watched to {clock(j['done_to'])}, then " if j.get("done_to") else ""
+            state = f"{got}failed: {j.get('error')}"
         way = {"omni": "seen and heard", "stills": "as stills", "listen": "listened to"}.get(j.get("mode") or "", "")
         why = f" ({j['why']})" if j.get("mode") == "stills" and j.get("why") else ""
         return f"#{j['id']} {title}{span}: {state}" + (f", {way}{why}" if way and j["state"] == "done" else "")
