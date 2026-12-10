@@ -36,7 +36,9 @@ VERBS = {"search", "read", "list", "get", "count", "look_up", "scroll", "write",
          # a deleted note back from the trash (skills/notebook.py)
          "restore",
          # an image or track it made, kept from clearing (comfyui/life.py)
-         "keep"}
+         "keep",
+         # its correction of a finished run's result, kept beside it (schedules/skill.py)
+         "amend"}
 PAGING = {"part", "from", "count", "offset", "page", "from_line", "before", "after",
           "limit"}
 
