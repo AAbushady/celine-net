@@ -869,7 +869,13 @@ background and only write rows; a closed gate still holds) or `on` (Enforce).
   `persist`, `injection`. `confirm` asks the owner before every call on its `tools` list,
   and before every `browser__act` that types or uploads on one of its `sites` (or a
   subdomain): the sites its own open steps go to and its tab's site before it
-  (`facts.typing_sites`).
+  (`facts.typing_sites`). Its own asks, plain code with rows and banners of their own
+  (`rules.CONFIRMS`), whatever the lists hold: `cards` (a card number that passes the Luhn
+  check, sent to the public or to people), `keys` (text shaped like a key or a token,
+  `errors.shaped`, sent there) and `note_deletes` (a turn's nth `notebook__delete` and every
+  later one after it read text from outside). One call asks once, and never when a rule
+  stops it. `settings__propose` refuses the guard mode, the Guard feature and Bastet's
+  roles outright (`skills/settings.GUARD_KEYS`).
 - **Gates** (`[gates]` in guard.toml, `rules.gate`): per data class and sink, `open`,
   `judge` or `closed`. A closed gate is plain code (`guard.closed`), the same in Warn and
   Enforce: no model is asked and nothing opens it but the file.
