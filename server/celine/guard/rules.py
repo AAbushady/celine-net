@@ -68,16 +68,16 @@ writes to one is stopped the same way, in Watch and On, no model, pass or allow-
 While a github.com place is on the list, a gh issue or PR write must name its repo
 (--repo): without it gh picks one itself, a fork's parent often.
 
-The [confirm] table asks the owner first, plain code and no model, in On (in Watch they
-only write their rows), as its `tools` and `sites` do: `cards`, a call to a public or a
+Beside its `tools` and `sites`, the [confirm] table asks the owner first, plain code and
+no model, in On (in Watch they only write their rows): `cards`, a call to a public or a
 people sink that sends a card number (facts.cards), whatever class its text has (the
 vault never hands the agent a card, so one typed out came from text); `keys`, one that
 sends text shaped like a key or a token (errors.shaped) the app does not know (a call
-with a key it knows never gets this far: turns/tools.py HELD);
-`note_deletes`, a turn's notebook__delete from the nth on after the turn read text
-from outside (facts.deletes_after_outside). Each is a rule of its own on its row and
-banner (CONFIRMS), with no table of its own. One call asks once: the first of
-ASK_FIRST that found something, and nothing when a rule stops it.
+with a key it knows never gets this far: turns/tools.py HELD); `note_deletes`, a turn's
+notebook__delete from the nth on after the turn read text from outside
+(facts.deletes_after_outside). Each is a rule of its own on its row and banner
+(CONFIRMS), with no table of its own. One call asks once: the first of ASK_FIRST that
+found something, and nothing when a rule stops it.
 
 The General switch `guard` stays the master: off, watch (every rule only writes its
 row, a closed gate still holds), on.

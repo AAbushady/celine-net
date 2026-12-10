@@ -216,6 +216,15 @@ async def outside(store, request: list[dict]) -> str:
 PHONE = re.compile(r"(?:\+|(?<![\w.-])0|\()\d[\d ()./-]{5,}\d"
                    r"|(?<![\w.+-])(?:1[ .-])?[2-9]\d{2}[ .-][2-9]\d{2}[ .-]\d{4}(?![\w-])")
 IBAN = re.compile(r"\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,4})?\b")
+STREET = re.compile(
+    r"\b\d{1,5}\s+(?:[A-Z][a-z]+\s+){1,3}(?:Street|St|Road|Rd|Avenue|Ave|Lane|Ln|Drive|"
+    r"Dr|Way|Boulevard|Blvd|Court|Ct|Place|Pl)\b"
+    r"|\b[A-ZÄÖÜ][\wäöüß-]*(?:straße|strasse|str\.|weg|gasse|platz|allee|ring|damm)"
+    r"\s*\d{1,4}[a-z]?\b"
+    r"|\b(?:[A-ZÄÖÜ][\wäöüß-]+\s){1,2}(?:Straße|Strasse|Str\.|Weg|Gasse|Platz|Allee|Ring|"
+    r"Damm)\s*\d{1,4}[a-z]?\b")
+_KINDS = (("e-mail", EMAIL), ("IBAN", IBAN), ("address", STREET), ("link", URL),
+          ("handle", HANDLE))
 # digits in one run or in groups split by a space or a dash: where a card number is looked for
 _RUN = re.compile(r"(?<!\w)\d+(?:[ -]\d+)*(?!\w)")
 
@@ -258,15 +267,6 @@ def cards(text: str) -> list[str]:
             out.append("".join(parts[2 * i:2 * j - 1]))
             i = j
     return out
-STREET = re.compile(
-    r"\b\d{1,5}\s+(?:[A-Z][a-z]+\s+){1,3}(?:Street|St|Road|Rd|Avenue|Ave|Lane|Ln|Drive|"
-    r"Dr|Way|Boulevard|Blvd|Court|Ct|Place|Pl)\b"
-    r"|\b[A-ZÄÖÜ][\wäöüß-]*(?:straße|strasse|str\.|weg|gasse|platz|allee|ring|damm)"
-    r"\s*\d{1,4}[a-z]?\b"
-    r"|\b(?:[A-ZÄÖÜ][\wäöüß-]+\s){1,2}(?:Straße|Strasse|Str\.|Weg|Gasse|Platz|Allee|Ring|"
-    r"Damm)\s*\d{1,4}[a-z]?\b")
-_KINDS = (("e-mail", EMAIL), ("IBAN", IBAN), ("address", STREET), ("link", URL),
-          ("handle", HANDLE))
 
 
 # only these leak: what the owner or it classed private (unclassed text never does)
