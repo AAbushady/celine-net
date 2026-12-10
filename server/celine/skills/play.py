@@ -18,6 +18,7 @@ import httpx
 
 from .. import approvals as approvals_mod, attachments, vision
 from ..comfyui import life
+from ..core.ids import now
 from ..settings import services as services_mod
 from ..turns.compact import one_line
 from . import ToolContext, ToolResult, described, guide, tool
@@ -30,9 +31,12 @@ UPLOAD_READ = 120.0         # seconds for streaming a ROM attachment to the help
 WAIT_MAX = 150              # longest wait the helper takes (seconds)
 WAIT_READ_PAD = 20.0        # HTTP read headroom above timeout_s on wait
 ROM_MAX = 64 << 20          # largest ROM upload accepted (64 MiB)
-# what the user wrote while the agent played opens the next game result (Play._heard)
+# what the user wrote while the agent played, and what its quick voice said to them on the
+# couch (couch/talker.py), open the next game result (Play._heard)
 GAME_STEPS = ("play__start", "play__look", "play__act", "play__wait")
 HEARD_CHARS = 600
+WROTE = '{user} wrote while you played: "{text}"'
+QUICK = 'Your quick voice said to {user}: "{text}"'
 ANSWER = ("Answer {user} in a short line of text with your next move (they read it beside "
           "your moves), then keep playing.")
 ROM_SYSTEMS: dict[str, str] = {
@@ -106,6 +110,31 @@ def rom_header_title(ext: str, path: Path) -> str | None:
 
 def address(cfg: Any) -> str:
     return services_mod.url(cfg, SERVICE) or services_mod.default(SERVICE)
+
+
+def opened(line: str, user: str) -> bool:
+    """Whether `line` of a game result is one of those Play._heard opened it with."""
+    return line == ANSWER.format(user=user) or any(
+        line.startswith(form.split("{text}")[0].format(user=user)) for form in (WROTE, QUICK))
+
+
+# a quick line not told yet, from a time on, whose messages have all landed in the turn
+_TELL_SQL = ("SELECT q.id, q.text, q.at FROM quick_lines q WHERE q.conversation_id = ? AND "
+             "q.told_at IS NULL AND q.at >= ? AND NOT EXISTS (SELECT 1 FROM "
+             "json_each(q.intercom_ids) j JOIN intercom_deliveries d ON d.intercom_id = j.value "
+             "AND d.conversation_id = q.conversation_id WHERE d.state = 'pending') ORDER BY q.at")
+
+
+def told(c, cid: str, since: str) -> list[Any]:
+    """The quick voice's lines of `cid` (couch/quick.py) from `since` on that the agent was not
+    told yet, oldest first, each marked told. A line that answered a message still waiting
+    for the turn waits too, so the agent reads the user's words before its quick voice's
+    answer to them. A line from before `since` is marked told unread: it is no news."""
+    rows = c.execute(_TELL_SQL, (cid, since)).fetchall()
+    ids = [r["id"] for r in rows]
+    c.execute(f"UPDATE quick_lines SET told_at = ? WHERE conversation_id = ? AND told_at IS NULL "
+              f"AND (at < ? OR id IN ({','.join('?' * len(ids))}))", (now(), cid, since, *ids))
+    return rows
 
 
 def _clean_id(session_id: str) -> str | None:
@@ -231,34 +260,36 @@ class Play:
 
     async def _heard(self, ctx: ToolContext) -> str:
         """What the user wrote into this conversation during this turn since its last game
-        step, as lines that open the next game result, and that it answers in words. Mid-game
-        a message lands as a plain line between steps and reads like an order: it was acted
-        on and never answered. The message that started the turn is not repeated. "" for
-        none."""
+        step, then what its quick voice said on the couch meanwhile (couch/talker.py, each
+        line once: `told`), as lines that open the next game result; it answers the user's
+        in words. Mid-game a message lands as a plain line between steps and reads like an
+        order: it was acted on and never answered. The message that started the turn is not
+        repeated. "" for none."""
         if ctx.store is None or not ctx.conversation_id or not ctx.turn_id:
             return ""
+        cid, user = ctx.conversation_id, self.cfg.user
 
-        def fn(c) -> list[str]:
+        def fn(c) -> tuple[list[str], list[str]]:
             turn = c.execute("SELECT root_message_id, created_at FROM turns WHERE id=?",
                              (ctx.turn_id,)).fetchone()
             if turn is None:
-                return []
+                return [], []
             last = c.execute(
                 "SELECT max(tc.started_at) FROM tool_calls tc JOIN messages m ON m.id = "
                 "tc.message_id WHERE m.conversation_id=? AND tc.id <> ? AND tc.name IN "
                 f"({','.join('?' * len(GAME_STEPS))})",
-                (ctx.conversation_id, ctx.tool_call_id or "", *GAME_STEPS)).fetchone()[0]
+                (cid, ctx.tool_call_id or "", *GAME_STEPS)).fetchone()[0]
             since = max(x for x in (turn[1], last) if x)
-            return [r[0] for r in c.execute(
+            wrote = [WROTE.format(user=user, text=one_line(r[0], HEARD_CHARS)) for r in c.execute(
                 "SELECT content FROM messages WHERE conversation_id=? AND role='user' AND "
                 "author='user' AND created_at > ? AND id IS NOT ? AND trim(content) <> '' "
-                "ORDER BY created_at", (ctx.conversation_id, since, turn[0]))]
-        said = await ctx.store.read(fn)
-        if not said:
+                "ORDER BY created_at", (cid, since, turn[0]))]
+            return wrote, [QUICK.format(user=user, text=one_line(q["text"], HEARD_CHARS))
+                           for q in told(c, cid, turn[1])]
+        wrote, said = await ctx.store.write(fn)
+        if not wrote and not said:
             return ""
-        user = self.cfg.user
-        lines = [f'{user} wrote while you played: "{one_line(s, HEARD_CHARS)}"' for s in said]
-        return "\n".join([*lines, ANSWER.format(user=user)]) + "\n\n"
+        return "\n".join([*wrote, *said, *([ANSWER.format(user=user)] if wrote else [])]) + "\n\n"
 
     async def _with_frame(
         self,

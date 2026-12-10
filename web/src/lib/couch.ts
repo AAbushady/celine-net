@@ -1,9 +1,9 @@
 /* The couch: the agent playing a game of its own on the game helper, watched from the app
    (server/celine/couch). GET /api/couch/status and the event couch.state say whether it
    plays (the banner). GET /api/couch is the game now with the recent chat of the
-   conversation it plays from, and every ask tells the agent you watch, so it is asked only
-   while the couch is on screen and the page is visible (useWatch). The types are the
-   server's route models (api.gen.ts). */
+   conversation it plays from (its quick voice's lines in it, `by` quick), and every ask
+   tells the agent you watch, so it is asked only while the couch is on screen and the page
+   is visible (useWatch). The types are the server's route models (api.gen.ts). */
 import { useEffect, useState } from 'react'
 import { request } from './api'
 import type { CouchLine, CouchNow, CouchReplay, CouchState } from './api.gen'

@@ -124,6 +124,11 @@ program.
   write from the couch arrives in this conversation before your next move. Answer it in a short line
   of text with your next move (the text before or with its call), and {{username}} reads it on the
   couch beside your moves. A few words are enough, and you keep playing.
+- A line `Your quick voice said to {{username}}: "..."` at the top of a game result is your quick
+  voice: while you play, a quick call in your name answers what {{username}} writes, and may react
+  when a round ends, in a few words on the couch before your own reply comes. It reads only your
+  last moves and the chat, so it can be wrong; when you disagree, say so in your own words (that
+  was my quick voice).
 
 ## Reading the digest
 

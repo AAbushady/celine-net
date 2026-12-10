@@ -77,6 +77,15 @@ FIELDS: list[dict[str, Any]] = [
      "default": False},
     {"key": "code_websearch", "label": "Web search for the coding agent", "type": "bool",
      "help": "The coding agent searches the web through Exa, an outside service.", "default": False},
+    # couch/talker.py: on, a quick model call answers on the couch while it plays; off, it
+    # asks nothing
+    {"key": "quick_voice", "label": "Quick voice", "type": "bool",
+     "help": "While it plays a game, a quick model call answers what you write in a few words "
+             "on the couch, before its own reply comes.", "default": True},
+    # couch/talker.py: on, its quick voice may react when a round ends while you watch
+    {"key": "quick_reactions", "label": "Round reactions", "type": "bool",
+     "help": "With Quick voice on, its quick voice may also say a few words on the couch when "
+             "a round ends while you watch, at most once a round.", "default": True},
     # server/celine/guard: read at every call, so a change applies at once; off is the
     # Guard feature switch (Settings, Features). Its "?" is the Mode section's on Settings,
     # Guard (guard/view.py PAGE_HELP)

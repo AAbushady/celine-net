@@ -1,13 +1,14 @@
 /* The couch: while the agent plays a game of its own on the game helper, a banner across the
    top opens it. On it the game's screen, the agent's move and its reason beside it, the chat
-   of the conversation it plays from (the server's, both sides) and a box that writes to it
-   (a turn that runs reads it at its next step). The game is asked once a second while the
+   of the conversation it plays from (the server's, both sides, and its quick voice's lines
+   in their own register) and a box that writes to it (a turn that runs reads it at its next
+   step). The game is asked once a second while the
    couch is open and the page visible (lib/couch.ts useWatch). A move with a replay plays it,
    every frame decoded first, then shows the still; a game with no picture shows its text.
    When the game ends the couch closes and the banner goes. */
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Sofa } from 'lucide-react'
-import { ComposerBox, Fold, InlineError, LoadingRow, Notice, Screen, Sheet, StateWord, SubHead, coarse, cx, usePhone } from '../ui'
+import { Sofa, Zap } from 'lucide-react'
+import { ComposerBox, Fold, ICON, InlineError, LoadingRow, Notice, Screen, Sheet, StateWord, SubHead, coarse, cx, usePhone } from '../ui'
 import { conversationApi } from '../lib/api'
 import { couchApi, useCouchState, useWatch, type CouchLine, type CouchNow } from '../lib/couch'
 import { useName } from '../lib/name'
@@ -215,9 +216,13 @@ function Moves({ now, error }: { now: CouchNow; error: string | null }) {
   )
 }
 
+/** who said a line: its quick voice is the agent too, so its lines go under its name */
+const speaker = (by: CouchLine['by'] | undefined) => (by === undefined ? null : by === 'user' ? 'user' : 'agent')
+
 /** the chat of the conversation it plays from, newest at the bottom, and the box that writes
     to it. A line you sent shows with Sent until its turn reads it and the server's copy takes
-    its place */
+    its place. A line of its quick voice (the server's quick model call while it plays) stays
+    under its name in a lighter register, with its mark */
 function Talk({ conversation, lines }: { conversation: string; lines: CouchLine[] }) {
   const name = useName()
   const [text, setText] = useState('')
@@ -246,8 +251,11 @@ function Talk({ conversation, lines }: { conversation: string; lines: CouchLine[
         <ul className="couch__lines">
           {rows.map((r, i) => (
             <li key={r.key} className="couch__line">
-              {rows[i - 1]?.by !== r.by && <span className="couch__who">{r.by === 'user' ? 'You' : name}</span>}
-              <span className="couch__said">{r.text}{r.sent && <> <StateWord>Sent</StateWord></>}</span>
+              {speaker(rows[i - 1]?.by) !== speaker(r.by) && <span className="couch__who">{r.by === 'user' ? 'You' : name}</span>}
+              <span className={cx('couch__said', r.by === 'quick' && 'couch__said--quick')}>
+                {r.by === 'quick' && <span className="couch__quick" role="img" aria-label="Quick voice" title="Quick voice"><Zap size={ICON.xs} aria-hidden /></span>}
+                {r.text}{r.sent && <> <StateWord>Sent</StateWord></>}
+              </span>
             </li>
           ))}
         </ul>

@@ -25,12 +25,13 @@ class CouchState(Answer):
 
 
 class CouchLine(Answer):
-    """One line of the chat in the conversation it plays from: a message of the user's or
-    the agent's text, cut to watch.TALK_CHARS characters."""
+    """One line of the chat in the conversation it plays from: a message of the user's,
+    the agent's text or a line of its quick voice (talker.py, never in the transcript),
+    cut to watch.TALK_CHARS characters."""
     id: str
-    by: Literal["user", "agent"]
+    by: Literal["user", "agent", "quick"]
     text: str
-    at: str = Field(description="when it landed in the conversation")
+    at: str = Field(description="when it landed in the conversation, or its quick voice said it")
     intercom_id: int | None = Field(description="the intercom message it came as: the send's "
                                                 "intercom_id for a message of the user's")
 

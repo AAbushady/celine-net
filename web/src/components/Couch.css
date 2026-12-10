@@ -20,6 +20,9 @@
 .couch__line { display: grid; }
 .couch__who { padding-top: var(--s-2); font-weight: var(--fw-medium); color: var(--text-primary); }
 .couch__line:first-child > .couch__who { padding-top: 0; }
+/* its quick voice: under its name, lighter and slanted, its mark before the words */
+.couch__said--quick { color: var(--text-muted); font-style: italic; }
+.couch__quick { display: inline-flex; vertical-align: middle; margin-inline-end: var(--s-1); }
 
 /* a phone: the screen at its own shape over the moves, the box at the foot */
 @media (max-width: 767px) {

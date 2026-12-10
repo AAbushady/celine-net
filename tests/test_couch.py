@@ -16,7 +16,7 @@ from celine.boot import load
 from celine.conversations import store as conversations
 from celine.core.ids import new_id
 from celine.core.services import Services
-from celine.couch import api as couch_api, watch
+from celine.couch import api as couch_api, quick, watch
 from celine.errors import install_error_handler
 from celine.settings import files as settings_files, services as services_mod
 
@@ -299,3 +299,21 @@ async def test_the_couch_shows_both_sides_of_its_chat(store, cfg, helper, clock,
     plan = " ".join(r[3] for r in await store.read(lambda c: c.execute(
         f"EXPLAIN QUERY PLAN {watch.TALK_SQL}", (cid, clock.iso(), watch.TALK_LINES)).fetchall()))
     assert "messages_conv" in plan and "TEMP B-TREE" not in plan
+
+
+async def test_the_quick_voices_lines_show_in_the_chat_in_their_place(store, cfg, helper, clock,
+                                                                    monkeypatch):
+    monkeypatch.setattr(watch, "_now", lambda: clock.at)
+    cid = await conversations.create(store, "a quiet evening")
+    await _calls(store, (cid, "play__act", clock.iso(-300), json.dumps({"session_id": OURS}), None))
+    await _said(store, cid, ("user", "user", "Mind the bats!", None, clock.iso(-30), True),
+                ("assistant", "model", "Got them.", None, clock.iso(-5), False))
+    await store.write(lambda c: (quick.add(c, cid, "Bats, ugh.", clock.iso(-20), "message"),
+                                 quick.add(c, cid, "Too old to show.", clock.iso(-1900), "round")))
+    helper.plays(OURS)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=_app(store, cfg)),
+                                 base_url="http://test") as c:
+        talk = (await c.get("/api/couch")).json()["talk"]
+    assert [(t["by"], t["text"], t["intercom_id"] is None) for t in talk] == [
+        ("user", "Mind the bats!", False), ("quick", "Bats, ugh.", True),
+        ("agent", "Got them.", True)]

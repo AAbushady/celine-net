@@ -7,7 +7,7 @@ watching for a while, and the agent's game turns then open with a line saying so
 asked only for a page that has the couch open (GET /api/couch), never from a loop here.
 The frame and the replay mark nothing. A helper that is off, does not answer or answers
 with an error is "not playing", quietly. Beside the game the couch shows the chat of the
-conversation it plays from (`talk`)."""
+conversation it plays from (`talk`), its quick voice's lines in it (talker.py)."""
 from __future__ import annotations
 
 import logging
@@ -24,6 +24,7 @@ from ..core.store import Store
 from ..settings import features, services as services_mod
 from ..skills import play
 from ..turns.compact import one_line
+from . import quick
 
 log = logging.getLogger(__name__)
 
@@ -69,13 +70,18 @@ TALK_SQL = ("SELECT id, role, content, created_at, intercom_id FROM messages "
 
 
 def talk(c: sqlite3.Connection, cid: str, at: datetime) -> list[dict[str, Any]]:
-    """The chat of conversation `cid` at time `at`, oldest first: the user's own messages
-    and the agent's text (its steps without words and its reasoning stay out), from the
-    last TALK_WINDOW, at most TALK_LINES, each cut to TALK_CHARS. One query (TALK_SQL)."""
-    rows = c.execute(TALK_SQL, (cid, iso(at - TALK_WINDOW), TALK_LINES)).fetchall()
-    return [{"id": r["id"], "by": "user" if r["role"] == "user" else "agent",
+    """The chat of conversation `cid` at time `at`, oldest first: the user's own messages,
+    the agent's text (its steps without words and its reasoning stay out) and its quick
+    voice's lines (quick.py, `by` "quick"), from the last TALK_WINDOW, at most TALK_LINES,
+    each cut to TALK_CHARS. One query for the messages (TALK_SQL), one for the lines."""
+    since = iso(at - TALK_WINDOW)
+    said = [{"id": r["id"], "by": "user" if r["role"] == "user" else "agent",
              "text": one_line(r["content"], TALK_CHARS), "at": r["created_at"],
-             "intercom_id": r["intercom_id"]} for r in reversed(rows)]
+             "intercom_id": r["intercom_id"]}
+            for r in c.execute(TALK_SQL, (cid, since, TALK_LINES)).fetchall()]
+    said += [{"id": q["id"], "by": "quick", "text": one_line(q["text"], TALK_CHARS),
+              "at": q["at"], "intercom_id": None} for q in quick.recent(c, cid, since, TALK_LINES)]
+    return sorted(said, key=lambda line: line["at"])[-TALK_LINES:]
 
 
 def _now() -> datetime:

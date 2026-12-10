@@ -155,6 +155,7 @@ block at the end of this file lists the words no UI string uses.
 | Created | when it was made; the sort option | Finder "Date Created" |
 | Sit on the couch with (its name), Open | the banner while it plays a game of its own on the game helper; Open opens the couch, where you watch it play and write to it | the owner's words (2026-12-09) |
 | Move 12, Thinking for 12 s, Handed back: (what), Recent, Numbers, You, (its name), Sent | the couch: the move it is on (one per action it takes; Turn stays its turn at the model), the time since its last move, what handed control back to it, its last plays, the game's numbers, the chat of the conversation it plays from (your lines under You, its own under its name, as in an Intercom thread), a line you sent from there that its turn has not read yet | chess apps "Move 12"; Claude "Thought for 12s"; Gmail "Sent"; Slack, WhatsApp "You" |
+| Quick voice, Round reactions | the couch: the mark (a lightning icon with this tip) on a line of its quick voice, a quick model call that answers you in a few words while it plays, shown under its name in a lighter, slanted register; on its page under Behaviour, the switch for it and the switch for its lines when a round ends; Quick voice is also its prompt on Settings, Prompts | plain |
 
 ### Settings and models
 
@@ -232,7 +233,7 @@ block at the end of this file lists the words no UI string uses.
 | API tokens, Create token | named tokens for scripts that call the API, and the button that makes one | GitHub "Personal access tokens" |
 | You | the section of your name, time zone and about you (General, the onboarding) | Apple "You" in Contacts and Health |
 | Network, Address | General: the section of the app's own address (logins, share links and the Mac's setup command use it) | macOS System Settings "Network"; Address as for a service |
-| Behaviour | the section of the agent's page for how it works (Ask before setting up services, Ask before cloud models from your lists, Web search for the coding agent) | Discord, Firefox "Behaviour" sections |
+| Behaviour | the section of the agent's page for how it works (Ask before setting up services, Ask before cloud models from your lists, Web search for the coding agent, Quick voice, Round reactions) | Discord, Firefox "Behaviour" sections |
 | Show notifications, Replies, Intercom, Missions, Routines, Approvals | Notifications: the switch for all of them, one per kind (the agent's replies in a chat, an Intercom message to you, a mission waiting for you, a failed run, a Vault or Bastet request) | Chrome "Show notifications"; Slack notification preferences |
 | Push, Push to this device, This device, Remove | Notifications: this device's switch for pushes while no page of the app is open and focused, the list of every device that takes them (named by the server like Sessions), This device on this one, Remove on a row | Web Push; Chrome "Push notifications"; Security "This session" |
 | Allowed, Blocked | the browser's notification permission (Notifications) | Chrome site settings "Allowed", "Blocked" |

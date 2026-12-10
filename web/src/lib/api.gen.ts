@@ -175,12 +175,12 @@ export type ConversationPatch = {
   notes_off?: string[] | null
 }
 
-/** One line of the chat in the conversation it plays from: a message of the user's or the agent's text, cut to watch.TALK_CHARS characters. */
+/** One line of the chat in the conversation it plays from: a message of the user's, the agent's text or a line of its quick voice (talker.py, never in the transcript), cut to watch.TALK_CHARS characters. */
 export type CouchLine = {
   id: string
-  by: "user" | "agent"
+  by: "user" | "agent" | "quick"
   text: string
-  /** when it landed in the conversation */
+  /** when it landed in the conversation, or its quick voice said it */
   at: string
   /** the intercom message it came as: the send's intercom_id for a message of the user's */
   intercom_id: number | null

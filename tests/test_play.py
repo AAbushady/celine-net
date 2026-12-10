@@ -14,6 +14,7 @@ from celine import attachments, keys
 from celine.boot import load
 from celine.conversations import store as conversations, tree, view
 from celine.core.services import Services
+from celine.couch import quick
 from celine.intercom import Intercom
 from celine.intercom.skill import IntercomSkill
 from celine.settings import services as services_mod
@@ -610,5 +611,76 @@ async def test_intercom_self_sent_rom_still_requires_approval_card(store, cfg):
     assert denied.is_error and denied.content == f"{cfg.user} denied it; nothing was done."
     assert len(asked) == 1 and asked[0]["kind"] == "rom"
     assert h.uploads == []
+
+
+async def test_the_next_game_result_lists_what_its_quick_voice_said_once(store, cfg):
+    """A line of its quick voice (couch/talker.py) opens the next game result as its quick
+    voice's words, in time order with what the user wrote, once; a line from before the turn
+    is no news. Only the user's own words ask for an answer."""
+    cfg.user = "Sam"
+    cid = await conversations.create(store, "Game night")
+    p = _play(cfg, FakeGameHelper())
+
+    def start(c):
+        m = tree.append(c, store, cid, None, "user", "Play a round!", "user")
+        c.execute("UPDATE messages SET created_at='2026-10-01T20:00:00.000+00:00' WHERE id=?",
+                  (m["id"],))
+        tid = tree.queue_turn(c, store, cid, m["id"])[0]
+        c.execute("UPDATE turns SET created_at='2026-10-01T20:00:01.000+00:00' WHERE id=?", (tid,))
+        quick.add(c, cid, "An old line.", "2026-10-01T19:00:00.000+00:00", "message")
+        quick.add(c, cid, "Ha, that was close.", "2026-10-01T20:00:30.000+00:00", "round")
+        return tid, m["id"]
+    turn, root = await store.write(start)
+    ctx = ToolContext(conversation_id=cid, turn_id=turn, tool_call_id="call1", store=store,
+                      config=cfg, emit=None, max_output_tokens=8000)
+    first = await p.act(ctx, "sess01", "move:e")
+    assert first.content.startswith('Your quick voice said to Sam: "Ha, that was close."\n\n')
+    assert "An old line." not in first.content and "Answer Sam" not in first.content
+
+    def land(c):
+        m = tree.append(c, store, cid, root, "user", "Did you see that?", "user")
+        c.execute("UPDATE messages SET created_at='2026-10-01T20:01:00.000+00:00' WHERE id=?",
+                  (m["id"],))
+        quick.add(c, cid, "I did, wow.", "2026-10-01T20:01:02.000+00:00", "message")
+    await store.write(land)
+    heard = await p.act(ctx, "sess01", "move:e")
+    assert heard.content.startswith(
+        'Sam wrote while you played: "Did you see that?"\n'
+        'Your quick voice said to Sam: "I did, wow."\n'
+        "Answer Sam in a short line of text with your next move (they read it beside your "
+        "moves), then keep playing.\n\n")
+
+    def shown(c):       # the game step that showed them
+        a = tree.append(c, store, cid, root, "assistant", "", "model")
+        c.execute("INSERT INTO tool_calls(id, message_id, name, arguments, state, started_at) "
+                  "VALUES('seen2', ?, 'play__act', '{}', 'ok', '2026-10-01T20:01:30.000+00:00')",
+                  (a["id"],))
+    await store.write(shown)
+    again = await p.act(ctx, "sess01", "move:e")
+    assert "quick voice" not in again.content and "wrote while you played" not in again.content
+
+    # a line that answered a message still waiting for the turn waits with it
+    sent = await Intercom(store).send("user", f"agent:{cid}", "Left or right?")
+    assert sent is not None and sent["message_id"] is None
+    await store.write(lambda c: quick.add(c, cid, "Left, always left.",
+                                          "2026-10-01T20:02:05.000+00:00", "message",
+                                          intercom_ids=[sent["intercom_id"]]))
+    held = await p.act(ctx, "sess01", "move:e")
+    assert "quick voice" not in held.content
+
+    def landed(c):
+        c.execute("UPDATE intercom_deliveries SET state='delivered' WHERE intercom_id=?",
+                  (sent["intercom_id"],))
+        m = tree.append(c, store, cid, root, "user", "Left or right?", "user")
+        c.execute("UPDATE messages SET created_at='2026-10-01T20:02:10.000+00:00' WHERE id=?",
+                  (m["id"],))
+    await store.write(landed)
+    answered = await p.act(ctx, "sess01", "move:e")
+    assert answered.content.startswith(
+        'Sam wrote while you played: "Left or right?"\n'
+        'Your quick voice said to Sam: "Left, always left."\nAnswer Sam ')
+    told = await store.read(lambda c: [r[0] for r in c.execute(
+        "SELECT told_at FROM quick_lines WHERE conversation_id=?", (cid,))])
+    assert len(told) == 4 and all(told)
 
 

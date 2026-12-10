@@ -51,6 +51,8 @@ APP: dict[str, tuple[str, str]] = {
     "kb.image": ("Photo descriptions", "Describes a photo, so Search finds it by what it "
                                        "shows."),
     "vision": ("Questions about an image", "Answers one question about one image."),
+    "couch.talker": ("Quick voice", "Answers {{username}} in a few words on the couch "
+                                    "while {{name}} plays a game."),
     "missions.steps": ("How a mission goes", "The steps every mission follows."),
     "schedules.final": ("A run's final answer", "Tells a routine run that its last answer "
                                                 "is its result."),
