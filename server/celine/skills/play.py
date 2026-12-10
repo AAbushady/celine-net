@@ -19,6 +19,7 @@ import httpx
 from .. import approvals as approvals_mod, attachments, vision
 from ..comfyui import life
 from ..settings import services as services_mod
+from ..turns.compact import one_line
 from . import ToolContext, ToolResult, described, guide, tool
 
 SERVICE = "play"
@@ -29,6 +30,11 @@ UPLOAD_READ = 120.0         # seconds for streaming a ROM attachment to the help
 WAIT_MAX = 150              # longest wait the helper takes (seconds)
 WAIT_READ_PAD = 20.0        # HTTP read headroom above timeout_s on wait
 ROM_MAX = 64 << 20          # largest ROM upload accepted (64 MiB)
+# what the user wrote while the agent played opens the next game result (Play._heard)
+GAME_STEPS = ("play__start", "play__look", "play__act", "play__wait")
+HEARD_CHARS = 600
+ANSWER = ("Answer {user} in a short line of text with your next move (they read it beside "
+          "your moves), then keep playing.")
 ROM_SYSTEMS: dict[str, str] = {
     ".gb": "GB",
     ".gbc": "GBC",
@@ -223,6 +229,37 @@ class Play:
                 async for chunk in r.aiter_bytes():
                     yield chunk
 
+    async def _heard(self, ctx: ToolContext) -> str:
+        """What the user wrote into this conversation during this turn since its last game
+        step, as lines that open the next game result, and that it answers in words. Mid-game
+        a message lands as a plain line between steps and reads like an order: it was acted
+        on and never answered. The message that started the turn is not repeated. "" for
+        none."""
+        if ctx.store is None or not ctx.conversation_id or not ctx.turn_id:
+            return ""
+
+        def fn(c) -> list[str]:
+            turn = c.execute("SELECT root_message_id, created_at FROM turns WHERE id=?",
+                             (ctx.turn_id,)).fetchone()
+            if turn is None:
+                return []
+            last = c.execute(
+                "SELECT max(tc.started_at) FROM tool_calls tc JOIN messages m ON m.id = "
+                "tc.message_id WHERE m.conversation_id=? AND tc.id <> ? AND tc.name IN "
+                f"({','.join('?' * len(GAME_STEPS))})",
+                (ctx.conversation_id, ctx.tool_call_id or "", *GAME_STEPS)).fetchone()[0]
+            since = max(x for x in (turn[1], last) if x)
+            return [r[0] for r in c.execute(
+                "SELECT content FROM messages WHERE conversation_id=? AND role='user' AND "
+                "author='user' AND created_at > ? AND id IS NOT ? AND trim(content) <> '' "
+                "ORDER BY created_at", (ctx.conversation_id, since, turn[0]))]
+        said = await ctx.store.read(fn)
+        if not said:
+            return ""
+        user = self.cfg.user
+        lines = [f'{user} wrote while you played: "{one_line(s, HEARD_CHARS)}"' for s in said]
+        return "\n".join([*lines, ANSWER.format(user=user)]) + "\n\n"
+
     async def _with_frame(
         self,
         ctx: ToolContext,
@@ -232,6 +269,7 @@ class Play:
         *,
         display: dict[str, Any] | None = None,
     ) -> ToolResult:
+        text = await self._heard(ctx) + text
         if not got.get("has_frame") or not sid or ctx.store is None:
             return ToolResult(content=text, display=display)
         turn = got.get("turn", 0)
@@ -496,7 +534,7 @@ class Play:
             return ToolResult(content=str(e), is_error=True)
         if not got.get("changed"):
             note = str(got.get("note") or "No state change before timeout.").strip()
-            return ToolResult(content=note)
+            return ToolResult(content=await self._heard(ctx) + note)
         return await self._with_frame(ctx, sid, got, _format_digest(got))
 
     @tool(read_only=True)

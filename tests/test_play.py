@@ -294,7 +294,42 @@ async def test_games_start_state_act_veto_log_wait_and_stop(store, cfg):
     assert h.posted[-1] == {"reason": "finished run"}
 
 
-async def test_bad_inputs_and_helper_errors_come_through_cleanly(store, cfg):
+async def test_what_the_user_writes_while_it_plays_opens_the_next_game_result(store, cfg):
+    """A message that lands mid-game opens the next game result with the ask to answer in
+    words; the message that started the turn is not repeated, nor one already shown."""
+    cfg.user = "Sam"
+    cid = await conversations.create(store, "Game night")
+    p = _play(cfg, FakeGameHelper())
+
+    def start(c):
+        m = tree.append(c, store, cid, None, "user", "Play a round!", "user")
+        c.execute("UPDATE messages SET created_at='2026-10-01T20:00:00.000+00:00' WHERE id=?",
+                  (m["id"],))
+        tid = tree.queue_turn(c, store, cid, m["id"])[0]
+        c.execute("UPDATE turns SET created_at='2026-10-01T20:00:01.000+00:00' WHERE id=?", (tid,))
+        return tid, m["id"]
+    turn, root = await store.write(start)
+    ctx = ToolContext(conversation_id=cid, turn_id=turn, tool_call_id="call1", store=store,
+                      config=cfg, emit=None, max_output_tokens=8000)
+    first = await p.act(ctx, "sess01", "move:e")
+    assert "wrote while you played" not in first.content, "the turn's own message"
+
+    def land(c, text: str, at: str, call: str | None = None):
+        m = tree.append(c, store, cid, root, "user", text, "user")
+        c.execute("UPDATE messages SET created_at=? WHERE id=?", (f"2026-10-01T{at}.000+00:00", m["id"]))
+        if call:        # the game step that already showed it
+            a = tree.append(c, store, cid, m["id"], "assistant", "", "model")
+            c.execute("INSERT INTO tool_calls(id, message_id, name, arguments, state, started_at) "
+                      "VALUES(?,?,?,?,?,?)", (call, a["id"], "play__act", "{}", "ok",
+                                               f"2026-10-01T{at[:-2]}59.000+00:00"))
+    await store.write(lambda c: land(c, "you got this", "20:01:00"))
+    heard = await p.act(ctx, "sess01", "move:e")
+    assert heard.content.startswith(
+        'Sam wrote while you played: "you got this"\nAnswer Sam in a short line of text with '
+        "your next move (they read it beside your moves), then keep playing.\n\n")
+    await store.write(lambda c: land(c, "shown already", "20:02:00", call="seen1"))
+    again = await p.act(ctx, "sess01", "move:e")
+    assert "wrote while you played" not in again.content
     p = _play(cfg, FakeGameHelper())
     ctx = _ctx(store, cfg)
 
