@@ -89,3 +89,29 @@ def test_a_thinking_word_goes_out_as_a_level_the_model_takes(tmp_path, monkeypat
                     "max": "xhigh", "xhigh": "xhigh"}
     assert fit("low", ["medium", "high"]) == "medium", "none below: the weakest"
     assert fit("max", []) == "high" and fit("medium", []) == "medium"
+
+
+def test_with_thinking_off_a_model_sends_its_own_sampling_for_that(tmp_path, monkeypatch):
+    """A model with params_off: a request with thinking off sends that sampling in place of
+    the sampling in params, the rest of params stays; any other request sends params as
+    saved. A presence penalty out of range is refused where it was typed."""
+    import copy
+    from celine.backends.llm import LLM
+    from celine.settings.files import Invalid
+    from celine.settings.registry import validate_model
+    from settings_fixtures import PROVIDERS
+    providers = copy.deepcopy(PROVIDERS)
+    providers["main"]["models"]["big"]["params_off"] = {"temperature": 0.3, "top_p": 0.8,
+                                                        "presence_penalty": 1.5}
+    scratch(tmp_path, monkeypatch, providers=providers)
+    llm = LLM(boot.load(), build=Net)
+    assert llm.make("main/big", "off").cfg.params == {
+        "temperature": 0.3, "top_p": 0.8, "presence_penalty": 1.5, "max_tokens": 4096,
+        "reasoning_effort": "none"}
+    assert llm.make("main/big", "low").cfg.params == {
+        "temperature": 0.7, "max_tokens": 4096, "reasoning_effort": "low"}
+    assert llm.make("main/big").cfg.params == {"temperature": 0.7, "max_tokens": 4096}
+    with pytest.raises(Invalid) as e:
+        validate_model("openai", "m", {"params_off": {"presence_penalty": 3}}, "models.m",
+                       "http://127.0.0.1:1/v1")
+    assert e.value.field == "models.m.params_off.presence_penalty"

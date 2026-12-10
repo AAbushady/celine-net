@@ -30,6 +30,8 @@ export type ModelConfig = {
   /** parallel slots: requests at once on this model; empty: one */
   slots?: number
   params?: Record<string, unknown>
+  /** the sampling a request with thinking off sends in place of params' (settings/thinking.py) */
+  params_off?: Record<string, unknown>
   llama?: Record<string, unknown>
   reasoning_effort?: string
   thinking_levels?: string[]

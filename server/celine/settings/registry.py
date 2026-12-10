@@ -212,8 +212,11 @@ OPTIONS: dict[str, dict[str, tuple]] = {
 # `cloud`: the Cloud switch (settings/agent_models.py provider_cloud); left out, the address
 # says, so a changed address changes it
 _PROVIDER_KEYS = {"kind", "label", "base_url", "cloud", "options", "models"}
-_MODEL_KEYS = {"label", "caps", "context", "slots", "params", "llama", "reasoning_effort",
-               "thinking_levels", "zdr", "provider", "vision_twin", "max_tokens", "cache_ttl"}
+# `params_off`: the sampling that takes the place of params' in a request with thinking off
+# (settings/thinking.py apply), for a model whose makers give one set for each mode
+_MODEL_KEYS = {"label", "caps", "context", "slots", "params", "params_off", "llama",
+               "reasoning_effort", "thinking_levels", "zdr", "provider", "vision_twin",
+               "max_tokens", "cache_ttl"}
 # an Anthropic model's `max_tokens` (the API needs one) when unset; its most is what the
 # provider states (settings/kinds.py server_output)
 MAX_TOKENS = 8192
@@ -378,9 +381,10 @@ def validate_provider(pid: str, p: Any, path: str = "") -> dict[str, Any]:
 
 
 def _sampling(path: str, params: dict) -> None:
-    """The sampling a model's `params` send with every request to it (Settings, Models:
-    Temperature, Top P, Top K), checked. A field left out is the server's default; a
-    request field this does not know passes as it is."""
+    """The sampling a model's `params` send with every request to it, and `params_off` with
+    one whose thinking is off (Settings, Models: Temperature, Top P, Top K, Presence
+    penalty), checked. A field left out is the server's default; a request field this does
+    not know passes as it is."""
     def number(key: str) -> float | None:
         v = params.get(key)
         if v is None:
@@ -397,6 +401,9 @@ def _sampling(path: str, params: dict) -> None:
     k = number("top_k")
     if k is not None and (isinstance(k, float) or k < 1):
         raise Invalid(f"{path}.top_k", "Top K is a whole number, 1 at least.")
+    pp = number("presence_penalty")
+    if pp is not None and not -2 <= pp <= 2:
+        raise Invalid(f"{path}.presence_penalty", "Presence penalty is a number from -2 to 2.")
 
 
 def validate_model(kind: str, name: str, m: Any, path: str,
@@ -434,7 +441,7 @@ def validate_model(kind: str, name: str, m: Any, path: str,
     for k in ("context", "slots"):
         if m.get(k) not in (None, 0):
             out[k] = _typed(f"{path}.{k}", m[k], "int", None)
-    for k in ("params", "llama"):
+    for k in ("params", "params_off", "llama"):
         v = m.get(k)
         if v in (None, {}):
             continue
@@ -443,8 +450,8 @@ def validate_model(kind: str, name: str, m: Any, path: str,
         if k == "llama" and kind not in kinds_mod.LLAMA:
             raise Invalid(f"{path}.{k}", "llama options only apply to llama-swap, tabbyAPI "
                                          "and llama-server.")
-        if k == "params":
-            _sampling(f"{path}.params", v)
+        if k != "llama":
+            _sampling(f"{path}.{k}", v)
         out[k] = v
     eff = m.get("reasoning_effort")
     if eff not in (None, ""):
@@ -657,6 +664,8 @@ def backend_config(s: Settings, ref: str) -> BackendConfig | None:
     if opts.get("timeout"):
         raw["timeout"] = float(opts["timeout"])
     params = dict(copy.deepcopy(m.get("params") or {}))
+    if m.get("params_off"):
+        raw["params_off"] = copy.deepcopy(m["params_off"])
     if kind in kinds_mod.LLAMA and m.get("llama"):
         raw["llama"] = copy.deepcopy(m["llama"])
     if m.get("vision_twin"):

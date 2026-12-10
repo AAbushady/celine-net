@@ -18,6 +18,10 @@ through `LLM.bind(thinking=...)`.
 | openai                   | `reasoning_effort: "none"`                  | `reasoning_effort: w` |
 | anthropic                | `output_config.effort`: the lowest word the model lists, no `thinking` (newer Claude models cannot stop thinking, so off thinks least and a short call is not cut off) | `thinking: {type: "adaptive", display: "summarized"}`, `output_config.effort: w`, `max_tokens` at least ROOM[w] + 1024 |
 
+A model whose makers give one sampling set for thinking and another without it keeps the
+second as `params_off` in Settings: a request with thinking off sends it in place of the
+sampling in `params` (SAMPLING), every other request field of `params` stays.
+
 Checked against llama.cpp tools/server/server-common.cpp (reasoning_effort "none"
 disables thinking, any other value goes to the template as `reasoning_effort`).
 Anthropic: current Claude models refuse `budget_tokens` and take the effort word
@@ -46,6 +50,10 @@ DEFAULT_LEVELS: dict[str, list[str]] = {
 }
 # Anthropic: the tokens of max_tokens left for thinking at each effort
 ROOM = {"low": 2048, "medium": 8192, "high": 16384, "xhigh": 32768, "max": 65536}
+
+# the request fields that are sampling: `params_off` takes their place with thinking off
+SAMPLING = ("temperature", "top_p", "top_k", "min_p", "presence_penalty", "frequency_penalty",
+            "repetition_penalty")
 
 # the words a mode or the panel picks (no word: the model's own default); each is sent as
 # a level the model takes (fit)
@@ -94,6 +102,11 @@ def apply(bc, value: str | None, offered: list[str] = ()):
     raw: dict[str, Any] = dict(copy.deepcopy(bc.raw))
     for k in ("reasoning_effort", "reasoning", "think"):
         params.pop(k, None)
+    off = raw.get("params_off")
+    if value == OFF and off:
+        for k in SAMPLING:
+            params.pop(k, None)
+        params.update(copy.deepcopy(off))
     effort = "none" if value == OFF else value
     if kind in LLAMA:
         llama = dict(raw.get("llama") or {})

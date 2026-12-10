@@ -303,10 +303,13 @@ function ProviderPage({ p, providers, kinds, cloudHelp, onChanged, onSaved }: {
    llama-swap and llama-server thinking (chat_template_kwargs.enable_thinking), Ollama the
    reasoning effort (params.reasoning_effort; "none" is no thinking). A conversation's own
    thinking choice replaces these for its requests (settings/thinking.py). Its sampling
-   (params.temperature, top_p, top_k) goes with every request too; an empty field leaves
-   that one to the server's default. */
+   (params.temperature, top_p, top_k, presence_penalty) goes with every request too, and
+   with thinking off its Thinking off sampling (params_off) takes that one's place; an empty
+   field leaves that one to the server's default. */
 const LLAMA = new Set(['llama-swap', 'tabby', 'llama-server'])
 const SLOTS = 1, MAX_TOKENS = 8192
+const THINKING_OFF_HELP = 'What a request with thinking off sends in place of the sampling above: summaries, titles, '
+  + 'and a chat set to Off. An empty field leaves that one to its server.'
 
 type Llama = { chat_template_kwargs?: Record<string, unknown>; [k: string]: unknown }
 
@@ -331,6 +334,13 @@ function withParams(cfg: ModelConfig, key: string, value: unknown): ModelConfig 
   return Object.keys(params).length ? { ...rest, params } : rest
 }
 
+/** the model's sampling with thinking off (params_off): the fields given, else none */
+function withOff(cfg: ModelConfig, off: Record<string, number | undefined>): ModelConfig {
+  const set = Object.fromEntries(Object.entries(off).filter(([, v]) => v !== undefined))
+  const { params_off: _old, ...rest } = cfg
+  return Object.keys(set).length ? { ...rest, params_off: set } : rest
+}
+
 const whole = (t: string) => !t.trim() || /^[1-9]\d*$/.test(t.trim())
 /** a sampling field: empty (the server's default) or a number in its range; `above`: the low end itself is out */
 const within = (t: string, lo: number, hi: number, above = false) => {
@@ -342,8 +352,14 @@ const asText = (v: unknown) => (typeof v === 'number' ? String(v) : '')
 
 type ModelDraft = {
   label: string; context: string; slots: string; maxTokens: string; slug: string; caps: Cap[]; thinking: string; effort: string
-  temperature: string; topP: string; topK: string
+  temperature: string; topP: string; topK: string; presence: string
+  /** the sampling with thinking off (params_off) */
+  offTemperature: string; offTopP: string; offTopK: string; offPresence: string
 }
+
+/** a draft's sampling fields as request fields: empty ones left out */
+const SAMPLING = [['temperature', 'temperature'], ['top_p', 'topP'], ['top_k', 'topK'], ['presence_penalty', 'presence']] as const
+const OFF_SAMPLING = [['temperature', 'offTemperature'], ['top_p', 'offTopP'], ['top_k', 'offTopK'], ['presence_penalty', 'offPresence']] as const
 
 /** a switch or a choice saves at once, a name or a number when you leave its field (a
     number only while it is whole); Close keeps what was saved */
@@ -360,10 +376,14 @@ function ModelDialog({ p, m, onClose, onChanged }: { p: ProviderView; m: Provide
     thinking: kw === true ? 'on' : kw === false ? 'off' : '',
     effort: typeof stored.params?.reasoning_effort === 'string' ? stored.params.reasoning_effort : '',
     temperature: asText(stored.params?.temperature), topP: asText(stored.params?.top_p), topK: asText(stored.params?.top_k),
+    presence: asText(stored.params?.presence_penalty),
+    offTemperature: asText(stored.params_off?.temperature), offTopP: asText(stored.params_off?.top_p),
+    offTopK: asText(stored.params_off?.top_k), offPresence: asText(stored.params_off?.presence_penalty),
   }))
   const invalid = (t: string) => !whole(t)
-  const wholes = (x: ModelDraft) => ![x.context, x.slots, x.maxTokens, x.topK].some(invalid)
-  const ranged = (x: ModelDraft) => within(x.temperature, 0, 2) && within(x.topP, 0, 1, true)
+  const wholes = (x: ModelDraft) => ![x.context, x.slots, x.maxTokens, x.topK, x.offTopK].some(invalid)
+  const ranged = (x: ModelDraft) => within(x.temperature, 0, 2) && within(x.topP, 0, 1, true) && within(x.presence, -2, 2)
+    && within(x.offTemperature, 0, 2) && within(x.offTopP, 0, 1, true) && within(x.offPresence, -2, 2)
   const ok = wholes(d)
   const auto = useAutosave<ModelConfig>(async c => { await settingsApi.putModel(p.id, m.name, c.model!); onChanged() })
   const build = (x: ModelDraft): ModelConfig => {
@@ -381,9 +401,8 @@ function ModelDialog({ p, m, onClose, onChanged }: { p: ProviderView; m: Provide
       })
     } else if (params) next = withParams(next, 'reasoning_effort', x.effort || undefined)
     if (params) {
-      for (const [key, t] of [['temperature', x.temperature], ['top_p', x.topP], ['top_k', x.topK]] as const) {
-        next = withParams(next, key, t.trim() ? Number(t) : undefined)
-      }
+      for (const [key, field] of SAMPLING) next = withParams(next, key, x[field].trim() ? Number(x[field]) : undefined)
+      next = withOff(next, Object.fromEntries(OFF_SAMPLING.map(([key, field]) => [key, x[field].trim() ? Number(x[field]) : undefined])))
     }
     return Object.fromEntries(Object.entries(next).filter(([, v]) => v !== undefined)) as ModelConfig
   }
@@ -392,7 +411,8 @@ function ModelDialog({ p, m, onClose, onChanged }: { p: ProviderView; m: Provide
     setD(x)
     if (wholes(x) && ranged(x)) auto.set('model', build(x), when)
   }
-  const text = (k: 'label' | 'context' | 'slots' | 'maxTokens' | 'slug' | 'temperature' | 'topP' | 'topK') => ({
+  const text = (k: 'label' | 'context' | 'slots' | 'maxTokens' | 'slug' | 'temperature' | 'topP' | 'topK' | 'presence'
+                  | 'offTemperature' | 'offTopP' | 'offTopK' | 'offPresence') => ({
     value: d[k], disabled: !online, onChange: (v: string) => change({ [k]: v }, 'blur'), onBlur: auto.flush,
   })
   const words = m.thinking_offered ?? []
@@ -426,6 +446,12 @@ function ModelDialog({ p, m, onClose, onChanged }: { p: ProviderView; m: Provide
           <NumberField label="Temperature" min={0} max={2} step={0.05} placeholder="Default" {...text('temperature')} invalid={!within(d.temperature, 0, 2)} />
           <NumberField label="Top P" min={0} max={1} step={0.05} placeholder="Default" {...text('topP')} invalid={!within(d.topP, 0, 1, true)} />
           <NumberField label="Top K" min={1} placeholder="Default" {...text('topK')} invalid={invalid(d.topK)} />
+          <NumberField label="Presence penalty" min={-2} max={2} step={0.1} placeholder="Default" {...text('presence')} invalid={!within(d.presence, -2, 2)} />
+          <SubHead help={THINKING_OFF_HELP}>Thinking off</SubHead>
+          <NumberField label="Temperature" min={0} max={2} step={0.05} placeholder="Default" {...text('offTemperature')} invalid={!within(d.offTemperature, 0, 2)} />
+          <NumberField label="Top P" min={0} max={1} step={0.05} placeholder="Default" {...text('offTopP')} invalid={!within(d.offTopP, 0, 1, true)} />
+          <NumberField label="Top K" min={1} placeholder="Default" {...text('offTopK')} invalid={invalid(d.offTopK)} />
+          <NumberField label="Presence penalty" min={-2} max={2} step={0.1} placeholder="Default" {...text('offPresence')} invalid={!within(d.offPresence, -2, 2)} />
         </>}
         {params && (llama && !m.thinking_offered?.length ? (
           <Field label="Thinking" group>
@@ -438,7 +464,7 @@ function ModelDialog({ p, m, onClose, onChanged }: { p: ProviderView; m: Provide
           </Field>
         ))}
         {!ok ? <InlineError compact message="Enter a whole number." />
-          : !ranged(d) ? <InlineError compact message="Temperature is 0 to 2. Top P is above 0, 1 at most." />
+          : !ranged(d) ? <InlineError compact message="Temperature is 0 to 2. Top P is above 0, 1 at most. Presence penalty is -2 to 2." />
             : auto.error && <InlineError compact message={auto.error} onRetry={auto.flush} />}
       </form>
     </Dialog>
