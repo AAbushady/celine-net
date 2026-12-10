@@ -222,25 +222,45 @@ def _archived(row, lock: bool) -> str:
     return ", archived" if lock and row["archived_at"] else ""
 
 
-async def _to_box(cfg, text: str, day: dt.date, kind: str | None, n: int) -> str:
-    """A day's whole listing, the text of a list_day result's body, into its box at
-    ~/past-conversations/<day>[-<kind>].txt. One there with other bytes is kept beside it
-    as <day>[-<kind>]@<when it was written, UTC>.txt, the newest LISTINGS_KEPT of them, so
-    work built on an earlier listing can still be checked against its bytes (bug 164).
+def _in_box(name: str, what: str, subject: str, kept: str = "") -> str:
+    """The line a result ends with once its text is in its box at
+    ~/past-conversations/<name>.txt, with `kept` the copy of the file it replaced."""
+    kept = f"; the {what} it replaced is kept at ~/{kept}" if kept else ""
+    return f"\n[{subject} is in your box at ~/{LISTINGS}/{name}.txt{kept}]"
+
+
+def _box_room(cfg, name: str, what: str, subject: str) -> int:
+    """Tokens a result keeps for the line _to_box adds, at its longest (the copy it
+    replaced named too); 0 with no shellbox."""
+    from .. import shellbox
+    from ..backends import tokens
+    if not shellbox.url(cfg):
+        return 0
+    copy = f"{LISTINGS}/{name}@20260101T000000Z-99.txt"
+    return tokens.estimate(_in_box(name, what, subject, copy), "tool") + 1
+
+
+async def _to_box(cfg, text: str, name: str, what: str, subject: str,
+                  origin: str = "") -> str:
+    """A result's body into its box at ~/past-conversations/<name>.txt, for a command to
+    count or search its bytes: a day's whole listing, a read's slice, a raw call. One there
+    with other bytes is kept beside it as <name>@<when it was written, UTC>.txt, the newest
+    LISTINGS_KEPT of them, so work built on an earlier one can still be checked against its
+    bytes (bug 164); the same bytes leave it as it is. `what` names the text in the line
+    ("listing"), `subject` is the line's words before "is in your box"; `origin` tags the
+    file with where an outside call's text came from, for the guard (box_files.put).
     -> the line the result ends with; "" with no shellbox."""
     from .. import box_files, shellbox
     if not shellbox.url(cfg):
         return ""
-    rel = f"{LISTINGS}/{day}{f'-{kind}' if kind else ''}.txt"
     try:
-        put = await box_files.put(cfg, text.encode(), rel, keep=LISTINGS_KEPT)
+        put = await box_files.put(cfg, text.encode(), f"{LISTINGS}/{name}.txt",
+                                  origin=origin, keep=LISTINGS_KEPT)
     except httpx.HTTPError:
-        return "\n[the listing did not reach your box: the shellbox is not reachable]"
+        return f"\n[the {what} did not reach your box: the shellbox is not reachable]"
     except RuntimeError as e:
-        return f"\n[the listing did not reach your box: {e}]"
-    kept = f"; the listing it replaced is kept at ~/{put['kept']}" if put.get("kept") else ""
-    return (f"\n[the whole listing, {n} conversation{'s' if n != 1 else ''}, is in your box "
-            f"at ~/{rel}{kept}]")
+        return f"\n[the {what} did not reach your box: {e}]"
+    return _in_box(name, what, subject, put.get("kept") or "")
 
 
 class PastConversations:
@@ -368,9 +388,11 @@ class PastConversations:
             self._day(c, lo, hi, here, kind), self._mine(c, lo, hi, here, kind),
             conversations.lock_archived(c)))
         of = f" {kind}" if kind else ""
+        box = f"{day}{f'-{kind}' if kind else ''}"
         if not rows and mine is None:
             text = f"No{of} conversation of yours has messages on {day}."
-            return ToolResult(content=text + await _to_box(self.cfg, text, day, kind, 0))
+            return ToolResult(content=text + await _to_box(
+                self.cfg, text, box, "listing", "the whole listing, 0 conversations,"))
         out = [f"{day}: {len(rows)} conversation{'s' if len(rows) != 1 else ''}" if rows
                else f"{day}: no other{of} conversation of yours has messages then"]
         for r in rows:
@@ -384,7 +406,8 @@ class PastConversations:
             out.append(f"- this conversation, left out of the list: {mine['turns']} turns, "
                        f"{_calls(mine['calls'])}")
         text = "\n".join(out)
-        saved = await _to_box(self.cfg, text, day, kind, len(rows))
+        saved = await _to_box(self.cfg, text, box, "listing", f"the whole listing, {len(rows)} "
+                              f"conversation{'s' if len(rows) != 1 else ''},")
         from ..backends import tokens
         # counted as the result backstop counts a tool result (turns/tools.py _capped), so
         # the backstop never cuts rows out of its middle; the line naming the box's copy
