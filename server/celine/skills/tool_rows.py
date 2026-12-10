@@ -327,6 +327,7 @@ PAST_CONVERSATIONS: dict[str, Sentence] = {
         if _str(d.get("title")) else "Read an earlier chat",
     "list_day": lambda a, d, r: f"Listed the chats of {_str(a.get('date')) or 'a day'}",
     "list": lambda a, d, r: "Listed the newest chats",
+    "who_said": lambda a, d, r: f"Looked up who wrote {quote(_str(a.get('words')) or '')}",
 }
 
 

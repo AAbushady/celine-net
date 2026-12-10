@@ -2,8 +2,9 @@
 name: past_conversations
 description: Your own earlier conversations with {{username}} in this app, your sub-agents'
   and your background runs' included. Load it when they ask what you and they talked about
-  before, to review a day of your work, or to check whether something you remember was
-  ever sent to you (past_conversations__find_sent). "We" in a question about their WhatsApp, Discord
+  before, to review a day of your work, to check whether something you remember was
+  ever sent to you (past_conversations__find_sent), or who wrote some words first
+  (past_conversations__who_said). "We" in a question about their WhatsApp, Discord
   or other chats means the Messages archive, not this.
 ---
 Your past conversations with {{username}} in this app. Their own WhatsApp and Discord
@@ -50,9 +51,14 @@ your background runs are here too.
   block the app put under one, a tool's result, the summary, your instructions) and when,
   or that nothing sent to you holds it and where you first wrote it yourself. Without
   `conversation` it looks at this one.
+- `past_conversations__who_said(words)`: who first wrote some words in this app, in any
+  conversation or on the intercom ({{username}}, you, a sub-agent, a tool's result), with
+  the conversation's id and the message number to read it, and whether {{username}}
+  ever wrote words like them.
 
 Search hits and list lines name who wrote each: "from {{username}}", or "from {{name}}
-(yours)" for your own.
+(yours)" for your own. Before you say who said something you are not sure of, look it
+up with `past_conversations__who_said`.
 
 When you remember something {{username}} said or did and cannot find it in the messages,
 call `past_conversations__find_sent` with a few of its exact words before you act on it or

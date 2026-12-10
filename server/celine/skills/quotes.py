@@ -48,7 +48,7 @@ class Misquote:
     intercom_id: int | None
 
 
-def _norm(s: str) -> str:
+def norm(s: str) -> str:
     s = unicodedata.normalize("NFKC", s).casefold().replace("’", "'")
     return " ".join(re.sub(r"[^\w\s]", " ", s).split())
 
@@ -98,11 +98,11 @@ def claims(text: str, user: str, *, you: bool, they: bool, own: str = "she"
         cue = before.search(pre) or after.match(post)
         if not cue:
             continue
-        n = _norm(m[1])
+        n = norm(m[1])
         if len(n) >= MIN_CHARS and len(n.split()) >= MIN_WORDS:
             out.append((m[1].strip(" ,.;:"), not pronoun.match(cue[0].lstrip(" ,.!?"))))
     for m in unquoted.finditer(text) if unquoted else ():
-        n = _norm(m[1])
+        n = norm(m[1])
         if len(n) >= CLAUSE_CHARS and len(n.split()) >= CLAUSE_WORDS:
             out.append((m[1].strip(), True))
     return out
@@ -119,19 +119,22 @@ def _who(c: sqlite3.Connection, addr: str | None) -> str:
     return "other"
 
 
-def _first(c: sqlite3.Connection, n: str, skip_messages: set[str],
-           skip_intercom: set[int], before: str) -> dict | None:
+def written_first(c: sqlite3.Connection, n: str, skip_messages: set[str],
+                  skip_intercom: set[int], before: str) -> dict | None:
     """The first place before `before` that the words `n` (normalized) appear, as {who,
-    at, conversation_id, message_id, intercom_id}; who is user, agent, tool or other."""
+    at, conversation_id, message_id, intercom_id}; who is user, agent, tool or other. An
+    intercom message that landed in a conversation is its message there, at the time it
+    was sent."""
     key = max(n.split(), key=len)
     found: list[dict] = []
+    landed: dict[int, dict] = {}
     for r in c.execute(
             "SELECT m.id, m.conversation_id, m.role, m.author, m.intercom_id, m.created_at, "
             "m.content, c.agent_of FROM messages m JOIN conversations c ON c.id = "
             "m.conversation_id WHERE m.content LIKE ? AND m.created_at < ?",
             (f"%{key}%", before)):
         if r["id"] in skip_messages or r["intercom_id"] in skip_intercom \
-                or n not in _norm(r["content"] or ""):
+                or n not in norm(r["content"] or ""):
             continue
         if r["role"] == "tool":
             who = "tool"
@@ -145,33 +148,50 @@ def _first(c: sqlite3.Connection, n: str, skip_messages: set[str],
             who = _who(c, iv[0] if iv else None)
         found.append({"who": who, "at": r["created_at"], "conversation_id":
                       r["conversation_id"], "message_id": r["id"], "intercom_id": None})
+        if r["intercom_id"] is not None:
+            landed.setdefault(r["intercom_id"], found[-1])
     for r in c.execute("SELECT id, from_addr, created_at, text FROM intercom WHERE text LIKE ? "
                        "AND created_at < ?", (f"%{key}%", before)):
-        if r["id"] in skip_intercom or n not in _norm(r["text"] or ""):
+        if r["id"] in skip_intercom or n not in norm(r["text"] or ""):
+            continue
+        if (there := landed.get(r["id"])) is not None:
+            there["at"] = min(there["at"], r["created_at"])
             continue
         found.append({"who": _who(c, r["from_addr"]), "at": r["created_at"],
                       "conversation_id": None, "message_id": None, "intercom_id": r["id"]})
     return min(found, key=lambda f: f["at"]) if found else None
 
 
-def _users(c: sqlite3.Connection, key: str, before: str) -> list[str]:
+def _users(c: sqlite3.Connection, key: str, before: str) -> list[sqlite3.Row]:
     """What the user wrote before `before` that holds `key` loosely: their messages and
-    intercom messages with a word of the quotation's in them."""
+    intercom messages with a word of the quotation's in them, each with where it is."""
     like = f"%{key}%"
-    return [r[0] or "" for r in c.execute(
-        "SELECT content FROM messages WHERE role='user' AND author='user' AND content LIKE ? "
-        "AND created_at < ? UNION ALL SELECT text FROM intercom WHERE from_addr='user' AND "
-        "text LIKE ? AND created_at < ?", (like, before, like, before))]
+    return c.execute(
+        "SELECT content AS text, created_at AS at, conversation_id, id AS message_id, "
+        "NULL AS intercom_id, intercom_id AS landed FROM messages WHERE role='user' AND "
+        "author='user' AND content LIKE ? AND created_at < ? UNION ALL SELECT text, "
+        "created_at, NULL, NULL, id, NULL FROM intercom WHERE from_addr='user' AND text "
+        "LIKE ? AND created_at < ?", (like, before, like, before)).fetchall()
 
 
-def _the_users(c: sqlite3.Connection, n: str, before: str) -> bool:
-    """The user wrote words like `n` before `before`: a cleaned-up typo is still theirs."""
+def users_like(c: sqlite3.Connection, n: str, before: str) -> dict | None:
+    """Where the user wrote words like `n` before `before` (a cleaned-up typo is still
+    theirs), as written_first's {at, conversation_id, message_id, intercom_id}: the first
+    such place among those that hold the first of the quotation's three longest words
+    that finds any, an intercom message that landed in a conversation as its message
+    there. None when they wrote nothing like it."""
     from rapidfuzz import fuzz
     words = sorted(set(n.split()), key=len, reverse=True)[:3]
     for key in words:
-        if any(fuzz.partial_ratio(n, _norm(t)) >= LIKE_USER for t in _users(c, key, before)):
-            return True
-    return False
+        rows = _users(c, key, before)
+        landed = {r["landed"] for r in rows if r["landed"] is not None}
+        like = [r for r in rows if r["intercom_id"] not in landed
+                and fuzz.partial_ratio(n, norm(r["text"] or "")) >= LIKE_USER]
+        if like:
+            r = min(like, key=lambda r: r["at"])
+            return {"at": r["at"], "conversation_id": r["conversation_id"],
+                    "message_id": r["message_id"], "intercom_id": r["intercom_id"]}
+    return None
 
 
 def misquotes(c: sqlite3.Connection, text: str, user: str, *, you: bool, they: bool,
@@ -186,12 +206,12 @@ def misquotes(c: sqlite3.Connection, text: str, user: str, *, you: bool, they: b
     out: list[Misquote] = []
     seen: set[str] = set()
     for words, to_user in claims(text, user, you=you, they=they, own=own):
-        n = _norm(words)
+        n = norm(words)
         if n in seen:
             continue
         seen.add(n)
-        first = _first(c, n, set(skip_messages), set(skip_intercom), before)
-        if first is None or first["who"] != "agent" or _the_users(c, n, before):
+        first = written_first(c, n, set(skip_messages), set(skip_intercom), before)
+        if first is None or first["who"] != "agent" or users_like(c, n, before):
             continue
         out.append(Misquote(words, to_user, first["at"], first["conversation_id"],
                             first["message_id"], first["intercom_id"]))
@@ -200,18 +220,30 @@ def misquotes(c: sqlite3.Connection, text: str, user: str, *, you: bool, they: b
     return out
 
 
-def where(c: sqlite3.Connection, m: Misquote, tz) -> str:
-    """Where it wrote the words first, as past_conversations__read finds it."""
-    at = when(m.at, tz)
-    if m.conversation_id is None:
-        return f"your intercom message #{m.intercom_id} ({at})"
+def place(c: sqlite3.Connection, at: str, conversation_id: str | None,
+          message_id: str | None, intercom_id: int | None, tz) -> str:
+    """Where words stand, as past_conversations__read finds them: '"Recipes" (conversation
+    1a2b3c4d, #3, Thu 1 Oct 21:27)' (a tool's result by the number of the message that
+    made its call), or 'intercom message #412 (Thu 1 Oct 21:27)'."""
+    when_ = when(at, tz)
+    if conversation_id is None:
+        return f"intercom message #{intercom_id} ({when_})"
     from .conversations import _items
     title = (c.execute("SELECT title FROM conversations WHERE id=?",
-                       (m.conversation_id,)).fetchone() or [None])[0] or "Untitled"
-    n = next((i["n"] for i in _items(c, m.conversation_id)
-              if i["message"]["id"] == m.message_id), None)
+                       (conversation_id,)).fetchone() or [None])[0] or "Untitled"
+    called = c.execute("SELECT message_id FROM tool_calls WHERE result_message_id=?",
+                       (message_id,)).fetchone()
+    mid = called[0] if called else message_id
+    n = next((i["n"] for i in _items(c, conversation_id) if i["message"]["id"] == mid), None)
     num = f", #{n}" if n else ""
-    return f'"{title}" (conversation {m.conversation_id[:8]}{num}, {at})'
+    return f'"{title}" (conversation {conversation_id[:8]}{num}, {when_})'
+
+
+def where(c: sqlite3.Connection, m: Misquote, tz) -> str:
+    """Where it wrote the words first, as past_conversations__read finds it."""
+    if m.conversation_id is None:
+        return f"your {place(c, m.at, None, None, m.intercom_id, tz)}"
+    return place(c, m.at, m.conversation_id, m.message_id, None, tz)
 
 
 def line(c: sqlite3.Connection, m: Misquote, user: str, tz, here: str) -> str:

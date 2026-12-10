@@ -1,10 +1,10 @@
 """The agent's own past conversations in this app: search them, list the newest or a day of
 them (of one kind or all), read one (by id, run:<id>, a mission's or a trigger's name),
-read one tool call raw. A whole day fits its context this way: the day is an index
-first (one entry per conversation), a read is a slice of one conversation with each
-tool call one line, and a raw call is read only when it matters. A read gives each
-message as a block with its writer named where it starts (`block`), so a long message
-that quotes the other side still says whose it is."""
+read one tool call raw, look up who wrote some words first. A whole day fits its context
+this way: the day is an index first (one entry per conversation), a read is a slice of
+one conversation with each tool call one line, and a raw call is read only when it
+matters. A read gives each message as a block with its writer named where it starts
+(`block`), so a long message that quotes the other side still says whose it is."""
 from __future__ import annotations
 
 import json
@@ -692,6 +692,91 @@ class PastConversations:
         return ToolResult(content="\n".join(lines), display={
             "conversation": cid, "sent": first is not None and not mine,
             "own": own is not None})
+
+    @tool()
+    async def who_said(
+        self,
+        ctx: ToolContext,
+        words: Annotated[str, "The words as they were written, a few or a line. Capitals "
+                              "and punctuation do not matter."],
+    ) -> ToolResult:
+        """Look up who first wrote some words in this app, in any conversation or on the
+        intercom: {{username}}, you, a sub-agent or someone else, or the tool's result
+        that showed them to you. Before you say who said something you are not sure of,
+        look it up.
+        Example: past_conversations__who_said(words="try the next one whenever")
+        Returns: who wrote them first and where (a conversation's title, its id, the
+        message number past_conversations__read takes, the time), and whether
+        {{username}} ever wrote words like them."""
+        text = " ".join(str(words or "").split())
+        n = quotes.norm(text)
+        if len(n) < quotes.MIN_CHARS or len(n.split()) < quotes.MIN_WORDS:
+            return ToolResult(content=f"That is too short to tell apart. Give at least "
+                                      f"{quotes.MIN_WORDS} words and {quotes.MIN_CHARS} "
+                                      f"characters, in their exact words.", is_error=True)
+        user, tz, here = self.cfg.user, zone(self.cfg), ctx.conversation_id
+        before = iso(dt.datetime.now(dt.timezone.utc))
+
+        def fn(c: sqlite3.Connection):
+            # what this turn wrote: the call itself and the reply that asks
+            asking = {r[0] for r in c.execute(
+                "SELECT id FROM messages WHERE turn_id = ? AND role <> 'user'",
+                (ctx.turn_id,))}
+            first = quotes.written_first(c, n, asking, set(), before)
+            like = quotes.users_like(c, n, before)
+
+            def at(f: dict) -> str:
+                return quotes.place(c, f["at"], f["conversation_id"], f["message_id"],
+                                    f["intercom_id"], tz)
+            if like is not None and (first is None or like["at"] < first["at"]):
+                like_at = f"earlier, in {at(like)}" if first else f"in {at(like)}"
+            else:
+                like_at = f"later, in {at(like)}" if like else None
+            if first is None:
+                return None, None, like_at
+            if first["who"] == "tool":
+                k = c.execute("SELECT id, name FROM tool_calls WHERE result_message_id = ?",
+                              (first["message_id"],)).fetchone()
+                return "tool", (f"First shown to you by a tool: the result of call {k['id']} "
+                                f"({_named(k['name'])}) in {at(first)}." if k else
+                                f"First shown to you by a tool's result in {at(first)}."), like_at
+            name, yours = self._writer(c, first, here)
+            return first["who"], (f"First written by {name}{' (yours)' if yours else ''} in "
+                                  f"{at(first)}."), like_at
+        who, said, like_at = await ctx.store.read(fn)
+        quoted = f'"{text}"' if len(text) <= 80 else f'"{text[:77]}..."'
+        if said is None:
+            lines = [f"No message or intercom message in this app holds {quoted}.",
+                     f"{user} wrote words like them {like_at}." if like_at else
+                     f"Nor did {user} write anything like them. The match needs the exact "
+                     f"words: try a shorter piece if the wording may be off."]
+        elif who == "user":
+            lines = [said]
+        else:
+            lines = [said, f"{user} wrote words like them {like_at}." if like_at else
+                     f"{user} never wrote these words."]
+        return ToolResult(content="\n".join(lines), display={"words": text, "who": who})
+
+    def _writer(self, c: sqlite3.Connection, first: dict, here: str) -> tuple[str, bool]:
+        """Who wrote the words quotes.written_first found (not a tool), by name, and
+        whether the reader in `here` did: a sub-agent's words are its own, not the
+        agent's."""
+        from ..intercom.store import name_of
+        subs = sub_agents(c, [here])
+        if first["who"] == "user":
+            return self.cfg.user, False
+        if first["who"] == "agent":
+            return self.cfg.substitute("{{name}}"), here not in subs
+        if first["message_id"]:            # a sub-agent's reply, or what the intercom brought
+            r = c.execute("SELECT m.role, m.conversation_id, i.from_addr FROM messages m "
+                          "LEFT JOIN intercom i ON i.id = m.intercom_id WHERE m.id = ?",
+                          (first["message_id"],)).fetchone()
+            addr = f"agent:{r['conversation_id']}" if r["role"] == "assistant" else r["from_addr"]
+        else:
+            addr = (c.execute("SELECT from_addr FROM intercom WHERE id = ?",
+                              (first["intercom_id"],)).fetchone() or [None])[0]
+        addr = addr or ""
+        return name_of(c, addr) or addr or "someone else", addr == f"agent:{here}"
 
     async def _number(self, ctx: ToolContext, cid: str, mid: str) -> str:
         """Where the message `mid` is to read: its number on the conversation's path, or that
