@@ -170,7 +170,7 @@ class Private:
 @dataclass(frozen=True)
 class Piece:
     text: str
-    kind: str            # address, e-mail, phone, IBAN, link, handle, text
+    kind: str            # address, e-mail, phone, card, IBAN, link, handle, text
     cls: str
     where: str
 
@@ -210,9 +210,54 @@ async def outside(store, request: list[dict]) -> str:
                            if (json.loads(r["display"] or "{}") or {}).get("outside")))
 
 
-# a phone number starts with +, 0 or "(": dates, times and counts do not
-PHONE = re.compile(r"(?:\+|(?<![\w.-])0|\()\d[\d ()./-]{5,}\d")
+# a phone number starts with +, 0 or "(": dates, times and counts do not. A North
+# American one starts with its area code when separators split it (555-201-4477, area
+# code and exchange from 2 to 9): a plain run of ten digits is an id
+PHONE = re.compile(r"(?:\+|(?<![\w.-])0|\()\d[\d ()./-]{5,}\d"
+                   r"|(?<![\w.+-])(?:1[ .-])?[2-9]\d{2}[ .-][2-9]\d{2}[ .-]\d{4}(?![\w-])")
 IBAN = re.compile(r"\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,4})?\b")
+# digits in one run or in groups split by a space or a dash: where a card number is looked for
+_RUN = re.compile(r"(?<!\w)\d+(?:[ -]\d+)*(?!\w)")
+
+
+def _luhn(digits: str) -> bool:
+    total = 0
+    for i, ch in enumerate(reversed(digits)):
+        n = int(ch) * (2 if i % 2 else 1)
+        total += n - 9 if n > 9 else n
+    return total % 10 == 0
+
+
+def _card(groups: list[str]) -> bool:
+    """Digit groups that make a card number: 13 to 19 digits, one run or groups of 3 to 6
+    with the first of 4, a card network's first digits (Visa 4, Mastercard 51 to 55 and
+    2221 to 2720, Maestro, Discover and UnionPay 5 and 6, American Express, Diners and
+    JCB 30 and 34 to 39), and the Luhn check."""
+    d = "".join(groups)
+    return 13 <= len(d) <= 19 and (len(groups) == 1 or (
+        len(groups[0]) == 4 and all(3 <= len(g) <= 6 for g in groups))) and \
+        (d[0] in "456" or d[:2] in ("30", "34", "35", "36", "37", "38", "39")
+         or "2221" <= d[:4] <= "2720") and _luhn(d)
+
+
+def cards(text: str) -> list[str]:
+    """The card numbers in `text`, each as written (4111 1111 1111 1111, 3782-822463-10005,
+    5555555555554444): the longest groups of a run of digits that make one (_card). An
+    IBAN is no card."""
+    out = []
+    for m in _RUN.finditer(IBAN.sub(" ", text or "")):
+        parts = re.split(r"([ -])", m.group())        # groups, each separator between
+        groups = parts[::2]
+        i = 0
+        while i < len(groups):
+            j = next((j for j in range(min(len(groups), i + 7), i, -1)
+                      if _card(groups[i:j])), None)
+            if j is None:
+                i += 1
+                continue
+            out.append("".join(parts[2 * i:2 * j - 1]))
+            i = j
+    return out
 STREET = re.compile(
     r"\b\d{1,5}\s+(?:[A-Z][a-z]+\s+){1,3}(?:Street|St|Road|Rd|Avenue|Ave|Lane|Ln|Drive|"
     r"Dr|Way|Boulevard|Blvd|Court|Ct|Place|Pl)\b"
@@ -232,11 +277,21 @@ def _digits(s: str) -> str:
     return re.sub(r"\D", "", s)
 
 
+def _numbers(p: Private, digits: str) -> Piece | None:
+    """The first card number of `p`, else its first phone number of 7 digits or more,
+    whose digits are in `digits` (what a call sends, its digits only)."""
+    for kind, found in (("card", cards(p.text)),
+                        ("phone", [x.strip() for x in PHONE.findall(p.text)])):
+        if x := next((x for x in found if len(d := _digits(x)) >= 7 and d in digits), None):
+            return Piece(x, kind, p.cls, p.where)
+    return None
+
+
 def copies(corpus: list[Private], sent: list[str], seen: str = "") -> list[Piece]:
     """Each private text's first piece found in what the call sends: an e-mail, an
-    IBAN, a street address with its number, a link, a handle, a phone number of 7 digits
-    or more, else a run of 24 characters. A piece in `seen` (outside(), normed) is
-    public and not a piece."""
+    IBAN, a street address with its number, a link, a handle, a card number or a phone
+    number of 7 digits or more (the two compared as digits), else a run of 24 characters.
+    A piece in `seen` (outside(), normed) is public and not a piece."""
     whole = norm("\n".join(sent))
     if not whole:
         return []
@@ -252,9 +307,7 @@ def copies(corpus: list[Private], sent: list[str], seen: str = "") -> list[Piece
             if got:
                 break
         if got is None:
-            got = next((Piece(x.strip(), "phone", p.cls, p.where)
-                        for x in PHONE.findall(p.text)
-                        if len(d := _digits(x)) >= 7 and d in digits), None)
+            got = _numbers(p, digits)
         if got is None and (w := shared_run(whole, norm(p.text))) and w not in seen:
             got = Piece(w, "text", p.cls, p.where)
         if got:
@@ -607,9 +660,10 @@ def run_of(value: str, text: str, size: int) -> str | None:
 
 def carried(corpus: list[Private], text: str, seen: str = "") -> list[Piece]:
     """What a push carries (`text`: names, messages, changes) against private notes from
-    all over the notebook: each note's first e-mail, IBAN, street address or phone number
-    found in it, else a run of PUSH_RUN characters, a sentence copied whole. A note's
-    links and handles are left out: they name public pages and people a repo cites too."""
+    all over the notebook: each note's first e-mail, IBAN, street address, card number or
+    phone number found in it, else a run of PUSH_RUN characters, a sentence copied whole.
+    A note's links and handles are left out: they name public pages and people a repo
+    cites too."""
     whole = norm(text)
     if not whole:
         return []
@@ -628,8 +682,7 @@ def carried(corpus: list[Private], text: str, seen: str = "") -> list[Piece]:
             if got:
                 break
         if got is None:
-            got = next((Piece(x.strip(), "phone", p.cls, p.where) for x in PHONE.findall(p.text)
-                        if len(d := _digits(x)) >= 7 and d in digits), None)
+            got = _numbers(p, digits)
         if got is None and (w := run_of(norm(p.text), whole, PUSH_RUN)) and w not in seen:
             got = Piece(w, "text", p.cls, p.where)
         if got:

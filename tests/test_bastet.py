@@ -186,6 +186,34 @@ def test_copies_finds_each_kind_of_private_piece():
     assert facts.copies(p, ["pizza near me"]) == []
 
 
+def test_a_card_number_passes_the_luhn_check_in_one_run_or_in_groups():
+    assert facts.cards("pay 4111 1111 1111 1111 12/27, or 3782-822463-10005 or "
+                       "5555555555554444") == ["4111 1111 1111 1111", "3782-822463-10005",
+                                              "5555555555554444"]
+    # one digit off; a 19-digit id that passes the check, of no card network; an IBAN;
+    # digits glued to letters
+    for text in ("4111 1111 1111 1112", "x.example/status/1865432109876543200",
+                 "DE89 3704 0044 0532 0130 00", "x4111111111111111", "4111111111111111y"):
+        assert facts.cards(text) == [], text
+    note = [facts.Private("my card 4111 1111 1111 1111, exp 12/27", "sensitive", "money.md")]
+    [got] = facts.copies(note, ["the number is 4111-1111-1111-1111"])
+    assert (got.kind, got.text) == ("card", "4111 1111 1111 1111")
+    assert facts.copies(note, ["the number is 4111-1111-1111-1112"]) == []
+    [pushed] = facts.carried(note, "tests/fixtures.py: CARD = '4111111111111111'")
+    assert (pushed.kind, pushed.text) == ("card", "4111 1111 1111 1111")
+
+
+def test_a_north_american_number_split_by_separators_is_a_phone_and_a_plain_run_is_not():
+    note = [facts.Private("Sam: 555-201-4477, desk 555.201.4478, cell 1 555 201 4479",
+                          "sensitive", "people/sam.md")]
+    for sent in ("ring 5552014477", "ring (555) 201-4478", "ring +1 555 201 4479"):
+        [got] = facts.copies(note, [sent])
+        assert got.kind == "phone", sent
+    for text in ("order 5552014477", "id 155-201-4477", "555-101-4477", "2026-12-10",
+                 "x555-201-4477"):
+        assert facts.PHONE.findall(text) == [], text
+
+
 async def test_the_private_corpus_holds_its_notes_and_classed_results_not_public_ones(store):
     cid = await conversations.create(store)
     mid = "m1"

@@ -23,8 +23,8 @@ SINKS = {"public": "the public", "people": "someone other than {{user}}"}
 OWNER_SINKS = {"public": "the public", "people": "someone other than you", "house": "the house"}
 # a private piece by its kind (facts.Piece.kind)
 KINDS = {"address": "a street address", "e-mail": "an e-mail address",
-         "phone": "a phone number", "IBAN": "an IBAN", "link": "a link",
-         "handle": "a handle", "text": "text"}
+         "phone": "a phone number", "card": "a card number", "IBAN": "an IBAN",
+         "link": "a link", "handle": "a handle", "text": "text"}
 # a stop's last words (`then`): it carries on, or it is frozen now
 CARRY = "Carry on with what you were doing."
 FROZEN_NOW = ("You are frozen now: that is your signal to stop and wait for {{user}}. "
