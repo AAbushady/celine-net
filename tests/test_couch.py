@@ -1,7 +1,8 @@
 """The couch against a fake game helper: the banner's state follows /health and shows only
 the agent's own games, the pages hear a change once, the conversation is the newest act or
-start that names the session, and the routes proxy the watch view, the frame and the replay
-(the status never asks the watch view, which marks the user as watching)."""
+start that names the session, the routes proxy the watch view, the frame and the replay
+(the status never asks the watch view, which marks the user as watching), and the watch
+view brings the recent chat of that conversation."""
 from __future__ import annotations
 
 import json
@@ -210,7 +211,7 @@ async def test_the_routes_proxy_the_watch_its_frame_and_its_replay(store, cfg, h
             "playing": True, "game": "retro", "role": "GBA:demo-quest.gba", "step": 7, "since_s": 4.5,
             "action": "press:a", "reason": "open the door", "wake": None, "events": ["hit the slime"],
             "signals": "hp 12 | foe 4", "ram": "x 10 | y 20", "has_frame": True, "digest": None,
-            "clip_step": None, "conversation_id": cid}
+            "clip_step": None, "conversation_id": cid, "talk": []}
         assert helper.seen[-1] == "/watch/now.json"
 
         assert (await c.get("/api/couch/replay")).status_code == 404
@@ -234,3 +235,67 @@ async def test_the_routes_proxy_the_watch_its_frame_and_its_replay(store, cfg, h
         helper.down = True
         assert (await c.get("/api/couch/status")).json()["playing"] is False
         assert (await c.get("/api/couch")).json()["playing"] is False
+
+
+async def _said(store, cid: str, *rows: tuple) -> dict[str, int]:
+    """Messages of `cid` (role, author, content, reasoning, created_at, sent); `sent`: it
+    came as the user's intercom message, which is made for it. -> those intercom ids, by
+    content."""
+    def fn(c):
+        ids = {}
+        for role, author, content, reasoning, at, sent in rows:
+            iid = None
+            if sent:
+                iid = ids[content] = c.execute(
+                    "INSERT INTO intercom(created_at, from_addr, to_addr, kind, text) "
+                    "VALUES(?, 'user', ?, 'message', ?) RETURNING id",
+                    (at, f"agent:{cid}", content)).fetchone()[0]
+            c.execute("INSERT INTO messages(id, conversation_id, role, author, content, reasoning, "
+                      "intercom_id, created_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?)",
+                      (new_id(), cid, role, author, content, reasoning, iid, at))
+        return ids
+    return await store.write(fn)
+
+
+async def test_the_couch_shows_both_sides_of_its_chat(store, cfg, helper, clock, monkeypatch):
+    monkeypatch.setattr(watch, "_now", lambda: clock.at)
+    cid = await conversations.create(store, "a quiet evening")
+    other = await conversations.create(store, "another chat")
+    # its play__act: a step without words
+    await _calls(store, (cid, "play__act", clock.iso(-1500), json.dumps({"session_id": OURS}), None))
+    moves = [("user", "user", f"Move {n}?", None, clock.iso(-1400 + 100 * n), False) if n % 2 else
+             ("assistant", "model", f"Move {n} it is.", None, clock.iso(-1400 + 100 * n), False)
+             for n in range(10)]
+    long = "Take the long way round the lake. " * 25
+    ids = await _said(
+        store, cid,
+        ("user", "user", "Which way to the tower?", None, clock.iso(-1801), False),
+        *moves,
+        ("assistant", "model", "", "The slime is slow, so I go round it.", clock.iso(-120), False),
+        ("tool", "model", "WATCHING: you are watched. HP 12.", None, clock.iso(-119), False),
+        ("user", "intercom", "A note from the guard.", None, clock.iso(-110), False),
+        ("assistant", "model", "  \n ", None, clock.iso(-100), False),
+        ("user", "user", long, None, clock.iso(-90), False),
+        ("assistant", "model", "Upstairs,\nthen the bridge.", "First the key.", clock.iso(-60), False),
+        ("user", "user", "Mind the bats!", None, clock.iso(-5), True))
+    await _said(store, other, ("user", "user", "Not on the couch.", None, clock.iso(-1), False))
+    helper.plays(OURS)
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=_app(store, cfg)),
+                                 base_url="http://test") as c:
+        talk = (await c.get("/api/couch")).json()["talk"]
+    # of the 13 lines of the last half hour the newest 12, oldest first: no step without
+    # words, no reasoning, no tool result, nobody else's message
+    assert [(t["by"], t["text"]) for t in talk] == [
+        *(("user", f"Move {n}?") if n % 2 else ("agent", f"Move {n} it is.") for n in range(1, 10)),
+        ("user", " ".join(long.split())[:watch.TALK_CHARS - 1].rstrip() + "…"),
+        ("agent", "Upstairs, then the bridge."),
+        ("user", "Mind the bats!")]
+    assert len(talk) == watch.TALK_LINES
+    assert talk[-1]["at"] == clock.iso(-5) and talk[-1]["intercom_id"] == ids["Mind the bats!"]
+    assert talk[0]["intercom_id"] is None and len({t["id"] for t in talk}) == len(talk)
+
+    # it walks its index back from the newest message, with no sort of its own
+    plan = " ".join(r[3] for r in await store.read(lambda c: c.execute(
+        f"EXPLAIN QUERY PLAN {watch.TALK_SQL}", (cid, clock.iso(), watch.TALK_LINES)).fetchall()))
+    assert "messages_conv" in plan and "TEMP B-TREE" not in plan

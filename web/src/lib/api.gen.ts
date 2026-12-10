@@ -175,6 +175,17 @@ export type ConversationPatch = {
   notes_off?: string[] | null
 }
 
+/** One line of the chat in the conversation it plays from: a message of the user's or the agent's text, cut to watch.TALK_CHARS characters. */
+export type CouchLine = {
+  id: string
+  by: "user" | "agent"
+  text: string
+  /** when it landed in the conversation */
+  at: string
+  /** the intercom message it came as: the send's intercom_id for a message of the user's */
+  intercom_id: number | null
+}
+
 /** The agent's game as the couch shows it; `playing` false and the rest empty while it plays none of its own. */
 export type CouchNow = {
   playing: boolean
@@ -204,6 +215,8 @@ export type CouchNow = {
   clip_step: number | null
   /** the conversation it plays from */
   conversation_id: string | null
+  /** the chat there, oldest first: the last TALK_LINES of the last TALK_WINDOW (watch.py) */
+  talk: CouchLine[]
 }
 
 /** The agent's last move, every second frame of it. */

@@ -2,6 +2,8 @@
 frame and the replay of its last move (watch.py). Only a game of the agent's own is shown."""
 from __future__ import annotations
 
+from typing import Literal
+
 from fastapi import APIRouter
 from fastapi.responses import Response
 from pydantic import Field
@@ -22,6 +24,17 @@ class CouchState(Answer):
     conversation_id: str | None = Field(description="the conversation it plays from")
 
 
+class CouchLine(Answer):
+    """One line of the chat in the conversation it plays from: a message of the user's or
+    the agent's text, cut to watch.TALK_CHARS characters."""
+    id: str
+    by: Literal["user", "agent"]
+    text: str
+    at: str = Field(description="when it landed in the conversation")
+    intercom_id: int | None = Field(description="the intercom message it came as: the send's "
+                                                "intercom_id for a message of the user's")
+
+
 class CouchNow(Answer):
     """The agent's game as the couch shows it; `playing` false and the rest empty while it
     plays none of its own."""
@@ -40,12 +53,14 @@ class CouchNow(Answer):
     digest: str | None = Field(description="the game as text, for a game with no picture")
     clip_step: int | None = Field(description="the move whose replay is kept")
     conversation_id: str | None = Field(description="the conversation it plays from")
+    talk: list[CouchLine] = Field(description="the chat there, oldest first: the last "
+                                              "TALK_LINES of the last TALK_WINDOW (watch.py)")
 
 
 NOT_PLAYING_NOW = CouchNow(
     playing=False, game=None, role=None, step=None, since_s=None, action=None, reason=None,
     wake=None, events=[], signals=None, ram=None, has_frame=False, digest=None, clip_step=None,
-    conversation_id=None)
+    conversation_id=None, talk=[])
 
 
 class CouchReplay(Answer):

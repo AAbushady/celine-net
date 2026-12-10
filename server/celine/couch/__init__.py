@@ -6,4 +6,5 @@ writes to it while it plays.
 - api.py: GET /api/couch/status, /api/couch, /api/couch/frame, /api/couch/replay.
 
 What the user writes from the couch goes to the conversation the agent plays from, through
-POST /api/conversations/{cid}/messages: a turn that runs reads it at its next step."""
+POST /api/conversations/{cid}/messages: a turn that runs reads it at its next step. The
+couch shows that conversation's recent chat, both sides (watch.talk)."""

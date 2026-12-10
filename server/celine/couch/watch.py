@@ -6,20 +6,24 @@ is never shown. Asked every EVERY seconds while Playing is on, it is the banner'
 watching for a while, and the agent's game turns then open with a line saying so: it is
 asked only for a page that has the couch open (GET /api/couch), never from a loop here.
 The frame and the replay mark nothing. A helper that is off, does not answer or answers
-with an error is "not playing", quietly."""
+with an error is "not playing", quietly. Beside the game the couch shows the chat of the
+conversation it plays from (`talk`)."""
 from __future__ import annotations
 
 import logging
 import sqlite3
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import anyio
 import httpx
 
 from ..core.event_types import COUCH_STATE
+from ..core.ids import iso
 from ..core.store import Store
 from ..settings import features, services as services_mod
 from ..skills import play
+from ..turns.compact import one_line
 
 log = logging.getLogger(__name__)
 
@@ -27,6 +31,9 @@ EVERY = 3.0             # seconds between two looks at /health for the banner
 HEALTH_READ = 2.5       # seconds; /health answers at once
 WATCH_READ = 10.0       # seconds for the watch view and the frame
 REPLAY_READ = 30.0      # seconds for a replay: up to 300 JPEG frames
+TALK_LINES = 12         # the most lines of its chat the couch shows
+TALK_WINDOW = timedelta(minutes=30)     # how far back they go
+TALK_CHARS = 600        # each line cut to this many characters
 
 NOT_PLAYING: dict[str, Any] = {"playing": False, "game": None, "conversation_id": None}
 
@@ -51,6 +58,34 @@ def played_from(c: sqlite3.Connection, sid: str) -> str | None:
         if row is not None:
             found.append((row[0] or "", row[1]))
     return max(found)[1] if found else None
+
+
+# the newest lines first: messages_conv walked back from the newest message, no sort
+TALK_SQL = ("SELECT id, role, content, created_at, intercom_id FROM messages "
+            "WHERE conversation_id = ? AND created_at >= ? "
+            "AND trim(content, char(32, 9, 10, 13)) <> '' "
+            "AND (role = 'assistant' OR (role = 'user' AND author = 'user')) "
+            "ORDER BY created_at DESC LIMIT ?")
+
+
+def talk(c: sqlite3.Connection, cid: str, at: datetime) -> list[dict[str, Any]]:
+    """The chat of conversation `cid` at time `at`, oldest first: the user's own messages
+    and the agent's text (its steps without words and its reasoning stay out), from the
+    last TALK_WINDOW, at most TALK_LINES, each cut to TALK_CHARS. One query (TALK_SQL)."""
+    rows = c.execute(TALK_SQL, (cid, iso(at - TALK_WINDOW), TALK_LINES)).fetchall()
+    return [{"id": r["id"], "by": "user" if r["role"] == "user" else "agent",
+             "text": one_line(r["content"], TALK_CHARS), "at": r["created_at"],
+             "intercom_id": r["intercom_id"]} for r in reversed(rows)]
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _played(c: sqlite3.Connection, sid: str) -> tuple[str | None, list[dict[str, Any]]]:
+    """The conversation it plays session `sid` from, and its chat."""
+    cid = played_from(c, sid)
+    return cid, talk(c, cid, _now()) if cid is not None else []
 
 
 async def _get(cfg: Any, path: str, read: float) -> httpx.Response | None:
@@ -109,12 +144,13 @@ async def state(cfg: Any, store: Store) -> dict[str, Any]:
 
 async def now(cfg: Any, store: Store) -> dict[str, Any] | None:
     """The agent's game as the couch shows it (the helper's /watch/now.json, which marks
-    the user as watching), with the conversation it plays from; None while it plays none
-    of its own."""
+    the user as watching), with the conversation it plays from and its chat; None while it
+    plays none of its own."""
     w = await _answer(cfg, "/watch/now.json", WATCH_READ)
     sid = _text(w.get("sid")) if w is not None else None
     if w is None or w.get("playing") is not True or w.get("yours") is not True or sid is None:
         return None
+    cid, said = await store.read(lambda c: _played(c, sid))
     events = w.get("events")
     return {
         "playing": True,
@@ -131,7 +167,8 @@ async def now(cfg: Any, store: Store) -> dict[str, Any] | None:
         "has_frame": w.get("has_frame") is True,
         "digest": _text(w.get("digest")),
         "clip_step": _int(w.get("clip_step")),
-        "conversation_id": await store.read(lambda c: played_from(c, sid)),
+        "conversation_id": cid,
+        "talk": said,
     }
 
 
