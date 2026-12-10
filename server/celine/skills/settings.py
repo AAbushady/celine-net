@@ -29,6 +29,12 @@ from ..settings.registry import ROLES
 from . import ToolContext, ToolResult, described, guide, tool
 
 NOBODY = "Nothing was changed: nobody is here to approve it."
+# Bastet's own settings: the guard mode (General), its feature switch (Features), and the
+# models that decide for it (the Decision model and First look roles). A hard rule, not a
+# setting: it protects the guard itself, which an approval card alone would leave one
+# click from off.
+GUARD_KEYS = {"general": {"guard"}, "features": {"guard"}, "roles": {"guard", "decisions"}}
+GUARD_ONLY = "Not changed: only {{username}} changes Bastet's settings, in Settings."
 SHOWN = 120         # characters of one value in the request
 SECRET_READ = 64 * 1024     # bytes of a secret's file read at most
 PROVIDER = {"kind": "Type", "label": "Name", "base_url": "Address", "cloud": "Cloud",
@@ -464,6 +470,8 @@ class Settings:
         if not isinstance(changes, dict) or not changes:
             return ToolResult(content="changes names the fields to change: {key: value}.",
                               is_error=True)
+        if set(changes) & GUARD_KEYS.get(t.id, set()):
+            return ToolResult(content=self.cfg.substitute(GUARD_ONLY), is_error=True)
         by_key = {f["key"]: f for f in t.fields}
         unknown = [k for k in changes if k not in by_key]
         if unknown:

@@ -134,6 +134,20 @@ async def test_an_invalid_proposal_fails_at_once_and_asks_nothing(app):
     assert not app.approvals.waiting and not await _approval_events(app)
 
 
+async def test_bastets_own_settings_are_refused_at_once_and_ask_nothing(app):
+    """The guard mode, the Guard feature and the models that decide for Bastet are the
+    user's alone: a proposal that names one is refused whole, before any check or card."""
+    sk = _skill(app)
+    ctx = await _ctx(app)
+    for target, changes in (("general", {"guard": "watch"}), ("features", {"guard": False}),
+                            ("roles", {"guard": []}), ("roles", {"decisions": []}),
+                            ("general", {"guard": "on", "turn_wall_clock_seconds": 3600})):
+        got = await sk.propose(ctx, target=target, changes=changes, why="x")
+        assert got.is_error and got.content == \
+            "Not changed: only sam changes Bastet's settings, in Settings.", target
+    assert not app.approvals.waiting and not await _approval_events(app)
+
+
 async def _approval_events(app):
     return await app.store.read(lambda c: [(r[0], json.loads(r[1])) for r in c.execute(
         "SELECT type, data FROM events WHERE type LIKE 'approval.%' ORDER BY seq")])
