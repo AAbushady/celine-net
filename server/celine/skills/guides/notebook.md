@@ -95,6 +95,8 @@ first blank line:
   conversation's id and the message's number as past_conversations__read gives them.
   The app checks each one when you save and says when the message holds other words or
   someone else wrote it.
+- To write about who said what, first copy the exact lines with their numbers (or look
+  them up with past_conversations__who_said), then tell it from those.
 - One topic per note, a path that says what is in it. Tidy as you go, whenever you
   see mess, not only on the weekly Tidy notebook routine: merge two notes that say the
   same thing, split a note that holds several topics into one note each, move a note
