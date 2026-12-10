@@ -20,7 +20,7 @@ import { settingsApi, type FeaturesView } from '../../lib/settingsApi'
 import { useAction } from '../../lib/useAction'
 import { useAutosave } from '../../lib/useAutosave'
 import { useResource } from '../../lib/useResource'
-import { Button, EmptyState, Field, InlineError, Input, ListRow, Loaded, LoadingRow, Section, Segmented, StatusLine, Switch } from '../../ui'
+import { Button, EmptyState, Field, InlineError, Input, ListRow, Loaded, LoadingRow, NumberField, Section, Segmented, StatusLine, Switch } from '../../ui'
 import { GeneralFields } from './General'
 import { TextPreview } from './Agent'
 import { FORMS, type SaveRef } from '../WelcomeForms'
@@ -99,8 +99,9 @@ export function Guard() {
   )
 }
 
-/* ── what each rule does, one Segmented per rule (Off is its switch, else its `does`), and the
-   tools and sites that ask you first, each saved when its field is left ── */
+/* ── what each rule does, one Segmented per rule (Off is its switch, else its `does`), the
+   tools and sites that ask you first, each saved when its field is left, and what asks you
+   first whatever they hold: card numbers and keys going out, note deletes after outside text ── */
 function Rules({ rules, set, disabled }: { rules: GuardRules; set: (r: GuardRules) => void; disabled: boolean }) {
   const save = useAction(async (tables: Record<string, Record<string, unknown>>) => set(await guardApi.putRules(tables)))
   const act = (rule: string, v: RuleAct) => void save.run({ [rule]: v === 'off' ? { on: false } : { on: true, does: v } })
@@ -129,6 +130,13 @@ function Rules({ rules, set, disabled }: { rules: GuardRules; set: (r: GuardRule
       </Field>
       <ListField label="Ask you first" help={rules.help.confirm} disabled={disabled} {...list('tools')} />
       <ListField label="Ask you first on these sites" help={rules.help.confirm_sites} disabled={disabled} {...list('sites')} />
+      {/* what asks you first whatever the lists hold (guard.toml [confirm] cards, keys, note_deletes) */}
+      <Switch label="Card numbers going out" help={rules.help.cards} checked={rules.confirm.cards}
+              disabled={disabled || save.busy} onChange={v => void save.run({ confirm: { cards: v } })} />
+      <Switch label="Keys going out" help={rules.help.keys} checked={rules.confirm.keys}
+              disabled={disabled || save.busy} onChange={v => void save.run({ confirm: { keys: v } })} />
+      <CountField label="Note deletes after outside text" help={rules.help.note_deletes} disabled={disabled}
+                  saved={rules.confirm.note_deletes} keep={n => save.run({ confirm: { note_deletes: n } })} />
       <ListField label="Off limits" help={rules.help.off_limits} disabled={disabled} {...places} />
       {save.error && <InlineError compact message={save.error} />}
     </div>
@@ -149,6 +157,29 @@ function ListField({ label, help, disabled, saved, keep }: {
       <Input value={draft ?? saved} disabled={disabled} onChange={e => setDraft(e.target.value)} onBlur={done}
              onKeyDown={e => { if (e.key === 'Enter') done() }} />
     </Field>
+  )
+}
+
+/** a whole number where 0 is off (the field shows Off), saved when the field is left, and only when it changed */
+function CountField({ label, help, disabled, saved, keep }: {
+  label: string; help: string; disabled: boolean; saved: number; keep: (n: number) => Promise<unknown>
+}) {
+  const [draft, setDraft] = useState<string | null>(null)
+  const [wrong, setWrong] = useState(false)
+  const done = () => {
+    if (draft === null) return
+    const n = draft.trim() ? Number(draft) : 0
+    if (!Number.isInteger(n) || n < 0) { setWrong(true); return }
+    setWrong(false)
+    if (n === saved) { setDraft(null); return }
+    void keep(n).then(() => setDraft(null))
+  }
+  return (
+    <div>
+      <NumberField label={label} help={help} value={draft ?? (saved === 0 ? '' : String(saved))} min={0} disabled={disabled}
+                   invalid={wrong} placeholder="Off" onChange={setDraft} onBlur={done} />
+      {wrong && <InlineError compact message="Enter a whole number." />}
+    </div>
   )
 }
 

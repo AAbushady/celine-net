@@ -83,13 +83,15 @@ export type RuleAct = 'off' | 'watch' | 'stop' | 'freeze'
 export type GuardRules = {
   rows: { rule: string; label: string; act: RuleAct }[]
   acts: { value: RuleAct; label: string }[]
-  confirm: { on: boolean; tools: string[]; sites: string[] }
+  /** what asks you first: the tools and sites you list, card numbers and keys going out, and from this many
+      note deletes in a turn after outside text on (0: none) */
+  confirm: { on: boolean; tools: string[]; sites: string[]; cards: boolean; keys: boolean; note_deletes: number }
   /** places the agent never writes to (plain code, Warn too) */
   off_limits: { places: string[] }
   /** how the hijack check asks its model: the one-letter look first, and the verdict's thinking */
   hijack: { quick: boolean; thinking: string }
-  help: Record<'mode' | 'decision' | 'second_look' | 'rules' | 'confirm' | 'confirm_sites' | 'off_limits' | 'passes'
-    | 'quick' | 'thinking', string>
+  help: Record<'mode' | 'decision' | 'second_look' | 'rules' | 'confirm' | 'confirm_sites' | 'cards' | 'keys'
+    | 'note_deletes' | 'off_limits' | 'passes' | 'quick' | 'thinking', string>
 }
 
 const enc = encodeURIComponent
@@ -111,7 +113,7 @@ export const guardApi = {
   endPass: (id: number) => del<{ ended: number }>(`/guard/passes/${enc(String(id))}`),
   rules: () => request<GuardRules>('/guard/rules'),
   /** the rule tables to change: { leak: { on, does } }, { confirm: { tools } }, { confirm: { sites } },
-      { off_limits: { places } } */
+      { confirm: { cards } }, { confirm: { keys } }, { confirm: { note_deletes } }, { off_limits: { places } } */
   putRules: (tables: Record<string, Record<string, unknown>>) => request<GuardRules>('/guard/rules', json('PUT', tables)),
   decision: (id: number) => request<{ decision: GuardDecision }>(`/guard/decisions/${enc(String(id))}`),
   frozen: () => request<{ frozen: Freeze | null }>('/guard/freeze'),
