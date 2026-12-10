@@ -1,7 +1,7 @@
 """Schedules and their runs. A schedule write is
-schedules/edit.py's, the same as its own (schedules/skill.py). The schedule list and a
-saved schedule answer as models here (core/dto.py), and the page's types are written from
-them."""
+schedules/edit.py's, the same as its own (schedules/skill.py). The schedule list, a saved
+schedule and every answer that holds a run are models here (core/dto.py), and the page's
+types are written from them."""
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta
@@ -10,7 +10,7 @@ from typing import Literal
 from fastapi import APIRouter, Request
 from pydantic import Field
 
-from ..core.dto import Answer
+from ..core.dto import Answer, Display, FilterOption
 from ..core.ids import iso
 from ..core.statuses import SCHEDULED, WAITING_FOR_YOU, RunState
 from ..errors import CelineError, NotFound
@@ -114,6 +114,94 @@ class ScheduleList(Answer):
 
 CHOICES = ScheduleChoices(on_fail=[OnFailChoice(value="retry", label="Retry"),
                                    OnFailChoice(value="skip", label="Skip")])
+
+
+class RunRef(Answer):
+    """A run linked to this one: its id and its slot's time of day."""
+    id: str
+    at: str
+
+
+class RunAmend(Answer):
+    """The agent's correction of a run's result (routines__amend), shown above it."""
+    id: int
+    text: str
+    at: str = Field(description="when it was written")
+    conversation_id: str | None = Field(description="the conversation it was written from")
+
+
+class Run(Answer):
+    """One run (runs.view)."""
+    id: str
+    schedule: str
+    label: str
+    slot: str = Field(description="the planned time (UTC)")
+    at: str = Field(description="the slot's time of day in the app's zone")
+    day: str = Field(description="the calendar day that time is on, the day the page lists "
+                                 "it under")
+    night: str = Field(description="the night its dates and results come from")
+    state: RunState
+    display: Display = Field(description="its state as the page shows it, the server's "
+                                         "words and tone")
+    reason: str = Field(description="why it waits or why it was skipped, '' when nothing "
+                                    "holds it")
+    reason_why: str = Field(description="the reason without the Waiting its state word says")
+    conversation_id: str | None
+    result: str | None = Field(description="as the run gave it, never changed")
+    error: str | None
+    amends: list[RunAmend] = Field(description="the agent's corrections of its result, "
+                                               "newest first, shown above it")
+    created_at: str
+    started_at: str | None
+    finished_at: str | None
+    started_by: Literal["clock", "user", "agent"]
+    again_of: RunRef | None = Field(description="the run it runs again (Retry)")
+    retried: RunRef | None = Field(description="the run that runs it again")
+
+
+class ListedRun(Run):
+    """A run in a list."""
+    asked: bool = Field(description="an approval waits in it or in a sub-agent of it; its "
+                                    "display is Waiting for you then")
+
+
+class PlannedRun(Answer):
+    """A slot still to come today: no run yet."""
+    schedule: str
+    label: str
+    slot: str = Field(description="UTC")
+    at: str = Field(description="its time of day")
+    display: Display
+
+
+class RunDay(Answer):
+    """One of the days the page shows."""
+    day: str
+    failed: bool = Field(description="the newest try of one of its schedules that day failed")
+
+
+class RunList(Answer):
+    """GET /runs."""
+    runs: list[ListedRun] = Field(description="oldest slot first")
+    planned: list[PlannedRun] = Field(description="what is still to come today, when the "
+                                                  "day is today, else nothing")
+    filters: list[FilterOption] = Field(description="the State options of the day's list")
+    days: list[RunDay] = Field(description="newest first")
+    today: str
+
+
+class RunDetail(Answer):
+    """GET /runs/{id}: the run, and what its schedule asks filled for its date (null for a
+    deleted schedule)."""
+    run: Run
+    prompt: str | None
+    reviewer_prompt: str | None
+    note: str | None
+
+
+class OneRun(Answer):
+    """A run made, stopped or run again."""
+    run: Run
 
 
 def _folder(cfg):
@@ -227,11 +315,11 @@ async def delete_schedule(cfg: TheConfig, services: TheServices, name: str) -> d
 
 
 @router.post("/schedules/{name}/run")
-async def run_schedule(cfg: TheConfig, services: TheServices, name: str) -> dict:
-    """A run of the schedule at this second, waiting like any other. -> {run}."""
+async def run_schedule(cfg: TheConfig, services: TheServices, name: str) -> OneRun:
+    """A run of the schedule at this second, waiting like any other."""
     if name not in cfg.schedules:
         raise NotFound("schedule")
-    return {"run": await _scheduler(services).run_now(name, by="user")}
+    return OneRun(run=Run(**await _scheduler(services).run_now(name, by="user")))
 
 
 def _date(raw, field: str) -> date:
@@ -259,17 +347,14 @@ async def preview(request: Request, store: TheStore, cfg: TheConfig, services: T
 
 @router.get("/runs")
 async def list_runs(services: TheServices, day: str | None = None,
-                    schedule: str | None = None, until: str | None = None) -> dict:
-    """{runs, planned, days, today}: the runs of `day` (a calendar date in the app's zone,
-    midnight to midnight: a run's `day`; default: today) or of one `schedule` (its newest
-    50), oldest slot first; `planned` what is still to come today, when `day` is today
-    (`_planned`: every slot left of every schedule that is on), else nothing;
-    `filters` the State options of the day's list, each {value, label, count} (the
-    server's words, counted over the day's runs);
-    `days` the DAYS days up to `until` (default and at most today),
-    newest first, each {day, failed: the newest try of one of its schedules on that day
-    failed}. A run's `asked`: an approval waits in it or in a sub-agent of it
-    (approvals.asked)."""
+                    schedule: str | None = None, until: str | None = None) -> RunList:
+    """The runs of `day` (a calendar date in the app's zone, midnight to midnight: a
+    run's `day`; default: today) or of one `schedule` (its newest 50), oldest slot first;
+    `planned` what is still to come today, when `day` is today (`_planned`: every slot
+    left of every schedule that is on), else nothing; `filters` the State options of the
+    day's list (the server's words, counted over the day's runs); `days` the DAYS days up
+    to `until` (default and at most today), newest first. A run's `asked`: an approval
+    waits in it or in a sub-agent of it (approvals.asked)."""
     from ..approvals import asked
     cfg, store = services.cfg, services.store
     waits = asked(services)
@@ -293,25 +378,26 @@ async def list_runs(services: TheServices, day: str | None = None,
         return [run_view(r, cfg, r["id"] == held) for r in rows], newest
     runs, newest = await store.read(fn)
     failed = {n for (n, _), state in newest.items() if state == "failed"}
-    days = [{"day": n, "failed": n in failed} for n in
+    days = [RunDay(day=n, failed=n in failed) for n in
             ((last - timedelta(days=i)).isoformat() for i in range(DAYS))]
     runs = [{**r, "asked": r["conversation_id"] in waits,
              **({"display": WAITING_FOR_YOU} if r["conversation_id"] in waits else {})}
             for r in runs]
-    filters = [{"value": "all", "label": "All", "count": len(runs)},
-               *({"value": s.value, "label": s.display["words"],
-                  "count": sum(1 for r in runs if r["state"] == s)}
+    filters = [FilterOption(value="all", label="All", count=len(runs)),
+               *(FilterOption(value=s.value, label=s.display["words"],
+                              count=sum(1 for r in runs if r["state"] == s))
                  for s in (RunState.RUNNING, RunState.WAITING, RunState.FAILED, RunState.DONE))]
     planned = _planned(cfg, {(r["schedule"], r["slot"]) for r in runs},
                        datetime.now(zone(cfg))) if schedule is None and which == today else []
-    return {"runs": runs, "planned": planned, "filters": filters, "days": days,
-            "today": today.isoformat()}
+    return RunList(runs=[ListedRun(**r) for r in runs],
+                   planned=[PlannedRun(**p) for p in planned], filters=filters, days=days,
+                   today=today.isoformat())
 
 
 @router.get("/runs/{rid}")
-async def get_run(services: TheServices, rid: str) -> dict:
-    """{run, prompt, reviewer_prompt, note}: the run, and what its schedule asks filled
-    for its date (run_date of its first try, first_slot; null for a deleted schedule)."""
+async def get_run(services: TheServices, rid: str) -> RunDetail:
+    """The run, and what its schedule asks filled for its date (run_date of its first
+    try, first_slot; null for a deleted schedule)."""
     cfg, store = services.cfg, services.store
     def one(c):
         r = c.execute(f"{ROW} WHERE r.id = ?", (rid,)).fetchone()
@@ -326,15 +412,15 @@ async def get_run(services: TheServices, rid: str) -> dict:
         return fill(cfg, text, run_date(s, datetime.fromisoformat(slot), zone(cfg)),
                     res) if s and text else None
     held = getattr(services.schedules, "held", None) == rid
-    return {"run": run_view(r, cfg, held), "prompt": filled(s.prompt if s else ""),
-            "reviewer_prompt": filled(s.reviewer_prompt if s else ""),
-            "note": filled(s.note if s else "")}
+    return RunDetail(run=Run(**run_view(r, cfg, held)), prompt=filled(s.prompt if s else ""),
+                     reviewer_prompt=filled(s.reviewer_prompt if s else ""),
+                     note=filled(s.note if s else ""))
 
 
 @router.post("/runs/{rid}/stop")
-async def stop_run(services: TheServices, store: TheStore, cfg: TheConfig, rid: str) -> dict:
+async def stop_run(services: TheServices, store: TheStore, cfg: TheConfig, rid: str) -> OneRun:
     """A waiting or running run stops, `stopped` "Stopped by <user>"; a running one's
-    turn is aborted. -> {run}. 404: no such run; 400: it has finished."""
+    turn is aborted. 404: no such run; 400: it has finished."""
     exists = await store.read(lambda c: c.execute(
         "SELECT 1 FROM runs WHERE id = ?", (rid,)).fetchone())
     if exists is None:
@@ -343,12 +429,12 @@ async def stop_run(services: TheServices, store: TheStore, cfg: TheConfig, rid: 
                                         cfg.substitute(STOPPED))
     if out is None:
         raise Invalid("run", "The run has finished.")
-    return {"run": out}
+    return OneRun(run=Run(**out))
 
 
 @router.post("/runs/{rid}/retry")
-async def retry_run(services: TheServices, rid: str) -> dict:
+async def retry_run(services: TheServices, rid: str) -> OneRun:
     """A failed, skipped or stopped run runs again for its night, now: a new waiting run
-    `again_of` it (Scheduler.retry). -> {run}. 404: no such run; 400: it has not ended,
-    it is done, it ran again already, or its schedule was deleted."""
-    return {"run": await _scheduler(services).retry(rid)}
+    `again_of` it (Scheduler.retry). 404: no such run; 400: it has not ended, it is
+    done, it ran again already, or its schedule was deleted."""
+    return OneRun(run=Run(**await _scheduler(services).retry(rid)))

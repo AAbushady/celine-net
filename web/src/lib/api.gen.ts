@@ -457,6 +457,44 @@ export type LinkBody = {
   name: string
 }
 
+/** A run in a list. */
+export type ListedRun = {
+  id: string
+  schedule: string
+  label: string
+  /** the planned time (UTC) */
+  slot: string
+  /** the slot's time of day in the app's zone */
+  at: string
+  /** the calendar day that time is on, the day the page lists it under */
+  day: string
+  /** the night its dates and results come from */
+  night: string
+  state: RunState
+  /** its state as the page shows it, the server's words and tone */
+  display: Display
+  /** why it waits or why it was skipped, '' when nothing holds it */
+  reason: string
+  /** the reason without the Waiting its state word says */
+  reason_why: string
+  conversation_id: string | null
+  /** as the run gave it, never changed */
+  result: string | null
+  error: string | null
+  /** the agent's corrections of its result, newest first, shown above it */
+  amends: RunAmend[]
+  created_at: string
+  started_at: string | null
+  finished_at: string | null
+  started_by: "clock" | "user" | "agent"
+  /** the run it runs again (Retry) */
+  again_of: RunRef | null
+  /** the run that runs it again */
+  retried: RunRef | null
+  /** an approval waits in it or in a sub-agent of it; its display is Waiting for you then */
+  asked: boolean
+}
+
 export type LoginIn = {
   method: string
   secret: string
@@ -604,6 +642,11 @@ export type OnFailChoice = {
   label: string
 }
 
+/** A run made, stopped or run again. */
+export type OneRun = {
+  run: Run
+}
+
 export type Override = {
   enabled: boolean
   client_seq?: number
@@ -622,6 +665,17 @@ export type PersonPatch = {
 export type PickedFile = {
   name: string
   size: number
+}
+
+/** A slot still to come today: no run yet. */
+export type PlannedRun = {
+  schedule: string
+  label: string
+  /** UTC */
+  slot: string
+  /** its time of day */
+  at: string
+  display: Display
 }
 
 export type ReadIn = {
@@ -664,9 +718,92 @@ export type RoleOption = {
   label: string
 }
 
+/** One run (runs.view). */
+export type Run = {
+  id: string
+  schedule: string
+  label: string
+  /** the planned time (UTC) */
+  slot: string
+  /** the slot's time of day in the app's zone */
+  at: string
+  /** the calendar day that time is on, the day the page lists it under */
+  day: string
+  /** the night its dates and results come from */
+  night: string
+  state: RunState
+  /** its state as the page shows it, the server's words and tone */
+  display: Display
+  /** why it waits or why it was skipped, '' when nothing holds it */
+  reason: string
+  /** the reason without the Waiting its state word says */
+  reason_why: string
+  conversation_id: string | null
+  /** as the run gave it, never changed */
+  result: string | null
+  error: string | null
+  /** the agent's corrections of its result, newest first, shown above it */
+  amends: RunAmend[]
+  created_at: string
+  started_at: string | null
+  finished_at: string | null
+  started_by: "clock" | "user" | "agent"
+  /** the run it runs again (Retry) */
+  again_of: RunRef | null
+  /** the run that runs it again */
+  retried: RunRef | null
+}
+
+/** The agent's correction of a run's result (routines__amend), shown above it. */
+export type RunAmend = {
+  id: number
+  text: string
+  /** when it was written */
+  at: string
+  /** the conversation it was written from */
+  conversation_id: string | null
+}
+
 export type RunBody = {
   text?: string
 }
+
+/** One of the days the page shows. */
+export type RunDay = {
+  day: string
+  /** the newest try of one of its schedules that day failed */
+  failed: boolean
+}
+
+/** GET /runs/{id}: the run, and what its schedule asks filled for its date (null for a deleted schedule). */
+export type RunDetail = {
+  run: Run
+  prompt: string | null
+  reviewer_prompt: string | null
+  note: string | null
+}
+
+/** GET /runs. */
+export type RunList = {
+  /** oldest slot first */
+  runs: ListedRun[]
+  /** what is still to come today, when the day is today, else nothing */
+  planned: PlannedRun[]
+  /** the State options of the day's list */
+  filters: FilterOption[]
+  /** newest first */
+  days: RunDay[]
+  today: string
+}
+
+/** A run linked to this one: its id and its slot's time of day. */
+export type RunRef = {
+  id: string
+  at: string
+}
+
+/** Where a routine's run stands (runs.state). */
+export type RunState = "waiting" | "running" | "done" | "failed" | "skipped" | "stopped"
 
 /** A schedule as saved, and whether the running app loaded it. */
 export type SavedSchedule = {
