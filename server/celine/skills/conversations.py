@@ -22,6 +22,7 @@ from . import ToolContext, ToolResult, guide, knob, parts, tool, described
 from ..clock import zone
 from .. import attachments as files
 from . import quotes
+from .gating import NO_TOOL
 from ..guard import classify, facts as guard_facts
 from ..guard.mark import unclosed
 from ..guard.sources import clean
@@ -152,15 +153,23 @@ def _named(name: str) -> str:
     return "".join(ch if ch.isprintable() else repr(ch)[1:-1] for ch in name)
 
 
+def _call_name(k) -> str:
+    """A call's name as _named shows it, with " (no such tool)" after it when the call
+    was refused for naming a tool that does not exist: the name stays as it was sent, and
+    the row says that call never ran (bug 171)."""
+    gone = k["state"] == "error" and (k["result"] or "").startswith(NO_TOOL.format(name=k["name"]))
+    return _named(k["name"]) + (" (no such tool)" if gone else "")
+
+
 def _calls(calls: list[dict]) -> str:
     """"5 tool calls (3 shell__run, notebook__read, web__search), 1 failed (shell__run)"."""
-    names = Counter(_named(c["name"]) for c in calls)
+    names = Counter(_call_name(c) for c in calls)
     failed = [c for c in calls if c["state"] in ("error", "interrupted")]
     out = f"{len(calls)} tool calls"
     if names:
         out += f" ({', '.join(f'{n} {k}' if k > 1 else n for n, k in names.most_common())})"
     if failed:
-        out += f", {len(failed)} failed ({', '.join(_named(c['name']) for c in failed)})"
+        out += f", {len(failed)} failed ({', '.join(_call_name(c) for c in failed)})"
     return out
 
 
@@ -631,7 +640,7 @@ class PastConversations:
         out = [text] if text else []
         for k in i["calls"]:
             n = k["pictures"]
-            out.append(f"    call {k['id']} {_named(k['name'])} {k['state']}{_job(k)}"
+            out.append(f"    call {k['id']} {_call_name(k)} {k['state']}{_job(k)}"
                        + (f", {'an image' if n == 1 else f'{n} images'} with its result"
                           if n else ""))
             if tools == "full":
@@ -898,7 +907,7 @@ class PastConversations:
                               ensure_ascii=False)
         except ValueError:
             args = r["arguments"]
-        text = (f"call {r['id']} {_named(r['name'])} {r['state']}{_job(r)}, conversation "
+        text = (f"call {r['id']} {_call_name(r)} {r['state']}{_job(r)}, conversation "
                 f"{r['conversation_id'][:8]}, {self._at(r['started_at'])}"
                 f"\narguments:\n{args}\nresult:\n{r['result'] or '(none)'}"
                 + (f"\njob result:\n{r['job_result']}" if r["job_result"] else ""))

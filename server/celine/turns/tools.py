@@ -17,7 +17,7 @@ from ..errors import crashed, mask, mask_all
 from ..guard import calls as bastet_calls, facts as guard_facts, mark
 from ..guard import page as guard_page, passes as guard_passes, sources
 from ..skills import CORE, META, ToolContext, ToolResult
-from ..skills.gating import (OFF, READ_ONLY_REFUSAL, down_sentence, is_enabled,
+from ..skills.gating import (NO_TOOL, OFF, READ_ONLY_REFUSAL, down_sentence, is_enabled,
                              read_mode_has)
 from ..core.cancel import until_stop
 from . import compact, store as turns
@@ -385,9 +385,9 @@ def _not_offered(offered, turn, name: str, spec, registry, overrides, cfg):
         # a made-up tool of a real skill: name the ones it has
         real = sorted(t for t in offered if t.startswith(skill + "__"))
         return "error", ToolResult(content=(
-            f"There is no tool {name}. The {skill} skill has {', '.join(real)}. "
+            f"{NO_TOOL.format(name=name)} The {skill} skill has {', '.join(real)}. "
             f"skills__read_guide(name=\"{skill}\") shows how to use them."
-            if real else f"There is no tool {name}."), is_error=True), None
+            if real else NO_TOOL.format(name=name)), is_error=True), None
     if name not in offered:
         here = ", ".join(sorted(t for t in offered if t.startswith(skill + "__")))
         if turn.get("read_only") and not read_mode_has(spec):

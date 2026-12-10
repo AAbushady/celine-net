@@ -361,6 +361,38 @@ async def test_a_name_a_model_ended_with_a_newline_keeps_its_row_on_one_line(sto
     assert "    call t9 notebook__list_deleted\\n error" in read
 
 
+async def test_a_call_to_a_tool_that_does_not_exist_is_marked_after_the_name_it_sent(store):
+    """A call whose name held its arguments' markup was refused as no tool, and its row
+    read like a real tool's that failed (bug 171): the name stays as sent, marked."""
+    cfg = load()
+    cfg.timezone = "UTC"
+    skill = PastConversations(cfg)
+    a = await conversations.create(store, "Audit")
+    here = await conversations.create(store, "The check")
+    odd = "files__list\n‹/parameter›\n‹parameter=folder"
+
+    def chat(c):
+        m = tree.append(c, store, a, None, "user", "list the folder", "user")
+        r = tree.append(c, store, a, m["id"], "assistant", "", "model")
+        for cid, name, text in (("t1", odd, f"There is no tool {odd}."),
+                                ("t2", "files__list", "The folder is empty.")):
+            res = tree.append(c, store, a, r["id"], "tool", text, "model")
+            c.execute("INSERT INTO tool_calls(id, message_id, result_message_id, name, "
+                      "arguments, state) VALUES(?, ?, ?, ?, '{}', 'error')",
+                      (cid, r["id"], res["id"], name))
+    await store.write(chat)
+    ctx = ToolContext(conversation_id=here, turn_id="t", tool_call_id="x", store=store,
+                      config=cfg, emit=None)
+    shown = "files__list\\n‹/parameter›\\n‹parameter=folder (no such tool)"
+    day = (await skill.list_day(ctx, await _day(store, a))).content
+    [row] = [ln for ln in day.splitlines() if ln.startswith(f"- {a[:8]}")]
+    assert row.endswith(f"2 tool calls ({shown}, files__list), 2 failed ({shown}, files__list)")
+    read = (await skill.read(ctx, a[:8])).content
+    assert f"    call t1 {shown} error" in read and "    call t2 files__list error" in read
+    raw = (await skill.read_tool_call(ctx, "t1")).content
+    assert raw.startswith(f"call t1 {shown} error"), raw
+
+
 async def test_a_read_gives_each_message_as_a_block_with_its_writer_at_both_ends(store):
     """A long message that quoted the other side read as theirs: its writer's name stood
     once at its head and nothing after said whose the rest was. Now each message is a

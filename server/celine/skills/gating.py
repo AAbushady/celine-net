@@ -23,6 +23,9 @@ OFF = "{name} is off here."
 # intercom and its own sub-agents (they start with read access too) in its list. A call to another one is refused with this and what it has of
 # that skill.
 READ_ONLY_REFUSAL = "You have read access; the read-only tools of {skill} are: {reads}."
+# the refusal of a call to a tool that does not exist (turns/tools.py); the past
+# conversations tools mark such a call's name (no such tool)
+NO_TOOL = "There is no tool {name}."
 
 
 def down_why(why: str) -> str:
