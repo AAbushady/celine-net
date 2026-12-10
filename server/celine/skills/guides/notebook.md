@@ -90,6 +90,11 @@ first blank line:
 - What you learned on the web goes in as facts in your own words, each with its link
   next to it: write `[[web:3]]` after the fact and the note gets the page's link there.
   No "according to", no list of sources at the end.
+- A quote from a conversation here goes in with its source:
+  `{{username}} (1a2b3c4d #135): "the exact words"`, the writer's name, the
+  conversation's id and the message's number as past_conversations__read gives them.
+  The app checks each one when you save and says when the message holds other words or
+  someone else wrote it.
 - One topic per note, a path that says what is in it. Tidy as you go, whenever you
   see mess, not only on the weekly Tidy notebook routine: merge two notes that say the
   same thing, split a note that holds several topics into one note each, move a note

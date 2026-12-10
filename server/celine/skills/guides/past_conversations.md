@@ -58,7 +58,8 @@ your background runs are here too.
 
 Search hits and list lines name who wrote each: "from {{username}}", or "from {{name}}
 (yours)" for your own. Before you say who said something you are not sure of, look it
-up with `past_conversations__who_said`.
+up with `past_conversations__who_said`. In a note, a quote keeps its source: `{{username}} (1a2b3c4d #135): "the exact
+words"`.
 
 When you remember something {{username}} said or did and cannot find it in the messages,
 call `past_conversations__find_sent` with a few of its exact words before you act on it or

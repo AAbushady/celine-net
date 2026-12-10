@@ -55,6 +55,21 @@ def sub_agents(c: sqlite3.Connection, cids) -> dict[str, str]:
         f"({','.join('?' * len(cids))})", cids)}
 
 
+def writer(cfg, role: str, author: str | None, cid: str, subs: dict[str, str],
+           here: str | None) -> tuple[str, bool]:
+    """Who wrote a message of conversation `cid`, by name, and whether the reader in
+    `here` wrote it: the user's name, the agent's for the replies of its own
+    conversations, a sub-agent's for its own (`subs`, sub_agents). "you" would read as
+    the user, whom the agent calls "you" when it talks."""
+    if author == "intercom":
+        return "the intercom", False        # an agent, a job, a notice: not the user's words
+    if role == "user":
+        return cfg.user, False
+    if cid in subs:
+        return subs[cid], cid == here
+    return cfg.substitute("{{name}}"), here not in subs
+
+
 def _pictures(c: sqlite3.Connection, display: str | None, result_id: str | None) -> int:
     """How many images a stored result took to the model with it (turns/context.py
     calls_wire): its image files and the pictures its display names (`see`). The stored
@@ -236,20 +251,6 @@ class PastConversations:
     def __init__(self, cfg):
         self.cfg = cfg
 
-    def _who(self, role: str, author: str | None, cid: str, subs: dict[str, str],
-             here: str | None) -> tuple[str, bool]:
-        """Who wrote a message of conversation `cid`, by name, and whether the reader in
-        `here` wrote it: the user's name, the agent's for the replies of its own
-        conversations, a sub-agent's for its own (`subs`, sub_agents). "you" would read
-        as the user, whom the agent calls "you" when it talks."""
-        if author == "intercom":
-            return "the intercom", False    # an agent, a job, a notice: not the user's words
-        if role == "user":
-            return self.cfg.user, False
-        if cid in subs:
-            return subs[cid], cid == here
-        return self.cfg.substitute("{{name}}"), here not in subs
-
     async def message_context(self, ctx: ToolContext, message: dict):
         """The quote check at the end of a message the user typed: the words its reply
         before it gave the user that it wrote itself (skills/quotes.py). Only the agent
@@ -305,7 +306,7 @@ class PastConversations:
             sub_agents(c, [*(h["conversation_id"] for h in hits), here_])))
         for h in hits:
             day = self._at(h["created_at"], "%Y-%m-%d")
-            who = self._who(h["role"], h["author"], h["conversation_id"], subs, here_)
+            who = writer(self.cfg, h["role"], h["author"], h["conversation_id"], subs, here_)
             lines.append(f"[{day}] {h['title'] or 'Untitled'} (conversation "
                          f"{h['conversation_id'][:8]}{_archived(h, lock)}), "
                          f"{said_by(*who)}: ...{h['snippet']}...")
@@ -329,7 +330,7 @@ class PastConversations:
             n = numbers.get(h["message_id"])
             if n is None:
                 continue
-            who = self._who(h["role"], h["author"], cid, subs, cid)
+            who = writer(self.cfg, h["role"], h["author"], cid, subs, cid)
             out.append(f"#{n} {self._at(h['created_at'])} {said_by(*who)}: "
                        f"...{h['snippet']}... (past_conversations__read(conversation=\"{cid[:8]}\", "
                        f"start={n}))")
@@ -443,7 +444,7 @@ class PastConversations:
             facts += [r["ended"]] if r["ended"] else []
             said, last = r["last"], ""
             if said and said["line"]:
-                who = self._who(said["role"], said["author"], r["id"], subs, here)
+                who = writer(self.cfg, said["role"], said["author"], r["id"], subs, here)
                 last = f"\n  last, {said_by(*who)}: {said['line']}"
             lines.append(f"- {r['id'][:8]} {r['kind']} \"{r['title'] or 'Untitled'}\""
                          f"{_archived(r, lock)}: {', '.join(facts)}" + last)
@@ -488,7 +489,7 @@ class PastConversations:
 
             def line(i, cid=r["id"]) -> str:
                 m = i["message"]
-                who = self._who(m["role"], m["author"], cid, subs, here)
+                who = writer(self.cfg, m["role"], m["author"], cid, subs, here)
                 return f", {said_by(*who)}: {one_line(m['content'], LINE)}"
             out.append({**dict(r), "first": items[0]["n"], "last": items[-1]["n"],
                         "ended": _ended(c, r["id"], r["trigger_key"]),
@@ -560,8 +561,9 @@ class PastConversations:
             lambda c: (_items(c, cid), _ended(c, cid, conv["trigger_key"]),
                        conversations.lock_archived(c), classify.of(c, [cid]),
                        sub_agents(c, [cid, here])))
-        lines = [self._item(i, tools, self._who(i["message"]["role"], i["message"]["author"],
-                                                cid, subs, here)) for i in items]
+        lines = [self._item(i, tools, writer(self.cfg, i["message"]["role"],
+                                             i["message"]["author"], cid, subs, here))
+                 for i in items]
         # counted as the result backstop counts a tool result (turns/tools.py _capped), so
         # the backstop never cuts messages out of a slice's middle; FRAME holds its head
         # and its earlier: and later: lines

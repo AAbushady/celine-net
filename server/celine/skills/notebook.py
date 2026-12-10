@@ -587,17 +587,22 @@ class Notebook:
         return f" What you felt is kept with {n} {'section' if n == 1 else 'sections'}."
 
     async def _quote_check(self, ctx: ToolContext, text: str) -> str:
-        """What the answer says of words `text` gives the user that the agent wrote itself
-        (skills/quotes.py), "" for none; a note says "he" or "she" of the user, and a
-        sub-agent's words are not the agent's."""
-        if not text.strip() or await folder_of(ctx):
+        """What the answer says of the quotes in `text` (skills/quotes.py), "" for none:
+        a quote given with its source that the source does not bear out, and words it
+        gives the user that the agent wrote itself; a note says "he" or "she" of the
+        user, and a sub-agent's words are not the agent's, so a sub-agent's note gets
+        the first only."""
+        if not text.strip():
             return ""
-        user, tz = self.cfg.user, zone(self.cfg)
+        user, tz, sub = self.cfg.user, zone(self.cfg), await folder_of(ctx)
 
         def fn(c) -> list[str]:
-            return [quotes.line(c, m, user, tz, "in this note")
-                    for m in quotes.misquotes(c, text, user, you=False, they=True,
-                                              own=quotes.own_pronoun(self.cfg))]
+            out = quotes.sourced(c, text, self.cfg, ctx.conversation_id, tz)
+            if not sub:
+                out += [quotes.line(c, m, user, tz, "in this note")
+                        for m in quotes.misquotes(c, text, user, you=False, they=True,
+                                                  own=quotes.own_pronoun(self.cfg))]
+            return out
         return "".join(f" Quote check: {x}" for x in await ctx.store.read(fn))
 
     @tool()

@@ -254,6 +254,65 @@ def line(c: sqlite3.Connection, m: Misquote, user: str, tz, here: str) -> str:
             f"{where(c, m, tz)}, and {user} never wrote them.")
 
 
+# a quote with its source: `Sam (1a2b3c4d #135): "the exact words"`, the conversation's
+# id (8 characters do) and the message's number as past_conversations__read gives them
+SOURCED = re.compile(
+    r"(?P<name>[^\W\d][\w'’-]*(?: [^\W\d][\w'’-]*){0,2}) \((?P<cid>[0-9a-f]{8,32}) "
+    r"#(?P<n>\d+)\): *[\"“„](?P<words>[^\"“”„\n]{3,400})[\"”“]")
+EXCERPT = 160               # characters of what the message says, in a finding
+
+
+def sourced(c: sqlite3.Connection, text: str, cfg, here: str, tz) -> list[str]:
+    """The findings on the quotes `text` gives with their source (SOURCED) that the
+    source does not bear out, at most MOST, each one sentence: the message is not there,
+    it does not hold the words (turns/verify.py's similarity, as for an archive
+    citation), or someone other than the one named wrote it. `here`: the conversation
+    that writes `text`, whose own words are "you"."""
+    from ..turns.compact import one_line
+    from ..turns.verify import QUOTE_MIN, similar
+    from .conversations import _items, sub_agents, writer
+    out: list[str] = []
+    for q in SOURCED.finditer(text):
+        words, short = q["words"].strip(), q["cid"][:8]
+        said = f'The quote "{words}"'
+        rows = c.execute("SELECT id, title FROM conversations WHERE id LIKE ? || '%' AND "
+                         "trashed_at IS NULL LIMIT 2", (q["cid"],)).fetchall()
+        if len(rows) != 1:
+            out.append(f"{said} names conversation {short}, and "
+                       f"{'more than one conversation has' if rows else 'no conversation has'}"
+                       f" that id.")
+        else:
+            cid, title = rows[0]["id"], rows[0]["title"] or "Untitled"
+            items = _items(c, cid)
+            item = next((i for i in items if i["n"] == int(q["n"])), None)
+            if item is None:
+                out.append(f'{said} names #{q["n"]} of "{title}" (conversation {short}), '
+                           f"which has {len(items)} messages.")
+            else:
+                m = item["message"]
+                name, yours = writer(cfg, m["role"], m["author"], cid,
+                                     sub_agents(c, [cid, here]), here)
+                by = "you" if yours else name
+                at = place(c, m["created_at"], cid, m["id"], None, tz)
+                body = m["content"] or ""
+                if not body.strip() or similar(words, body) < QUOTE_MIN:
+                    out.append(f'{said} is not in {at}, where {by} wrote '
+                               f'"{one_line(body, EXCERPT)}".')
+                elif not _named(q["name"], name, yours):
+                    out.append(f"{said}, given to {q['name']}, is from {at}, which {by} "
+                               f"wrote.")
+        if len(out) == MOST:
+            break
+    return out
+
+
+def _named(claimed: str, name: str, yours: bool) -> bool:
+    """`claimed`, the name before a sourced quote, names `name`: its last word is one of
+    the name's ("Sam" for "Sam Lee"), or I or me for the reader's own."""
+    last = (norm(claimed).split() or [""])[-1]
+    return last in norm(name).split() or (yours and last in ("i", "me"))
+
+
 def of_reply(c: sqlite3.Connection, mid: str, user: str) -> list[Misquote]:
     """The misquotes in the reply before user message `mid`: its replies since the user
     message before that one."""

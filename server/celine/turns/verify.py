@@ -204,7 +204,7 @@ def check(text: str, shown: set[str],
         # a citation is wrong only when no quotation around it is what the message says
         cands = [q for q in before_q[-2:] + after_q[:2] if len(_norm(q)) >= 3]
         if cands and body.strip() and \
-                not any(_similar(q, body) >= QUOTE_MIN for q in cands):
+                not any(similar(q, body) >= QUOTE_MIN for q in cands):
             q = before_q[-1] if before_q else after_q[0]
             problems.append(Problem(ref, "quote", q))
             continue
@@ -220,7 +220,7 @@ def check(text: str, shown: set[str],
     return problems
 
 
-def _similar(quote: str, body: str) -> float:
+def similar(quote: str, body: str) -> float:
     from rapidfuzz import fuzz
     a, b = _norm(quote), _norm(body)
     if not a or not b:

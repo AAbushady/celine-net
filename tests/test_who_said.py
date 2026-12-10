@@ -1,6 +1,7 @@
 """past_conversations__who_said: who first wrote some words in the app, and where, by
-quotes.py's lookup. The agent credited the user with a line of its own while the
-transcript was open; the lookup settles it from the record."""
+quotes.py's lookup; and a quote a note gives with its source, checked against that
+message when the note is saved. The agent credited the user with a line of its own while
+the transcript was open; the record settles it."""
 from __future__ import annotations
 
 import pytest
@@ -11,6 +12,7 @@ from celine.boot import load
 from celine.conversations import store as conversations, tree
 from celine.skills import ToolContext, tool_rows
 from celine.skills.conversations import PastConversations
+from celine.skills.notebook import Notebook
 
 pytestmark = pytest.mark.anyio
 
@@ -151,3 +153,44 @@ async def test_a_tools_result_a_sub_agent_and_a_message_through_the_intercom(sto
     owls = await _ask(store, cfg, "owls nest in the old barn", here)
     assert owls.content == (f'First written by Sam in "Barn" (conversation {barn[:8]}, #1, '
                             f"Thu 1 Oct 22:59).")
+
+
+async def test_a_quote_with_its_source_in_a_note_is_checked_against_the_message(store, cfg):
+    """A note's `Sam (1a2b3c4d #1): "..."` is checked when it is saved: the message is
+    there, holds the words and is the named writer's. What is wrong is said in the
+    save's answer, and the note keeps what was written."""
+    dish = await _recipes(store)
+    here = await conversations.create(store, "Daydream", kind="mission")
+    ctx = ToolContext(here, "t", "x", store, cfg, None)
+    nb = Notebook(cfg)
+    await nb.seed(store)
+    where = f'"Recipes" (conversation {dish[:8]}, #{{}}, Thu 1 Oct {{}})'
+    good = (await nb.write(ctx, "people/sam-food.md",
+                           f'Sam ({dish[:8]} #1): "the second recipie is better"\n'
+                           f'I ({dish} #3): "{LINE}"', "food")).content
+    assert "Quote check" not in good
+
+    text = (f'- Sam ({dish[:8]} #3): "{LINE}"\n'
+            f'- Sam ({dish[:8]} #1): "the pasta was cold"\n'
+            f'- Sam ({dish[:8]} #9): "the sauce is great"\n'
+            f'- Sam (deadbeef #2): "the sauce is great"\n')
+    out = (await nb.write(ctx, "people/sam-dinner.md", text, "dinner")).content
+    assert (f' Quote check: The quote "{LINE}", given to Sam, is from '
+            f"{where.format(3, '21:27')}, which you wrote.") in out
+    assert (f' Quote check: The quote "the pasta was cold" is not in '
+            f"{where.format(1, '21:00')}, where Sam wrote \"the second recipie is better "
+            f'tbh, the sause is grate".') in out
+    assert (f' Quote check: The quote "the sauce is great" names #9 of "Recipes" '
+            f"(conversation {dish[:8]}), which has 3 messages.") in out
+    assert out.count("Quote check:") == 3, "at most three findings at once"
+    held = (await nb.read(ctx, "people/sam-dinner.md")).content
+    assert f'Sam ({dish[:8]} #3): "{LINE}"' in held, "the note keeps what was written"
+
+    unknown = (await nb.write(ctx, "people/sam-lunch.md",
+                              'Sam (deadbeef #2): "the sauce is great"', "lunch")).content
+    assert (' Quote check: The quote "the sauce is great" names conversation deadbeef, and '
+            "no conversation has that id.") in unknown
+    edited = (await nb.edit(ctx, "people/sam-food.md", [
+        {"op": "append", "text": f'Sam ({dish[:8]} #2): "The sauce is great, noted."'}])).content
+    assert (f' Quote check: The quote "The sauce is great, noted.", given to Sam, is from '
+            f"{where.format(2, '21:01')}, which you wrote.") in edited
