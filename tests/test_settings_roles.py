@@ -94,7 +94,7 @@ def test_a_thinking_word_goes_out_as_a_level_the_model_takes(tmp_path, monkeypat
 def test_with_thinking_off_a_model_sends_its_own_sampling_for_that(tmp_path, monkeypatch):
     """A model with params_off: a request with thinking off sends that sampling in place of
     the sampling in params, the rest of params stays; any other request sends params as
-    saved. A presence penalty out of range is refused where it was typed."""
+    saved. A sampling value out of its range is refused where it was typed."""
     import copy
     from celine.backends.llm import LLM
     from celine.settings.files import Invalid
@@ -111,7 +111,11 @@ def test_with_thinking_off_a_model_sends_its_own_sampling_for_that(tmp_path, mon
     assert llm.make("main/big", "low").cfg.params == {
         "temperature": 0.7, "max_tokens": 4096, "reasoning_effort": "low"}
     assert llm.make("main/big").cfg.params == {"temperature": 0.7, "max_tokens": 4096}
-    with pytest.raises(Invalid) as e:
-        validate_model("openai", "m", {"params_off": {"presence_penalty": 3}}, "models.m",
-                       "http://127.0.0.1:1/v1")
-    assert e.value.field == "models.m.params_off.presence_penalty"
+    for field, bad in (("presence_penalty", 3), ("min_p", 1.5), ("repetition_penalty", 0)):
+        with pytest.raises(Invalid) as e:
+            validate_model("openai", "m", {"params_off": {field: bad}}, "models.m",
+                           "http://127.0.0.1:1/v1")
+        assert e.value.field == f"models.m.params_off.{field}"
+    assert validate_model("openai", "m", {"params": {"min_p": 0.0, "repetition_penalty": 1.0}},
+                          "models.m", "http://127.0.0.1:1/v1")["params"] == {
+        "min_p": 0.0, "repetition_penalty": 1.0}

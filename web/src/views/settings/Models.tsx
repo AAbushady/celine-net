@@ -303,7 +303,7 @@ function ProviderPage({ p, providers, kinds, cloudHelp, onChanged, onSaved }: {
    llama-swap and llama-server thinking (chat_template_kwargs.enable_thinking), Ollama the
    reasoning effort (params.reasoning_effort; "none" is no thinking). A conversation's own
    thinking choice replaces these for its requests (settings/thinking.py). Its sampling
-   (params.temperature, top_p, top_k, presence_penalty) goes with every request too, and
+   (params.temperature, top_p, top_k, min_p, presence_penalty, repetition_penalty) goes with every request too, and
    with thinking off its Thinking off sampling (params_off) takes that one's place; an empty
    field leaves that one to the server's default. */
 const LLAMA = new Set(['llama-swap', 'tabby', 'llama-server'])
@@ -352,14 +352,16 @@ const asText = (v: unknown) => (typeof v === 'number' ? String(v) : '')
 
 type ModelDraft = {
   label: string; context: string; slots: string; maxTokens: string; slug: string; caps: Cap[]; thinking: string; effort: string
-  temperature: string; topP: string; topK: string; presence: string
+  temperature: string; topP: string; topK: string; minP: string; presence: string; repetition: string
   /** the sampling with thinking off (params_off) */
-  offTemperature: string; offTopP: string; offTopK: string; offPresence: string
+  offTemperature: string; offTopP: string; offTopK: string; offMinP: string; offPresence: string; offRepetition: string
 }
 
 /** a draft's sampling fields as request fields: empty ones left out */
-const SAMPLING = [['temperature', 'temperature'], ['top_p', 'topP'], ['top_k', 'topK'], ['presence_penalty', 'presence']] as const
-const OFF_SAMPLING = [['temperature', 'offTemperature'], ['top_p', 'offTopP'], ['top_k', 'offTopK'], ['presence_penalty', 'offPresence']] as const
+const SAMPLING = [['temperature', 'temperature'], ['top_p', 'topP'], ['top_k', 'topK'], ['min_p', 'minP'],
+                  ['presence_penalty', 'presence'], ['repetition_penalty', 'repetition']] as const
+const OFF_SAMPLING = [['temperature', 'offTemperature'], ['top_p', 'offTopP'], ['top_k', 'offTopK'], ['min_p', 'offMinP'],
+                      ['presence_penalty', 'offPresence'], ['repetition_penalty', 'offRepetition']] as const
 
 /** a switch or a choice saves at once, a name or a number when you leave its field (a
     number only while it is whole); Close keeps what was saved */
@@ -376,14 +378,18 @@ function ModelDialog({ p, m, onClose, onChanged }: { p: ProviderView; m: Provide
     thinking: kw === true ? 'on' : kw === false ? 'off' : '',
     effort: typeof stored.params?.reasoning_effort === 'string' ? stored.params.reasoning_effort : '',
     temperature: asText(stored.params?.temperature), topP: asText(stored.params?.top_p), topK: asText(stored.params?.top_k),
-    presence: asText(stored.params?.presence_penalty),
+    minP: asText(stored.params?.min_p), presence: asText(stored.params?.presence_penalty),
+    repetition: asText(stored.params?.repetition_penalty),
     offTemperature: asText(stored.params_off?.temperature), offTopP: asText(stored.params_off?.top_p),
-    offTopK: asText(stored.params_off?.top_k), offPresence: asText(stored.params_off?.presence_penalty),
+    offTopK: asText(stored.params_off?.top_k), offMinP: asText(stored.params_off?.min_p),
+    offPresence: asText(stored.params_off?.presence_penalty), offRepetition: asText(stored.params_off?.repetition_penalty),
   }))
   const invalid = (t: string) => !whole(t)
   const wholes = (x: ModelDraft) => ![x.context, x.slots, x.maxTokens, x.topK, x.offTopK].some(invalid)
-  const ranged = (x: ModelDraft) => within(x.temperature, 0, 2) && within(x.topP, 0, 1, true) && within(x.presence, -2, 2)
-    && within(x.offTemperature, 0, 2) && within(x.offTopP, 0, 1, true) && within(x.offPresence, -2, 2)
+  const sampled = (t: string, p: string, mp: string, pp: string, rp: string) =>
+    within(t, 0, 2) && within(p, 0, 1, true) && within(mp, 0, 1) && within(pp, -2, 2) && within(rp, 0, 2, true)
+  const ranged = (x: ModelDraft) => sampled(x.temperature, x.topP, x.minP, x.presence, x.repetition)
+    && sampled(x.offTemperature, x.offTopP, x.offMinP, x.offPresence, x.offRepetition)
   const ok = wholes(d)
   const auto = useAutosave<ModelConfig>(async c => { await settingsApi.putModel(p.id, m.name, c.model!); onChanged() })
   const build = (x: ModelDraft): ModelConfig => {
@@ -411,8 +417,8 @@ function ModelDialog({ p, m, onClose, onChanged }: { p: ProviderView; m: Provide
     setD(x)
     if (wholes(x) && ranged(x)) auto.set('model', build(x), when)
   }
-  const text = (k: 'label' | 'context' | 'slots' | 'maxTokens' | 'slug' | 'temperature' | 'topP' | 'topK' | 'presence'
-                  | 'offTemperature' | 'offTopP' | 'offTopK' | 'offPresence') => ({
+  const text = (k: 'label' | 'context' | 'slots' | 'maxTokens' | 'slug' | 'temperature' | 'topP' | 'topK' | 'minP' | 'presence'
+                  | 'repetition' | 'offTemperature' | 'offTopP' | 'offTopK' | 'offMinP' | 'offPresence' | 'offRepetition') => ({
     value: d[k], disabled: !online, onChange: (v: string) => change({ [k]: v }, 'blur'), onBlur: auto.flush,
   })
   const words = m.thinking_offered ?? []
@@ -446,12 +452,16 @@ function ModelDialog({ p, m, onClose, onChanged }: { p: ProviderView; m: Provide
           <NumberField label="Temperature" min={0} max={2} step={0.05} placeholder="Default" {...text('temperature')} invalid={!within(d.temperature, 0, 2)} />
           <NumberField label="Top P" min={0} max={1} step={0.05} placeholder="Default" {...text('topP')} invalid={!within(d.topP, 0, 1, true)} />
           <NumberField label="Top K" min={1} placeholder="Default" {...text('topK')} invalid={invalid(d.topK)} />
+          <NumberField label="Min P" min={0} max={1} step={0.01} placeholder="Default" {...text('minP')} invalid={!within(d.minP, 0, 1)} />
           <NumberField label="Presence penalty" min={-2} max={2} step={0.1} placeholder="Default" {...text('presence')} invalid={!within(d.presence, -2, 2)} />
+          <NumberField label="Repetition penalty" min={0} max={2} step={0.05} placeholder="Default" {...text('repetition')} invalid={!within(d.repetition, 0, 2, true)} />
           <SubHead help={THINKING_OFF_HELP}>Thinking off</SubHead>
           <NumberField label="Temperature" min={0} max={2} step={0.05} placeholder="Default" {...text('offTemperature')} invalid={!within(d.offTemperature, 0, 2)} />
           <NumberField label="Top P" min={0} max={1} step={0.05} placeholder="Default" {...text('offTopP')} invalid={!within(d.offTopP, 0, 1, true)} />
           <NumberField label="Top K" min={1} placeholder="Default" {...text('offTopK')} invalid={invalid(d.offTopK)} />
+          <NumberField label="Min P" min={0} max={1} step={0.01} placeholder="Default" {...text('offMinP')} invalid={!within(d.offMinP, 0, 1)} />
           <NumberField label="Presence penalty" min={-2} max={2} step={0.1} placeholder="Default" {...text('offPresence')} invalid={!within(d.offPresence, -2, 2)} />
+          <NumberField label="Repetition penalty" min={0} max={2} step={0.05} placeholder="Default" {...text('offRepetition')} invalid={!within(d.offRepetition, 0, 2, true)} />
         </>}
         {params && (llama && !m.thinking_offered?.length ? (
           <Field label="Thinking" group>
@@ -464,7 +474,7 @@ function ModelDialog({ p, m, onClose, onChanged }: { p: ProviderView; m: Provide
           </Field>
         ))}
         {!ok ? <InlineError compact message="Enter a whole number." />
-          : !ranged(d) ? <InlineError compact message="Temperature is 0 to 2. Top P is above 0, 1 at most. Presence penalty is -2 to 2." />
+          : !ranged(d) ? <InlineError compact message="Temperature is 0 to 2. Top P and Repetition penalty are above 0, Top P 1 at most and Repetition penalty 2. Min P is 0 to 1. Presence penalty is -2 to 2." />
             : auto.error && <InlineError compact message={auto.error} onRetry={auto.flush} />}
       </form>
     </Dialog>

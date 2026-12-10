@@ -382,8 +382,8 @@ def validate_provider(pid: str, p: Any, path: str = "") -> dict[str, Any]:
 
 def _sampling(path: str, params: dict) -> None:
     """The sampling a model's `params` send with every request to it, and `params_off` with
-    one whose thinking is off (Settings, Models: Temperature, Top P, Top K, Presence
-    penalty), checked. A field left out is the server's default; a request field this does
+    one whose thinking is off (Settings, Models: Temperature, Top P, Top K, Min P, Presence
+    penalty, Repetition penalty), checked. A field left out is the server's default; a request field this does
     not know passes as it is."""
     def number(key: str) -> float | None:
         v = params.get(key)
@@ -401,9 +401,16 @@ def _sampling(path: str, params: dict) -> None:
     k = number("top_k")
     if k is not None and (isinstance(k, float) or k < 1):
         raise Invalid(f"{path}.top_k", "Top K is a whole number, 1 at least.")
+    mp = number("min_p")
+    if mp is not None and not 0 <= mp <= 1:
+        raise Invalid(f"{path}.min_p", "Min P is a number from 0 to 1.")
     pp = number("presence_penalty")
     if pp is not None and not -2 <= pp <= 2:
         raise Invalid(f"{path}.presence_penalty", "Presence penalty is a number from -2 to 2.")
+    rp = number("repetition_penalty")
+    if rp is not None and not 0 < rp <= 2:
+        raise Invalid(f"{path}.repetition_penalty", "Repetition penalty is a number above 0, "
+                                                    "2 at most.")
 
 
 def validate_model(kind: str, name: str, m: Any, path: str,
