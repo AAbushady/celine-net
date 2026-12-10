@@ -107,7 +107,7 @@ enabled = true
 enabled = true
 # {{username}}'s Documents (kind = "documents" in kb.toml), the files you both use: list
 # a folder (title, their description, the AI description, the mode), search, read, and
-# write a text file into it. Not its notebook.
+# write a text file into it, put a file it wrote in the trash. Not its notebook.
 
 [image_generator]
 enabled = true

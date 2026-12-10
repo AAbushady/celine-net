@@ -448,6 +448,38 @@ class UserDocuments:
                           display={"path": out["path"], "item": it["id"]})
 
     @tool(read_only=False, destructive=False)
+    async def trash(self, ctx: ToolContext,
+                    document: Annotated[str, "A file you wrote: its path as user_documents__list "
+                                             "shows it, or its document id."]) -> ToolResult:
+        """Put a file you wrote into the Documents trash: it leaves the listings, search
+        and these tools, and {{username}} can restore it from the trash. Only your own
+        files go; one {{username}} put there or edited is theirs. To rename a file of
+        yours, write it under the new name, then trash the old one.
+        Returns: the path and the document's id."""
+        try:
+            k = self._kb()
+        except RuntimeError as e:
+            return ToolResult(content=str(e), is_error=True)
+        key = document.strip().strip("/")
+
+        def find():
+            if key.isdigit():
+                return k.item(int(key))
+            return k.find_path(key) or (k.find_path(f"{key}.md") if "." not in key.rsplit("/", 1)[-1]
+                                        else None)
+        it = await anyio.to_thread.run_sync(find)
+        user = self.cfg.user
+        if it is None or it["trashed"]:
+            return ToolResult(content=f"Documents has no document {document}.", is_error=True)
+        if it["author"] != "celine":
+            return ToolResult(content=f"{it['path']} is {user}'s: only a file you wrote goes "
+                                      f"to the trash.", is_error=True)
+        await anyio.to_thread.run_sync(k.set_trashed, it["id"], True)
+        return ToolResult(content=f"Put {it['path']} (document {it['id']}) in the trash; "
+                                  f"{user} can restore it from there.",
+                          display={"path": it["path"], "item": it["id"]})
+
+    @tool(read_only=False, destructive=False)
     async def add_file(self, ctx: ToolContext,
                        file: Annotated[str, "A short id like f5ef648c: an image, track or clip "
                                             "you made, a file on your own message or saved by "

@@ -296,6 +296,37 @@ def test_the_agent_writes_into_the_drawer_and_never_over_their_files(tmp_path):
     assert kb.find_item("reports/week.md")["author"] == "user"
 
 
+@pytest.mark.anyio
+async def test_the_agent_trashes_only_files_it_wrote(tmp_path):
+    """It could write into Documents and never take a file back out, so a letter under a
+    wrong name stayed beside its renamed copy (bug 174)."""
+    from celine.skills import ToolContext
+    from celine.skills.documents import UserDocuments
+
+    async def emit(_):
+        return None
+    tc = ToolContext(conversation_id="c", turn_id="t", tool_call_id="x", store=None,
+                     config=None, emit=emit)
+    kbs = _kbs(tmp_path)
+    kb = kbs.documents()
+    (kb.root / "theirs.md").write_text("the user's")
+    kb.rescan()
+    letter = kb.write("outbox/2026-10-02-note", "An invented letter.", author="celine")["item"]
+    sk = UserDocuments(SimpleNamespace(user="Sam"))
+    sk.app = Services(kbs=kbs)
+    out = await sk.trash(tc, document="outbox/2026-10-02-note")
+    assert out.content == (f"Put outbox/2026-10-02-note.md (document {letter['id']}) in the trash; "
+                           f"Sam can restore it from there."), "a path without .md finds its file"
+    assert kb.item(letter["id"])["trashed"] and (kb.root / "outbox/2026-10-02-note.md").is_file()
+    assert "2026-10-02-note" not in (await sk.list(tc, folder="outbox")).content
+    again = await sk.trash(tc, document=str(letter["id"]))
+    assert again.is_error and again.content == f"Documents has no document {letter['id']}."
+    theirs = await sk.trash(tc, document="theirs.md")
+    assert theirs.is_error and theirs.content == ("theirs.md is Sam's: only a file you wrote "
+                                                  "goes to the trash.")
+    assert not kb.find_item("theirs.md")["trashed"]
+
+
 def test_api_folders_pages_and_folder_uploads(tmp_path):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient

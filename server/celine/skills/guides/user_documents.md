@@ -40,6 +40,9 @@ it gives its description, and the image itself when your model sees images.
    made (or any file you may send on) into the drawer, with its note beside it (the path
    with .md added): who made it, when, and how, from the app's record, then your line.
    A folder that is not yours to write in refuses it.
+6. `user_documents__trash(document)`: a file you wrote into the trash, by path or id. It
+   leaves the listings and your tools, and {{username}} can restore it. To rename a file
+   of yours, write it under the new name, then trash the old one.
 
 `celine export` puts its exports into the folder `exports/`.
 
