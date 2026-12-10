@@ -2,7 +2,9 @@
 them (of one kind or all), read one (by id, run:<id>, a mission's or a trigger's name),
 read one tool call raw. A whole day fits its context this way: the day is an index
 first (one entry per conversation), a read is a slice of one conversation with each
-tool call one line, and a raw call is read only when it matters."""
+tool call one line, and a raw call is read only when it matters. A read gives each
+message as a block with its writer named where it starts (`block`), so a long message
+that quotes the other side still says whose it is."""
 from __future__ import annotations
 
 import json
@@ -21,7 +23,36 @@ from ..clock import zone
 from .. import attachments as files
 from . import quotes
 from ..guard import classify, facts as guard_facts
+from ..guard.mark import unclosed
+from ..guard.sources import clean
 from ..guard.trigger import strings
+
+
+def block(n: int, at: str, who: str, yours: bool, body: str) -> str:
+    """One whole message as the agent reads it back: `<message n="137" at="2026-12-09
+    23:08" from="Sam">`, its text, `</message>`, with yours="yes" on its own. A closing
+    tag in the text is broken (guard/mark.unclosed), so the text cannot end its block
+    early."""
+    own = ' yours="yes"' if yours else ""
+    return (f'<message n="{n}" at="{at}" from="{clean(who)}"{own}>\n'
+            f'{unclosed(body, "message")}\n</message>')
+
+
+def said_by(who: str, yours: bool) -> str:
+    """Who wrote a one-line snippet: "from Sam", "from Tink (yours)"."""
+    return f"from {who} (yours)" if yours else f"from {who}"
+
+
+def sub_agents(c: sqlite3.Connection, cids) -> dict[str, str]:
+    """The name of each of `cids` that is a sub-agent's conversation, whose replies are
+    that sub-agent's and not the agent's own (skills/quotes.py); the agent's own
+    conversations are left out."""
+    cids = [x for x in dict.fromkeys(cids) if x]
+    if not cids:
+        return {}
+    return {r[0]: r[1] or "a sub-agent" for r in c.execute(
+        f"SELECT id, agent_name FROM conversations WHERE agent_of IS NOT NULL AND id IN "
+        f"({','.join('?' * len(cids))})", cids)}
 
 
 def _pictures(c: sqlite3.Connection, display: str | None, result_id: str | None) -> int:
@@ -205,12 +236,19 @@ class PastConversations:
     def __init__(self, cfg):
         self.cfg = cfg
 
-    def _who(self, role: str, author: str | None = None) -> str:
-        """Who wrote a line, by name: the user's, or the agent's own for its replies. "you"
-        would read as the user, whom the agent calls "you" when it talks."""
+    def _who(self, role: str, author: str | None, cid: str, subs: dict[str, str],
+             here: str | None) -> tuple[str, bool]:
+        """Who wrote a message of conversation `cid`, by name, and whether the reader in
+        `here` wrote it: the user's name, the agent's for the replies of its own
+        conversations, a sub-agent's for its own (`subs`, sub_agents). "you" would read
+        as the user, whom the agent calls "you" when it talks."""
         if author == "intercom":
-            return "the intercom"           # an agent, a job, a notice: not the user's words
-        return self.cfg.user if role == "user" else self.cfg.substitute("{{name}}")
+            return "the intercom", False    # an agent, a job, a notice: not the user's words
+        if role == "user":
+            return self.cfg.user, False
+        if cid in subs:
+            return subs[cid], cid == here
+        return self.cfg.substitute("{{name}}"), here not in subs
 
     async def message_context(self, ctx: ToolContext, message: dict):
         """The quote check at the end of a message the user typed: the words its reply
@@ -245,8 +283,9 @@ class PastConversations:
         """Search your earlier conversations with {{username}} in this app, by word search,
         and the earlier messages of this one, each with its message number. Do not use it
         for their WhatsApp or Discord chats: use chat_archive. Returns: one line per match:
-        date, title, conversation id, author, snippet; then this conversation's matches.
-        An archived conversation is over: leave its tasks."""
+        date, title, conversation id, who wrote it ("from {{username}}", or "from {{name}}
+        (yours)" for your own), snippet; then this conversation's matches. An archived
+        conversation is over: leave its tasks."""
         most = int(self.cfg.r("past_conversations.max_results"))
         n = min(int(limit or most), most)
         chars = int(self.cfg.r("past_conversations.snippet_chars"))
@@ -260,13 +299,16 @@ class PastConversations:
                  f"Messages archive."] + (here or ["Nor does this conversation."])),
                 display={"hits": 0})
         lines = []
-        lock, cls = await ctx.store.read(lambda c: (
-            conversations.lock_archived(c), classify.of(c, [h["conversation_id"] for h in hits])))
+        here_ = ctx.conversation_id
+        lock, cls, subs = await ctx.store.read(lambda c: (
+            conversations.lock_archived(c), classify.of(c, [h["conversation_id"] for h in hits]),
+            sub_agents(c, [*(h["conversation_id"] for h in hits), here_])))
         for h in hits:
             day = self._at(h["created_at"], "%Y-%m-%d")
+            who = self._who(h["role"], h["author"], h["conversation_id"], subs, here_)
             lines.append(f"[{day}] {h['title'] or 'Untitled'} (conversation "
                          f"{h['conversation_id'][:8]}{_archived(h, lock)}), "
-                         f"{self._who(h['role'], h['author'])}: ...{h['snippet']}...")
+                         f"{said_by(*who)}: ...{h['snippet']}...")
         return ToolResult(content="\n".join(lines + here),
                           display={"hits": len(hits), "class": cls})
 
@@ -280,13 +322,15 @@ class PastConversations:
                                           snippet_tokens=snippet_tokens, within=cid)
         if not hits:
             return []
-        numbers = await ctx.store.read(lambda c: {i["message"]["id"]: i["n"] for i in _items(c, cid)})
+        numbers, subs = await ctx.store.read(lambda c: (
+            {i["message"]["id"]: i["n"] for i in _items(c, cid)}, sub_agents(c, [cid])))
         out = ["This conversation holds it:"]
         for h in sorted(hits, key=lambda h: numbers.get(h["message_id"], 0)):
             n = numbers.get(h["message_id"])
             if n is None:
                 continue
-            out.append(f"#{n} {self._at(h['created_at'])} {self._who(h['role'], h['author'])}: "
+            who = self._who(h["role"], h["author"], cid, subs, cid)
+            out.append(f"#{n} {self._at(h['created_at'])} {said_by(*who)}: "
                        f"...{h['snippet']}... (past_conversations__read(conversation=\"{cid[:8]}\", "
                        f"start={n}))")
         return out if len(out) > 1 else []
@@ -302,7 +346,7 @@ class PastConversations:
         title, the message numbers of that day, turns, the tool calls with their names
         and the ones that failed, a run's try with its outcome (a failed one is a draft,
         not a source), a last turn that failed or was cut, the first and the last line,
-        each after the name of who wrote it ({{username}}, or {{name}} for yours).
+        each after who wrote it ("from {{username}}", or "from {{name}} (yours)").
         The current conversation is left out of the list, and one line after it counts its
         turns and tool calls of that day. An archived one is marked: it is over, read it
         and leave its tasks. Read one further with past_conversations__read. The whole
@@ -334,7 +378,7 @@ class PastConversations:
                     f"{_calls(r['calls'])}")
             if r["ended"]:
                 line += f", {r['ended']}"
-            out += [line, f"  first: {r['first_line']}", f"  last: {r['last_line']}"]
+            out += [line, f"  first{r['first_line']}", f"  last{r['last_line']}"]
         if mine is not None:
             out.append(f"- this conversation, left out of the list: {mine['turns']} turns, "
                        f"{_calls(mine['calls'])}")
@@ -370,11 +414,12 @@ class PastConversations:
         """Your newest conversations by their last activity, of every kind or one.
         Returns: one line each: id, kind, title, when it started and when it last moved,
         a mission's status, a run's outcome, a last turn that failed or was cut, and its
-        last line after the name of who wrote it ({{username}}, or {{name}} for yours).
+        last line after who wrote it ("from {{username}}", or "from {{name}} (yours)").
         The current conversation is left out. An archived one is marked: it is over, read
         it and leave its tasks. Read one with past_conversations__read."""
         from ..conversations.store import last_said
         n = min(max(int(limit or 10), 1), LISTED)
+        here = ctx.conversation_id
 
         def fn(c):
             rows = c.execute(
@@ -383,11 +428,11 @@ class PastConversations:
                 "LEFT JOIN missions mi ON mi.conversation_id = c.id WHERE c.id != ? AND "
                 f"c.trashed_at IS NULL AND {KIND_SQL} = coalesce(?, {KIND_SQL}) AND "
                 "c.active_leaf_id IS NOT NULL ORDER BY c.updated_at DESC, c.id DESC LIMIT ?",
-                (ctx.conversation_id, kind, n)).fetchall()
+                (here, kind, n)).fetchall()
             return [{**dict(r), "ended": _ended(c, r["id"], r["trigger_key"]),
                      "last": last_said(c, r["active_leaf_id"])} for r in rows], \
-                conversations.lock_archived(c)
-        rows, lock = await ctx.store.read(fn)
+                conversations.lock_archived(c), sub_agents(c, [*(r["id"] for r in rows), here])
+        rows, lock, subs = await ctx.store.read(fn)
         if not rows:
             return ToolResult(content=f"No {kind + ' ' if kind else ''}conversations yet.",
                               display={"conversations": 0})
@@ -396,9 +441,10 @@ class PastConversations:
             facts = [f"started {self._at(r['created_at'])}", f"last {self._at(r['updated_at'])}"]
             facts += [f"mission {r['status'].replace('_', ' ')}"] if r["status"] else []
             facts += [r["ended"]] if r["ended"] else []
-            said = r["last"]
-            last = (f"\n  last: {self._who(said['role'], said['author'])}: {said['line']}"
-                    if said and said["line"] else "")
+            said, last = r["last"], ""
+            if said and said["line"]:
+                who = self._who(said["role"], said["author"], r["id"], subs, here)
+                last = f"\n  last, {said_by(*who)}: {said['line']}"
             lines.append(f"- {r['id'][:8]} {r['kind']} \"{r['title'] or 'Untitled'}\""
                          f"{_archived(r, lock)}: {', '.join(facts)}" + last)
         return ToolResult(content=self.cfg.substitute("\n".join(lines)),
@@ -421,14 +467,16 @@ class PastConversations:
     def _day(self, c: sqlite3.Connection, lo: str, hi: str, here: str,
              kind: str | None = None) -> list[dict]:
         out = []
-        for r in c.execute(
-                f"SELECT c.id, c.title, {KIND_SQL} AS kind, c.trigger_key, c.archived_at "
-                "FROM messages m JOIN conversations c ON c.id = m.conversation_id "
-                "WHERE m.created_at >= ? AND m.created_at < ? "
-                "AND m.role IN ('user', 'assistant') AND c.id != ? "
-                f"AND c.trashed_at IS NULL AND {KIND_SQL} = coalesce(?, {KIND_SQL}) "
-                "GROUP BY c.id "
-                "ORDER BY min(m.created_at)", (lo, hi, here, kind)).fetchall():
+        rows = c.execute(
+            f"SELECT c.id, c.title, {KIND_SQL} AS kind, c.trigger_key, c.archived_at "
+            "FROM messages m JOIN conversations c ON c.id = m.conversation_id "
+            "WHERE m.created_at >= ? AND m.created_at < ? "
+            "AND m.role IN ('user', 'assistant') AND c.id != ? "
+            f"AND c.trashed_at IS NULL AND {KIND_SQL} = coalesce(?, {KIND_SQL}) "
+            "GROUP BY c.id "
+            "ORDER BY min(m.created_at)", (lo, hi, here, kind)).fetchall()
+        subs = sub_agents(c, [*(r["id"] for r in rows), here])
+        for r in rows:
             items = [i for i in _items(c, r["id"])
                      if lo <= i["message"]["created_at"] < hi]
             if not items:
@@ -438,14 +486,15 @@ class PastConversations:
                               "created_at >= ? AND created_at < ?",
                               (r["id"], lo, hi)).fetchone()[0]
 
-            def line(i) -> str:
+            def line(i, cid=r["id"]) -> str:
                 m = i["message"]
-                return f"{self._who(m['role'], m['author'])}: {one_line(m['content'], LINE)}"
+                who = self._who(m["role"], m["author"], cid, subs, here)
+                return f", {said_by(*who)}: {one_line(m['content'], LINE)}"
             out.append({**dict(r), "first": items[0]["n"], "last": items[-1]["n"],
                         "ended": _ended(c, r["id"], r["trigger_key"]),
                         "turns": turns, "calls": [k for i in items for k in i["calls"]],
-                        "first_line": line(said[0]) if said else "(tools only)",
-                        "last_line": line(said[-1]) if said else "(tools only)"})
+                        "first_line": line(said[0]) if said else ": (tools only)",
+                        "last_line": line(said[-1]) if said else ": (tools only)"})
         return out
 
     async def _find(self, ctx: ToolContext, key: str):
@@ -498,18 +547,21 @@ class PastConversations:
                          "result."] = "names",
     ) -> ToolResult:
         """Read one earlier conversation in order: {{username}}'s messages, your answers,
-        and the tools you used, each message after the name of who wrote it ({{username}},
-        or {{name}} for yours). A long one comes in slices: `earlier:` and `later:` lines
+        and the tools you used. Each message is one block from <message n="its number"
+        at="its time" from="who wrote it"> to </message>, its tool calls inside it; your
+        own carry yours="yes". A long one comes in slices: `earlier:` and `later:` lines
         read on. A tool call's id reads it raw with past_conversations__read_tool_call."""
         from ..backends import tokens
         conv, wrong = await self._find(ctx, conversation)
         if wrong:
             return wrong
-        cid = conv["id"]
-        items, ended, lock, cls = await ctx.store.read(
+        cid, here = conv["id"], ctx.conversation_id
+        items, ended, lock, cls, subs = await ctx.store.read(
             lambda c: (_items(c, cid), _ended(c, cid, conv["trigger_key"]),
-                       conversations.lock_archived(c), classify.of(c, [cid])))
-        lines = [self._item(i, tools) for i in items]
+                       conversations.lock_archived(c), classify.of(c, [cid]),
+                       sub_agents(c, [cid, here])))
+        lines = [self._item(i, tools, self._who(i["message"]["role"], i["message"]["author"],
+                                                cid, subs, here)) for i in items]
         # counted as the result backstop counts a tool result (turns/tools.py _capped), so
         # the backstop never cuts messages out of a slice's middle; FRAME holds its head
         # and its earlier: and later: lines
@@ -541,12 +593,11 @@ class PastConversations:
                                                  "title": conv["title"] or "Untitled",
                                                  "messages": len(picked), "class": cls})
 
-    def _item(self, i: dict, tools: str) -> str:
+    def _item(self, i: dict, tools: str, who: tuple[str, bool]) -> str:
+        """One message of a read as its block (`block`), its tool calls inside it."""
         m = i["message"]
         text = (m["content"] or "").strip()
-        head = (f"#{i['n']} {self._at(m['created_at'])} "
-                f"{self._who(m['role'], m['author'])}")
-        out = [f"{head}: {text}" if text else head]
+        out = [text] if text else []
         for k in i["calls"]:
             n = k["pictures"]
             out.append(f"    call {k['id']} {_named(k['name'])} {k['state']}{_job(k)}"
@@ -561,7 +612,7 @@ class PastConversations:
                     out.append(f"      job result, first line: {first}")
                 if n:
                     out.append("      " + _picture_line(n))
-        return "\n".join(out)
+        return block(i["n"], self._at(m["created_at"]), *who, "\n".join(out))
 
     @tool()
     async def find_sent(

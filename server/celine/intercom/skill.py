@@ -276,23 +276,29 @@ class IntercomSkill:
         limit: Annotated[int, "At most this many threads."] = 20,
     ) -> ToolResult:
         """Your threads by who they are with, newest activity first, or one whole thread
-        by its number. with="user": every thread between {{username}} and any of your
+        by its number, each message a <message> block with who wrote it, your own with
+        yours="yes". with="user": every thread between {{username}} and any of your
         conversations, each with where it lives (kind, title, conversation id) and
         whether it waits for them. kind="job": your jobs, each with its conversation, its
         state and its result's first line."""
         cid = ctx.conversation_id
         if thread is not None:
-            msgs = await ctx.store.read(lambda c: rows.thread(c, thread, cid))
+            from ..skills.conversations import block
+            def fn(c):
+                msgs = rows.thread(c, thread, cid)
+                return msgs, _yours(c, cid, msgs)
+            msgs, mine = await ctx.store.read(fn)
             if not msgs:
                 return ToolResult(content=f"There is no thread #{thread}.", is_error=True)
             out = []
             for m in msgs:
                 head = header(m, self.cfg.user, self.tz) or \
                     f"[From {self.cfg.user} (#{m['id']})]\n"
-                at = when(m["created_at"], self.tz)
                 gone = " (cancelled)" if m["cancelled"] else ""
-                out.append(f"[{at}] to {m['to']}{gone}\n{head}{m['text']}")
-            return ToolResult(content="\n\n".join(out),
+                out.append(block(m["id"], when(m["created_at"], self.tz),
+                                 who(m, self.cfg.user), m["id"] in mine,
+                                 f"to {m['to']}{gone}\n{head}{m['text']}"))
+            return ToolResult(content="\n".join(out),
                               display={"thread": thread, "count": len(msgs)})
         limit = max(1, limit)
         if kind == "job":
@@ -516,6 +522,20 @@ def _named(c, stored: str, here: str, user: str) -> str:
         else:
             out.append(addr)
     return ", ".join(out)
+
+
+def _yours(c, cid: str, msgs: list[dict]) -> set[int]:
+    """The ids of `msgs` that the reader in conversation `cid` wrote: from any conversation
+    of the agent's own when it is the agent, from `cid` alone when it is a sub-agent (a
+    sub-agent's words are its own, not the agent's: skills/quotes.py)."""
+    convs = list({m["from"][6:] for m in msgs if m["from"].startswith("agent:")} | {cid})
+    sub = {r[0]: r[1] for r in c.execute(
+        f"SELECT id, agent_of FROM conversations WHERE id IN ({','.join('?' * len(convs))})",
+        convs)}
+    if sub.get(cid):
+        return {m["id"] for m in msgs if m["from"] == f"agent:{cid}"}
+    return {m["id"] for m in msgs if m["from"].startswith("agent:")
+            and m["from"][6:] in sub and not sub[m["from"][6:]]}
 
 
 def _here(c, cid: str, turn: str | None) -> dict | None:

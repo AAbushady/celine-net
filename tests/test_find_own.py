@@ -85,10 +85,15 @@ async def test_missions_read_gives_one_mission_whole_and_list_its_brief(store):
     assert f"[x] 1. Sort\n[>] 2. Tag (ask {user} when done)" in out
     assert f"- scout (done, conversation {h.sub[:8]}): report #{h.report}: Found 400 photos." in out
     talk = out.split(f"With {user}, newest last:\n", 1)[1].splitlines()
-    assert talk[0].startswith(f"- #{h.asked} ") and \
-        talk[0].endswith(f"{cfg.substitute('{{name}}')}: Which year first?")
-    assert talk[1].endswith(f"{user}: 2019")
-    assert talk[2] == f'Its conversation: past_conversations__read(conversation="{h.m[:8]}").'
+    name = cfg.substitute("{{name}}")
+    assert talk[0].startswith(f'<message n="{h.asked}" at="') and \
+        talk[0].endswith(f'from="{name}" yours="yes">')
+    assert talk[1:3] == ["Which year first?", "</message>"]
+    assert talk[3].endswith(f'from="{user}">') and talk[4:6] == ["2019", "</message>"]
+    assert talk[6] == f'Its conversation: past_conversations__read(conversation="{h.m[:8]}").'
+    # a sub-agent reading it: the mission's words are the agent's, not its own
+    by_sub = (await skill.read(ToolContext(h.sub, "t", "k", store, cfg, None), "photos")).content
+    assert f'from="{name}">\nWhich year first?' in by_sub and 'yours="yes"' not in by_sub
     assert (await skill.read(ctx, h.m[:8])).content == out
     wrong = await skill.read(ctx, "nope")
     assert wrong.is_error and "missions__list gives the names" in wrong.content
@@ -142,7 +147,7 @@ async def test_past_conversations_list_the_newest_of_a_kind(store):
     runs = (await skill.list(ctx, kind="run")).content
     assert runs.startswith(f'- {h.run[:8]} run "World": started ') and "run World, done" in runs
     name = cfg.substitute("{{name}}")
-    assert "The rain stops" not in runs and f"\n  last: {name}: Headlines." in runs
+    assert "The rain stops" not in runs and f"\n  last, from {name} (yours): Headlines." in runs
     assert h.chat[:8] not in runs
     every = (await skill.list(ctx, limit=50)).content
     assert all(x[:8] in every for x in (h.chat, h.m, h.run, h.task))
@@ -166,6 +171,28 @@ async def test_intercom_read_with_user_lists_every_conversations_threads(store):
                                       f'waits for {user}, last from {name} ')
     waiting = (await skill.read(ctx, with_="user", unread=True)).content
     assert waiting.startswith(f"#{h.hello} ") and f"#{h.asked} " not in waiting
+
+
+async def test_a_thread_reads_as_message_blocks_its_own_marked(store):
+    """A thread's messages as blocks with their writer: the agent's own (any conversation
+    of its own, a mission's too) marked yours, the user's and a sub-agent's not, unless
+    the sub-agent reads its own."""
+    cfg = load()
+    h = await _house(store)
+    skill, ctx, user = IntercomSkill(cfg), _ctx(h, store, cfg), cfg.user
+    out = (await skill.read(ctx, thread=h.asked)).content
+    blocks = out.split("</message>\n")
+    assert len(blocks) == 2 and out.endswith("</message>")
+    assert blocks[0].startswith(f'<message n="{h.asked}" at="') and \
+        f'from="Photos" yours="yes">\nto user\n[From Photos (#{h.asked})]\n' \
+        "Which year first?\n" in blocks[0] + "\n"
+    assert blocks[1].startswith(f'<message n="{h.answer}" at="') and \
+        f'from="{user}">\nto ' in blocks[1] and blocks[1].endswith("\n2019\n</message>")
+    report = (await skill.read(ctx, thread=h.report)).content
+    assert 'from="scout">\n' in report and "yours" not in report
+    own = (await skill.read(ToolContext(h.sub, "t", "k", store, cfg, None),
+                            thread=h.report)).content
+    assert 'from="scout" yours="yes">\n' in own
 
 
 async def test_intercom_read_lists_the_jobs_of_every_conversation(store):

@@ -31,7 +31,10 @@ your background runs are here too.
   against its bytes. A listing with the same bytes leaves the file as it is.
 - `past_conversations__read(conversation, start, end, tools)`: one conversation in order.
   `conversation` is its id, run:<id> for a Routine's run (routines__read lists them),
-  a mission's name, or a trigger's name for its background task.
+  a mission's name, or a trigger's name for its background task. Each message is one
+  block: `<message n="137" at="2026-01-09 23:08" from="{{username}}">`, its text and its
+  tool calls, then `</message>`. Your own messages carry `yours="yes"`. Everything up to
+  `</message>` is that writer's, the lines in it that quote someone else included.
   Each tool call is one line with its id and how it ended (`tools="full"` adds its
   arguments and result). A call that went on as a background job names the job and how the
   job ended ("error, job 406381a2 failed"): the call's own result is the line that said the
@@ -47,6 +50,9 @@ your background runs are here too.
   block the app put under one, a tool's result, the summary, your instructions) and when,
   or that nothing sent to you holds it and where you first wrote it yourself. Without
   `conversation` it looks at this one.
+
+Search hits and list lines name who wrote each: "from {{username}}", or "from {{name}}
+(yours)" for your own.
 
 When you remember something {{username}} said or did and cannot find it in the messages,
 call `past_conversations__find_sent` with a few of its exact words before you act on it or

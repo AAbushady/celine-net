@@ -247,20 +247,24 @@ class Missions:
         Returns: its status and note, the brief, where it reports, its time limits,
         what it delivered, its plan with each step's state, its sub-agents with their
         latest report, and the newest messages between it and {{username}} (what it
-        asked, what they answered)."""
+        asked, what they answered), each a <message> block as past_conversations__read
+        gives one, a long text cut short."""
+        from ..skills.conversations import block, sub_agents
         from ..sub_agents.store import agents_of
         store = ctx.store
 
         def fn(c):
             found = missions.find_sync(c, mission)
             if len(found) != 1:
-                return found, None, None, None
+                return found, None, None, None, False
             row = found[0]
             cid = row["conversation_id"]
             where = c.execute("SELECT title FROM conversations WHERE id=?",
                               (row["report_to"],)).fetchone() if row["report_to"] else None
-            return found, where, agents_of(c, cid, own=store.tool_words), _talk(c, cid)
-        found, where, subs, talk = await store.read(fn)
+            # a mission's messages are the agent's own, not a sub-agent's reading them
+            mine = not sub_agents(c, [ctx.conversation_id])
+            return found, where, agents_of(c, cid, own=store.tool_words), _talk(c, cid), mine
+        found, where, subs, talk, mine = await store.read(fn)
         if len(found) != 1:
             what = "matches more than one mission" if found else "is no mission"
             return ToolResult(content=f"{mission!r} {what}. missions__list gives the names.",
@@ -289,10 +293,12 @@ class Missions:
         if talk:
             lines.append("With {{username}}, newest last:")
             for m in talk:
-                by = "{{username}}" if m["from_addr"] == "user" else "{{name}}"
+                theirs = m["from_addr"] == "user"
                 waits = " (waits for {{username}})" if m["waits"] else ""
-                lines.append(f"- #{m['id']} {when(m['created_at'], tz)} {by}: "
-                             f"{one_line(m['text'], TALK_LINE)}{waits}")
+                lines.append(block(m["id"], when(m["created_at"], tz),
+                                   "{{username}}" if theirs else "{{name}}",
+                                   mine and not theirs, one_line(m["text"], TALK_LINE))
+                             + waits)
         lines.append(f"Its conversation: past_conversations__read(conversation=\"{cid[:8]}\").")
         return ToolResult(content=self.cfg.substitute("\n".join(lines)),
                           display={"mission": cid, "name": row["name"]})

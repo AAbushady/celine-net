@@ -1394,8 +1394,13 @@ out; `list(kind, limit)`, the newest conversations by `updated_at`; `list_day(da
 kind)`, an index of the conversations with messages on one day (`kind`, `KIND_SQL`:
 chat, mission, run, task, sub-agent); `read(conversation, start, end,
 tools)`, one conversation's active path in slices, from the end when `start` is left out,
-the conversation by id, `run:<id>`, a mission's name or a trigger's name;
-`read_tool_call(id, part)`, one earlier tool call whole.
+the conversation by id, `run:<id>`, a mission's name or a trigger's name, each message a
+block (`block`: `<message n at from>`, its text and tool calls, `</message>`, with
+`yours="yes"` on the reader's own; a closing tag in the text is broken, guard/mark.unclosed),
+the form missions__read's talk and intercom__read's thread take too, while a search hit or
+a list line says `from <name>` or `from <name> (yours)`; `read_tool_call(id, part)`, one
+earlier tool call whole. A sub-agent's replies are its own, under its name, not the
+agent's.
 
 `web` (`skills/web.py`, guide `guides/web.md`, its knobs `web.*`): `search(query,
 time_range, language, limit, page)` asks a self-hosted SearXNG (the address in
