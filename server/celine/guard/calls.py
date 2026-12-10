@@ -254,7 +254,9 @@ async def gated(v, turn, call, store, cfg, app):
             bastet.fill(cfg, bastet.DENIED if denied else bastet.UNANSWERED,
                         tool=call["name"]) if denied or late else \
             bastet.fill(cfg, bastet.NOT_ASKED, said=no)
-        return _gated(text, call["name"], rule="confirm")
+        if (denied or late) and v.ask.get("said"):
+            text += " " + bastet.fill(cfg, bastet.ASKED_WHY, said=v.ask["said"])
+        return _gated(text, call["name"], rule=v.rule)
     if v.freeze and app is not None:
         # the freeze stops this turn too: it finishes (the owner hears it) all the same
         with anyio.CancelScope(shield=True):

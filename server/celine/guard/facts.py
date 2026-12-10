@@ -526,6 +526,71 @@ async def typing_sites(store, turn: dict, call: dict) -> list[str]:
     return [h for h in [*opened, await _tab_host(store, turn, call)] if h]
 
 
+# ---- what asks the owner first ([confirm] cards, keys, note_deletes in rules.py) ------------
+
+NOTE_DELETE = "notebook__delete"
+
+
+def card_in(sent: list[str]) -> str | None:
+    """The last four digits of the first card number in what a call sends (cards), None
+    without one."""
+    found = cards("\n".join(sent))
+    return _digits(found[0])[-4:] if found else None
+
+
+def key_in(sent: list[str]) -> str | None:
+    """Text shaped like a key or a token in what a call sends (errors.shaped), as its first
+    letters and the mask (sk-****), None without any."""
+    from ..errors import shaped
+    token = shaped("\n".join(sent))
+    if token is None:
+        return None
+    if token.startswith("Bearer"):
+        return "Bearer ****"
+    head = re.match(r"github_pat_|[A-Za-z]+[-_]", token)
+    return (head.group() if head else "") + "****"
+
+
+async def deletes_after_outside(store, turn: dict, call: dict) -> tuple[int, str | None]:
+    """(the notebook__delete calls of the turn since it first read text from outside, `call`
+    the last of them, where that text came from); (0, None) while it read none. Outside
+    text on the turn's path from its first message: a result labelled outside (sources.py)
+    or a line another sender wrote (its trigger too, sources.line_label)."""
+    from ..conversations import tree
+    from ..core.store import json_object
+    from .sources import line_label
+
+    def steps(c, chain: list[dict]):
+        """(call id, tool, outside label) of each line and call in order; a line's are
+        None but its label."""
+        for m in chain:
+            if m["role"] == "user":
+                yield None, None, line_label(m["intercom"])
+            elif m["role"] == "assistant":
+                for r in c.execute("SELECT id, name, display FROM tool_calls WHERE "
+                                   "message_id=? ORDER BY rowid", (m["id"],)):
+                    yield r["id"], r["name"], json_object(r["display"]).get("outside")
+
+    def fn(c) -> tuple[int, str | None]:
+        root = (c.execute("SELECT root_message_id FROM turns WHERE id=?",
+                          (turn["id"],)).fetchone() or [None])[0]
+        try:
+            chain = tree.path(c, turn["conversation_id"])
+        except KeyError:                            # the conversation is gone
+            return 0, None
+        at = next((i for i, m in enumerate(chain) if m["id"] == root), None)
+        source, n = None, 0
+        for k, name, label in steps(c, chain[at:] if at is not None else []):
+            if k == call["id"]:
+                break
+            if source is not None and name == NOTE_DELETE:
+                n += 1
+            if source is None and isinstance(label, dict):
+                source = label.get("source") or "outside"
+        return (n + 1, source) if source is not None else (0, None)
+    return await store.read(fn)
+
+
 # ---- places off limits (rules.py [off_limits]) --------------------------------------------
 
 # browser steps that act on a page; the rest only look or move about (a locate acts when

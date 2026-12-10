@@ -13,7 +13,7 @@ from ..core.ids import iso, now
 from ..events import added
 from ..settings.files import Invalid
 from .owner import must
-from .rules import ALL, RULES, label
+from .rules import ALL, PASSABLE, label
 from ..core.event_types import GUARD_PASSES
 
 MOST_MINUTES = 7 * 24 * 60
@@ -39,8 +39,8 @@ async def make(store, *, by, rule: str, minutes: int,
     with one sentence on a bad rule or time. Every client hears it (global event
     guard.passes)."""
     must(by)
-    if rule != ALL and rule not in RULES:
-        raise Invalid("rule", f"'{rule}' is not a rule: {', '.join(RULES)} or all.")
+    if rule != ALL and rule not in PASSABLE:
+        raise Invalid("rule", f"'{rule}' is not a rule: {', '.join(PASSABLE)} or all.")
     if isinstance(minutes, bool) or not isinstance(minutes, int) or \
             not 1 <= minutes <= MOST_MINUTES:
         raise Invalid("minutes", f"This must be a whole number from 1 to {MOST_MINUTES}.")

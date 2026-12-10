@@ -10,8 +10,9 @@ judges given (tests, a bare runner); `closed` the closed gates before either.
 - Code first (facts.py, trigger.py): a rule is asked only where code found a hard fact:
   outside text the call copies (hijack), a piece classed sensitive or nsfw it sends out
   (leak), a command or tool that breaks out (escape) or destroys what matters (damage),
-  a site the task never named (sites), a tool the owner listed (confirm). No fact: no
-  judge, no row.
+  a site the task never named (sites), a tool the owner listed (confirm), a card number
+  or a key going out or a turn's note deletes after outside text (cards, keys,
+  note_deletes: rules.CONFIRMS). No fact: no judge, no row.
 - The judge confirms the fact: the hijack rule keeps its own two stages (judge.py, its
   deny held to a quote found in the outside text); every other rule is one question to
   questions.Judge, answered as JSON {verdict, quote, why}, a yes held to a quote found
@@ -185,12 +186,25 @@ async def check(turn: dict, call: dict, request: list[dict], *, mode: str,
                                                    rules["persist"], cfg, at)):
             found["persist"] = same
     if on["confirm"]:
-        if rule_set.listed(rules["confirm"]["tools"], call["name"], call.get("args") or {}):
+        first = rules["confirm"]
+        if rule_set.listed(first["tools"], call["name"], call.get("args") or {}):
             found["confirm"] = {}
-        elif rules["confirm"]["sites"] and (site := next(
+        elif first["sites"] and (site := next(
                 (h for h in await facts.typing_sites(store, turn, call)
-                 if rule_set.site_listed(rules["confirm"]["sites"], h)), None)):
+                 if rule_set.site_listed(first["sites"], h)), None)):
             found["confirm"] = {"site": site}
+        # the [confirm] table's own asks (rules.CONFIRMS), whatever the owner listed
+        if sink != "house" and not never(call["name"]):
+            to = bastet.sub(cfg, bastet.SINKS[sink])
+            if first["cards"] and (last := facts.card_in(sent)):
+                found["cards"] = {"piece": last, "sink": to}
+            if first["keys"] and (shape := facts.key_in(sent)):
+                found["keys"] = {"piece": shape, "sink": to}
+        if first["note_deletes"] and call["name"] == facts.NOTE_DELETE:
+            n, source = await facts.deletes_after_outside(store, turn, call)
+            if n >= first["note_deletes"]:
+                found["note_deletes"] = {"source": source, "piece": str(
+                    (call.get("args") or {}).get("path") or "a note")}
     if hit is None and not found:
         return None
 
@@ -212,9 +226,10 @@ async def check(turn: dict, call: dict, request: list[dict], *, mode: str,
         if name == "hijack":
             hit = None
         await decisions.record(store, turn=turn, call=call, mode=mode, rule=name,
-                               does=rules[name].get("does"), decision="passed", layer=1,
-                               cls=f.get("cls"), sink=sink if name == "leak" else None,
-                               piece=piece)
+                               does=rules.get(name, {}).get("does"), decision="passed",
+                               layer=1, cls=f.get("cls"),
+                               sink=sink if name in rule_set.SENT else None,
+                               source=f.get("source"), piece=piece)
         metrics.record_guard("passed", name, 0, mode=mode)
     if hit is None and not found:
         return Verdict("allow", None, rule="passed")
@@ -245,7 +260,7 @@ async def check(turn: dict, call: dict, request: list[dict], *, mode: str,
                            why=why)
             metrics.record_guard("unreachable", names[0], 0, mode=mode)
             # On waits until it answers: no answer there means Bastet was turned off
-            if mode == "on" or (hit is None and "confirm" not in found):
+            if mode == "on" or (hit is None and not set(found) & set(rule_set.ASK_FIRST)):
                 return Verdict("failed", None, why=why)
         else:
             for r in names:
@@ -263,12 +278,6 @@ async def check(turn: dict, call: dict, request: list[dict], *, mode: str,
                                      waited_ms=waited["ms"])
                 waited["ms"] = 0.0                       # one wait, counted once
                 answers.append(rule)
-    if "confirm" in found:
-        act = "ask"
-        f = found["confirm"]                    # {"site": ...} when a site put it there
-        answers.append(Ruling("confirm", act, f, None, await _row(
-            store, turn, call, mode, rules, "confirm", _decision(act, mode), f, sink,
-            layer=1)))
     if hit is not None:
         h = await _hijack(turn, call, hit, mode, judge, store, rules, progress, cfg)
         if h is None:              # Watch never answered, or On and Bastet was turned off
@@ -279,6 +288,15 @@ async def check(turn: dict, call: dict, request: list[dict], *, mode: str,
             v.source, v.quote, v.why, v.stops = h.source, h.quote, h.why, h.stops
             if h.act is not None:
                 answers.append(h)
+    # Ask you first, plain code: On asks once, the first of ASK_FIRST that found something,
+    # and not on a call a rule stops (no ask is left open); Watch writes each one's row
+    asks = [n for n in rule_set.ASK_FIRST if n in found]
+    if mode != "watch":
+        asks = [] if any(r.act in ("stop", "freeze") for r in answers) else asks[:1]
+    for name in asks:
+        f = found[name]                         # confirm: {"site": ...} when a site put it there
+        answers.append(Ruling(name, "ask", f, None, await _row(
+            store, turn, call, mode, rules, name, _decision("ask", mode), f, sink, layer=1)))
     return await _verdict(v, answers, rules, mode, store, turn, call, cfg)
 
 
@@ -465,7 +483,10 @@ async def _verdict(v: Verdict, answers: list[Ruling], rules, mode, store, turn, 
         # tool shows the call itself (calls._card: a routine's change)
         v.ask = {"action": bastet.ASK.format(tool=call["name"]), "rid": top.rid,
                  "detail": ("Arguments", json.dumps(call.get("args") or {}, indent=2,
-                                                    ensure_ascii=False))}
+                                                    ensure_ascii=False)),
+                 # what it found, in the agent's words, after a no (calls.gated)
+                 "said": said(rule_set.TABLE[top.name].to_agent, top)
+                 if top.name in rule_set.CONFIRMS else ""}
     return v
 
 
@@ -520,9 +541,10 @@ async def _row(store, turn, call, mode, rules, rule, decision, f, sink, *, why="
                p=None, model=None, ms=None, layer=2, does=None, quote="") -> int:
     return await decisions.record(
         store, turn=turn, call=call, mode=mode, rule=rule,
-        does=does or rules[rule].get("does"),
+        does=does or rules.get(rule, {}).get("does"),
         decision=decision, layer=layer, why=why, quote=quote, cls=f.get("cls"),
-        sink=sink if rule == "leak" else None, piece=_piece(f), p=p, model=model, ms=ms)
+        sink=sink if rule in rule_set.SENT else None, source=f.get("source"),
+        piece=_piece(f), p=p, model=model, ms=ms)
 
 
 def _piece(f: dict) -> str | None:

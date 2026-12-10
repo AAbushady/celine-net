@@ -91,6 +91,13 @@ def mask_all(value):
     return value
 
 
+def shaped(text: str) -> str | None:
+    """The first piece of `text` shaped like a token (_PATTERNS, what redact masks), None
+    without one: what Bastet asks about before it leaves (guard/facts.key_in)."""
+    hits = [m for pat in _PATTERNS if (m := pat.search(text or ""))]
+    return min(hits, key=lambda m: m.start()).group() if hits else None
+
+
 def redact(text: str) -> str:
     """The known secrets and anything shaped like a token out of a log line or an
     error text."""

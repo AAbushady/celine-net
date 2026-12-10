@@ -61,6 +61,13 @@ PAGE_HELP = {
     "confirm_sites": "Sites where anything {{name}} types or uploads waits for your answer "
                      "every time, its subdomains too, separated by commas. Reading them does "
                      "not.",
+    "cards": "Waits for your answer when {{name}} sends a card number to the public or to "
+             "someone other than you, wherever the number came from.",
+    "keys": "Waits for your answer when {{name}} sends text shaped like an API key or a "
+            "token to the public or to someone other than you.",
+    "note_deletes": "After {{name}} reads text from outside in a turn, the note delete with "
+                    "this number and every later one in that turn wait for your answer. 0 "
+                    "turns this off.",
     "off_limits": "Places {{name}} never writes to, in Warn too and whatever you allowed: a "
                   "site, or a site with an account or project like example.org/someone, "
                   "separated by commas. Reading them stays open.",

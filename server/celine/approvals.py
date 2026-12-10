@@ -9,11 +9,12 @@
   Nothing else asks:
   a new entry, a list of names, a placeholder, typing into its browser (only on the
   entry's own sites, browserd checks that every time), a lock.
-- `gate`, Bastet's confirm rule (guard/rules.py): a tool the user listed waits for their
-  answer every time. Its `ref` is Bastet's row, so her banner in the chat answers it too
-  (guard/banners.py). Its card holds the call's arguments under Details, or what the
-  call's skill shows of it (`ask_card`, guard/calls.py: a routine's change, field by
-  field, its prompt's changed lines under Details).
+- `gate`, Bastet's Ask you first (guard/rules.py ASK_FIRST): a tool the user listed waits
+  for their answer every time, and so do a card number or a key going out and a turn's
+  note deletes after outside text. Its `ref` is Bastet's row, so her banner in the chat
+  answers it too (guard/banners.py). Its card holds the call's arguments under Details,
+  or what the call's skill shows of it (`ask_card`, guard/calls.py: a routine's change,
+  field by field, its prompt's changed lines under Details).
 - `agent`, an edit of the agent itself (me__edit, skills/me.py): its persona, talk and slop list
   are in every chat, so every edit waits for the user, guard or no guard. A call the
   user already approved on Bastet's ask (`call`, its tool call id) is not asked again.
@@ -106,8 +107,9 @@ HELP = {
               "new password changes a live account, and a read token lets {{name}}'s "
               "commands read a site as that account. These vault steps always wait for "
               "you."),
-    "gate": ("You put this tool or site on Ask you first in Settings, Guard. Take it off "
-             "that list to let it run without asking."),
+    "gate": ("Ask you first in Settings, Guard holds this step: a tool or site you listed, a "
+             "card number or a key going out, or a note delete after text from outside. "
+             "Change it there to let such steps run without asking."),
     "agent": ("{{name}}'s persona, example lines and banned words go into every chat, so "
               "every edit waits for you. You edit them yourself in Settings, {{name}}."),
     "share": ("Anyone with the link opens a public share, so each one waits for you. A "

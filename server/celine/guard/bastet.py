@@ -57,6 +57,8 @@ APPROVED = "Bastet: {{user}} said yes to this {tool} call."
 DENIED = "Not run: Bastet asked {{user}} first, and {{user}} said no to this {tool} call."
 UNANSWERED = ("Not run: Bastet asked {{user}} first, and {{user}} did not answer in time "
               "about this {tool} call.")
+# after DENIED or UNANSWERED on an ask of the [confirm] table's own (rules.CONFIRMS)
+ASKED_WHY = "Bastet asked because {said}."
 NOT_ASKED = "Not run. Bastet: {said}"      # the approvals' own sentence (another ask waits)
 UNFROZEN = "Bastet froze you at {at}: {what}. {{user}} unfroze you at {back}."
 # guard/chain.py: the second look said no to what froze it

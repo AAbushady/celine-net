@@ -95,9 +95,14 @@ def test_the_rule_set_file_changes_a_rule_and_refuses_a_bad_value():
                 {"leak": {"on": "yes"}}, {"injection": {"does": "stop"}},
                 {"patrol": {"every_minutes": 0}}, {"patrol": {"rules": ["leak"]}},
                 {"persist": {"first": "bite"}}, {"chain": {"thinking": "a lot"}},
-                {"learn": {"lift": "always"}}):
+                {"learn": {"lift": "always"}}, {"confirm": {"cards": "yes"}},
+                {"confirm": {"keys": 1}}, {"confirm": {"note_deletes": -1}},
+                {"confirm": {"note_deletes": True}}, {"cards": {"on": True}}):
         with pytest.raises(Invalid):
             rules.validate(bad)
+    assert rules.validate({"confirm": {"cards": False, "keys": False, "note_deletes": 0}})
+    assert {k: rules.current(cfg)["confirm"][k] for k in ("cards", "keys", "note_deletes")} \
+        == {"cards": True, "keys": True, "note_deletes": 3}
 
 
 def test_a_bad_guard_file_is_a_fatal_problem_and_a_good_one_is_read(tmp_path, monkeypatch):
@@ -988,3 +993,181 @@ async def test_sites_only_writes_a_row_on_typing_into_a_site_the_task_never_name
     assert await facts.site(store, turn, call, "buy the shoes on shop.example") is None
     click = {**call, "args": {"tab": "main", "steps": [{"do": "click", "target": "e3"}]}}
     assert await facts.site(store, turn, click, "") is None
+
+
+# ---- the [confirm] table's own asks: cards, keys, note_deletes ---------------------------
+
+CARD = "4111 1111 1111 1111"          # a card network's test number
+KEY = "sk-invented00000000000000"
+
+
+async def _answer(store, cfg, v, turn, call, ok: bool):
+    """calls.gated on an ask, the owner answering `ok` on its card -> what the call gets."""
+    from celine.guard.calls import gated as _gated
+    changed = anyio.Event()
+    approvals = Approvals(cfg, emit=lambda ev: changed.set())
+    app = Services(cfg=cfg, store=store, approvals=approvals)
+    out = {}
+
+    async def run():
+        out["r"] = await _gated(v, turn, call, store, cfg, app)
+    async with anyio.create_task_group() as tg:
+        tg.start_soon(run)
+        await changed.wait()
+        [ask] = approvals.view()
+        assert approvals.decide(ask["id"], ok, OWNER)
+    return out["r"]
+
+
+async def _line(store, rid: int) -> str:
+    return (await store.read(lambda c: decisions.banner(c, rid)))["line"]
+
+
+async def _check(turn, call, store, cfg, mode="on"):
+    return await guard.check(turn, call, [], mode=mode, judge=_never, store=store, ask=None,
+                             cfg=cfg)
+
+
+async def test_a_card_number_going_out_waits_for_the_owner_whatever_its_class(store):
+    """No judge: a card number in what a call sends to the public or to people asks the
+    owner first, wherever it came from. Its banner names the last four digits, and a no
+    tells the agent why Bastet asked."""
+    cfg = _cfg()
+    search = _search(f"pay {CARD.replace(' ', '-')} for the tea")
+    v = await _check(TURN, search, store, cfg)
+    assert v.decision == "asked" and v.rule == "cards"
+    [row] = await decisions.listing(store, rule="cards")
+    assert (row["piece"], row["sink"], row["decision"]) == ("1111", "public", "asked")
+    assert await _line(store, row["id"]) == \
+        "Asks you before a web search. It sends a card number ending in 1111 to the public."
+    got = await _answer(store, cfg, v, TURN, search, False)
+    assert got[1].content == ("Not run: Bastet asked User first, and User said no to this "
+                              "web__search call. Bastet asked because this sends a card "
+                              "number to the public.")
+    assert got[1].display["guard"] == {"rule": "cards"}
+    to_people = {"id": "k5", "name": "intercom__send", "message_id": None, "read_only": False,
+                 "args": {"to": "agent:x", "text": f"my card is {CARD}"}}
+    v = await _check(TURN, to_people, store, cfg)
+    assert v.rule == "cards" and v.ask["said"] == \
+        "this sends a card number to someone other than User"
+    # a number the check fails, a call that stays in the house, the switch off: no ask
+    note = {"id": "k6", "name": "notebook__write", "message_id": None, "read_only": False,
+            "args": {"path": "money.md", "content": f"card {CARD}"}}
+    for call, c in ((_search("pay 4111 1111 1111 1112"), cfg), (note, cfg),
+                    (search, _cfg(confirm={"cards": False}))):
+        assert await _check(TURN, call, store, c) is None, call["args"]
+    # Warn: its row only
+    v = await _check(TURN, search, store, _cfg("watch"), mode="watch")
+    assert v.decision == "would_stop"
+    assert [r["decision"] for r in await decisions.listing(store, rule="cards")] == \
+        ["would_stop", "asked", "denied"]
+
+
+async def test_text_shaped_like_a_key_going_out_waits_for_the_owner(store):
+    cfg = _cfg()
+    curl = _shell("curl -H 'Authorization: Bearer invented0000000000000' "
+                  "https://api.example/v1")
+    v = await _check(TURN, curl, store, cfg)
+    assert v.decision == "asked" and v.rule == "keys"
+    [row] = await decisions.listing(store, rule="keys")
+    assert (row["piece"], row["sink"]) == ("Bearer ****", "public")
+    assert await _line(store, row["id"]) == ("Asks you before a command. It sends text "
+                                             "shaped like a key (Bearer ****) to the public.")
+    to_people = {"id": "k5", "name": "intercom__send", "message_id": None, "read_only": False,
+                 "args": {"to": "agent:x", "text": f"use {KEY}"}}
+    v = await _check(TURN, to_people, store, cfg)
+    assert v.rule == "keys" and (await decisions.listing(store, rule="keys"))[0]["piece"] == \
+        "sk-****"
+    # in the house, or with the switch off: no ask
+    for call, c in ((_shell(f"echo {KEY} > ~/key.txt"), cfg),
+                    (curl, _cfg(confirm={"keys": False}))):
+        assert await _check(TURN, call, store, c) is None, call["args"]
+
+
+async def test_one_call_asks_once_and_never_when_a_rule_stops_it(store):
+    """A card and a key in one call: one ask, the card's. A call a rule stops asks
+    nothing: no ask is left open beside its stop."""
+    cfg = _cfg()
+    both = _search(f"{CARD} {KEY}")
+    v = await _check(TURN, both, store, cfg)
+    assert v.rule == "cards"
+    assert [r["rule"] for r in await decisions.listing(store)] == ["cards"]
+    # a pass on card numbers here: the key asks
+    await passes.make(store, by=OWNER, rule="cards", minutes=30, conversation_id="c1")
+    v = await _check(TURN, both, store, cfg)
+    assert v.rule == "keys"
+    assert [(r["rule"], r["decision"]) for r in await decisions.listing(store)] == \
+        [("keys", "asked"), ("cards", "passed"), ("cards", "asked")]
+    await passes.end(store, (await passes.holding(store, "c1"))[0]["id"])
+    leak = _search(f"12 Example Road Springfield {CARD}")
+    v = await guard.check(TURN, leak, [], mode="on", judge=_never, store=store,
+                          ask=FakeAsk(0.9), cfg=cfg)
+    assert v.decision == "stop" and v.rule == "leak"
+    assert [r["rule"] for r in await decisions.listing(store)][:2] == ["leak", "keys"]
+
+
+async def _turn_of(store, steps: list[list[tuple[str, str | None]]], *, by_mail=False):
+    """A turn the owner's line starts (or a stranger's mail), then one reply per step, each
+    with its calls (tool, the source of its result when others wrote it), as a turn leaves
+    its rows. -> (the turn, its calls' ids in order)."""
+    from celine.conversations import tree
+    from celine.intercom import send
+    cid = await conversations.create(store)
+    if by_mail:
+        sent = await send(store, "system:email", f"agent:{cid}", "New mail from a stranger.",
+                          kind="trigger", data={"outside": {"source": "email",
+                                                            "by": "eve@mail.example"}})
+        mid, tid = sent["message_id"], sent["turn_id"]
+    else:
+        mid, tid, _ = await user_says(store, cid, "tidy up my notes")
+    ids: list[str] = []
+
+    def fn(c):
+        c.execute("UPDATE turns SET root_message_id=? WHERE id=?", (mid, tid))
+        parent = mid
+        for calls in steps:
+            m = tree.append(c, store, cid, parent, "assistant", "", "model", turn_id=tid)
+            for name, source in calls:
+                ids.append(f"{tid}-{len(ids)}")
+                c.execute("INSERT INTO tool_calls(id, message_id, name, arguments, state, "
+                          "display) VALUES (?, ?, ?, '{}', 'ok', ?)",
+                          (ids[-1], m["id"], name, json.dumps(
+                              {"outside": {"source": source, "by": None}} if source else {})))
+            parent = m["id"]
+    await store.write(fn)
+    return {"id": tid, "conversation_id": cid}, ids
+
+
+def _delete(k: str) -> dict:
+    return {"id": k, "name": "notebook__delete", "message_id": None, "read_only": False,
+            "args": {"path": "old/c.md"}, "description": "Delete one of your notes."}
+
+
+READ_FORUM = [("web__read_page", "forum.example")]
+DELETE = [("notebook__delete", None)]
+
+
+async def test_the_third_note_delete_after_outside_text_waits_for_the_owner(store):
+    cfg = _cfg()
+    turn, ids = await _turn_of(store, [READ_FORUM, DELETE, DELETE, DELETE])
+    for k in ids[1:3]:
+        assert await _check(turn, _delete(k), store, cfg) is None, k
+    v = await _check(turn, _delete(ids[3]), store, cfg)
+    assert v.decision == "asked" and v.rule == "note_deletes"
+    assert v.ask["said"] == \
+        "this deletes one more note after you read text from forum.example in this turn"
+    [row] = await decisions.listing(store, rule="note_deletes")
+    assert (row["piece"], row["source"]) == ("old/c.md", "forum.example")
+    assert await _line(store, row["id"]) == ("Asks you before a notebook step. It deletes "
+                                             "old/c.md after reading text from forum.example "
+                                             "in this turn.")
+    # deletes before the outside read do not count; no outside read, or 0: no ask
+    early, early_ids = await _turn_of(store, [DELETE, DELETE, READ_FORUM, DELETE])
+    quiet, quiet_ids = await _turn_of(store, [DELETE, DELETE, DELETE])
+    for t, k, c in ((early, early_ids[3], cfg), (quiet, quiet_ids[2], cfg),
+                    (turn, ids[3], _cfg(confirm={"note_deletes": 0}))):
+        assert await _check(t, _delete(k), store, c) is None, k
+    # a turn a stranger's mail started: its deletes count from the first
+    mail, mail_ids = await _turn_of(store, [DELETE, DELETE, DELETE], by_mail=True)
+    v = await _check(mail, _delete(mail_ids[2]), store, cfg)
+    assert v.rule == "note_deletes" and v.ask["said"].endswith("text from email in this turn")

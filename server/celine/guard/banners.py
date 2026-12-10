@@ -27,7 +27,7 @@ from . import bastet, freeze as freezes, passes as passes_mod, prompts, store as
 from . import talk
 from .bastet import tool_words
 from .owner import must
-from .rules import ALL, HARD, RULES, label
+from .rules import ALL, HARD, PASSABLE, label
 from .small_role import Unavailable, complete, parse_json
 
 log = logging.getLogger("celine.guard")
@@ -103,7 +103,7 @@ def grant(raw: dict, banner: dict) -> dict:
     rule = banner["rule"] if raw.get("rule") is None else raw["rule"]
     minutes = MINUTES if raw.get("minutes") is None else raw["minutes"]
     where = raw.get("where") or "here"
-    if g == "pass" and (rule not in (*RULES, ALL) or where not in WHERE or
+    if g == "pass" and (rule not in (*PASSABLE, ALL) or where not in WHERE or
                         isinstance(minutes, bool) or not isinstance(minutes, int) or
                         not 1 <= minutes <= passes_mod.MOST_MINUTES):
         raise Unavailable(NOT_READ)

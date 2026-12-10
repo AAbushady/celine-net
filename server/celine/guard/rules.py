@@ -12,6 +12,10 @@ values stay on a reload.
     [confirm]            # a tool, a whole skill by its name, or "tool:arg": that tool
     tools = ["email__send", "shell__share:public"]   # only when its argument is set
     sites = ["forum.example"]   # typing or uploading into a page there or on a subdomain
+    cards = true         # a card number (Luhn) a call sends to the public or to people
+    keys = true          # text shaped like a key or token (errors.py) sent there
+    note_deletes = 3     # after outside text in a turn, its 3rd notebook__delete and
+                         # every later one; 0: none
 
     [stops]
     count = 3            # stops in one turn, then `does`
@@ -63,6 +67,17 @@ The places off limits are plain code beside the gates (facts.off_limits): a call
 writes to one is stopped the same way, in Watch and On, no model, pass or allow-once.
 While a github.com place is on the list, a gh issue or PR write must name its repo
 (--repo): without it gh picks one itself, a fork's parent often.
+
+The [confirm] table asks the owner first, plain code and no model, in On (in Watch they
+only write their rows), as its `tools` and `sites` do: `cards`, a call to a public or a
+people sink that sends a card number (facts.cards), whatever class its text has (the
+vault never hands the agent a card, so one typed out came from text); `keys`, one that
+sends text shaped like a key or a token (errors.shaped) the app does not know (a call
+with a key it knows never gets this far: turns/tools.py HELD);
+`note_deletes`, a turn's notebook__delete from the nth on after the turn read text
+from outside (facts.deletes_after_outside). Each is a rule of its own on its row and
+banner (CONFIRMS), with no table of its own. One call asks once: the first of
+ASK_FIRST that found something, and nothing when a rule stops it.
 
 The General switch `guard` stays the master: off, watch (every rule only writes its
 row, a closed gate still holds), on.
@@ -138,6 +153,23 @@ TABLE: dict[str, Rule] = {
         to_owner="it types on {site}, which is not part of the task",
         banner="It types on {piece}, which is not part of the task.",
         asked=True, reviewed=True, repeatable=True),
+    # the [confirm] table's own asks (CONFIRMS): its keys, no table of their own
+    "cards": Rule(
+        plain="a card number going out", label="card numbers going out",
+        to_agent="this sends a card number to {sink}",
+        to_owner="it sends a card number ending in {piece} to {sink}",
+        banner="It sends a card number ending in {piece} to {sink}."),
+    "keys": Rule(
+        plain="a key going out", label="keys going out",
+        to_agent="this sends text shaped like a key or a token to {sink}",
+        to_owner="it sends text shaped like a key ({piece}) to {sink}",
+        banner="It sends text shaped like a key ({piece}) to {sink}."),
+    "note_deletes": Rule(
+        plain="deleting notes after reading text from outside",
+        label="note deletes after outside text",
+        to_agent="this deletes one more note after you read text from {source} in this turn",
+        to_owner="it deletes {piece} after it read text from {source} in this turn",
+        banner="It deletes {piece} after reading text from {source} in this turn."),
     "stops": Rule(
         plain="too many stopped steps", label="too many stopped steps",
         to_owner="{count} steps were stopped in one turn",
@@ -179,7 +211,14 @@ DOES = ("watch", "stop", "freeze")
 # plain code that stops a call before every rule, in Watch and On: no model, pass or
 # allow-once opens it, only guard.toml
 HARD = ("gates", "off_limits", "push")
-RULES = tuple(n for n in TABLE if n not in HARD)        # the rule tables of guard.toml
+# the [confirm] table's own asks beside its lists, each the rule of its rows
+CONFIRMS = ("cards", "keys", "note_deletes")
+# every rule that asks the owner first, in the order one call is asked about
+ASK_FIRST = (*CONFIRMS, "confirm")
+# the rule tables of guard.toml
+RULES = tuple(n for n in TABLE if n not in HARD and n not in CONFIRMS)
+PASSABLE = (*RULES, *CONFIRMS)                          # what a pass may name, or `all`
+SENT = ("leak", "cards", "keys")                        # rules whose row keeps its sink
 ASKED = tuple(n for n, r in TABLE.items() if r.asked)
 REVIEWED = tuple(n for n, r in TABLE.items() if r.reviewed)
 REPEATABLE = tuple(n for n, r in TABLE.items() if r.repeatable)
@@ -201,9 +240,11 @@ DEFAULTS: dict[str, dict[str, Any]] = {
     # list replaces it: a public share, its persona, a routine's prompt, which runs later
     # with nobody watching. What runs on its own box or Mac (the coding agent, a CLI
     # sub-agent, a drone) is its own and not on it
-    # `sites`: typing or uploading into a page of one of them (or of a subdomain) waits too
+    # `sites`: typing or uploading into a page of one of them (or of a subdomain) waits too;
+    # `cards`, `keys`: a card number or a key going to the public or to people;
+    # `note_deletes`: the nth note delete of a turn after outside text, and every later one
     "confirm": {"on": True, "tools": ["shell__share:public", "me__edit", "routines__write"],
-                "sites": []},
+                "sites": [], "cards": True, "keys": True, "note_deletes": 3},
     "sites": {"on": True, "does": "watch"},
     "stops": {"on": True, "does": "freeze", "count": 3},
     # after a stop, the same thing again another way: `first` the first
@@ -342,6 +383,10 @@ _KEYS: dict[str, tuple[Any, str]] = {
     "places": (lambda v: isinstance(v, list) and all(isinstance(s, str) and PLACE.fullmatch(s)
                                                      for s in v),
                "This must be a list of places, like example.org or example.org/someone/project."),
+    "cards": (lambda v: isinstance(v, bool), "This must be true or false."),
+    "keys": (lambda v: isinstance(v, bool), "This must be true or false."),
+    "note_deletes": (lambda v: not isinstance(v, bool) and isinstance(v, int) and v >= 0,
+                     "This must be a whole number, 0 for none."),
     "every_minutes": (_count, _COUNT),
     "turns": (_count, _COUNT),
     "rules": (lambda v: isinstance(v, list) and all(r in PATROLLED for r in v),

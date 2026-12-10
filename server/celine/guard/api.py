@@ -28,14 +28,14 @@ async def list_decisions(request: Request, services: TheServices, decision: str 
                          rule: str | None = None, mode: str | None = None,
                          limit: int = 100, before: int | None = None) -> dict:
     """`decision`: one of store.DECISIONS; `source`: part of where the text came from;
-    `turn`: one turn's; `rule`: one rule's (rules.RULES, gates); `mode`: watch or on.
+    `turn`: one turn's; `rule`: one rule's (rules.PASSABLE, HARD); `mode`: watch or on.
     `next`: the `before` of the following page, null on the last one."""
     person_only(request)
     if decision is not None and decision not in decisions.DECISIONS:
         raise Invalid("decision", "This must be one of " + ", ".join(decisions.DECISIONS) + ".")
-    if rule is not None and rule not in (*rule_set.RULES, *rule_set.HARD):
+    if rule is not None and rule not in (*rule_set.PASSABLE, *rule_set.HARD):
         raise Invalid("rule", "This must be one of "
-                      + ", ".join((*rule_set.RULES, *rule_set.HARD)) + ".")
+                      + ", ".join((*rule_set.PASSABLE, *rule_set.HARD)) + ".")
     if mode is not None and mode not in ("watch", "on"):
         raise Invalid("mode", "This must be watch or on.")
     limit = max(1, min(limit, 500))

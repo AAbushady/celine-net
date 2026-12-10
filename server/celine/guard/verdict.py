@@ -52,7 +52,7 @@ class Verdict:
     text: str = ""                   # the sentence of a stop by a rule other than hijack
     note: str = ""                   # for the owner
     freeze: str = ""                 # why it is to be frozen (On only)
-    ask: dict | None = None          # confirm: {action, facts, why, short, rid}
+    ask: dict | None = None          # an ask first: {action, rid, detail, said}
     row: int | None = None           # the deciding row
 
     @property
