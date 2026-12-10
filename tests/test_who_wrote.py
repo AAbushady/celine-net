@@ -85,6 +85,11 @@ def test_the_summarys_input_names_the_user_only_over_what_the_user_typed():
     ]
     # a message handed over without its author reads as typed, as before
     assert compact.transcript([{"role": "user", "content": "hey"}], "Joe", "Celine") == ["Joe: hey"]
+    # a message with its number starts with it, as past_conversations__read counts
+    numbered = [{**it.as_dict(), "n": n} for it, n in ((typed, 12), (report, 13), (mine, 14))]
+    assert [b.split("\n")[0] for b in compact.transcript(numbered, "Joe", "Celine")] == [
+        "#12 Joe: I am tired.", compact.ADDED, "#13 [Report from scout (#4)]",
+        "#14 Celine: Rest then."]
 
 
 def test_the_summary_prompt_and_the_legend_say_whose_words_are_whose():
@@ -94,6 +99,10 @@ def test_the_summary_prompt_and_the_legend_say_whose_words_are_whose():
     told = prompts.fill(cfg, compact.__file__, "compact.md", words=100)
     assert f'"{user}:"' in told and f'"{compact.ADDED}"' in told
     assert f"quote {user} only from {user}'s own blocks" in told and name in told
+    # who said each thing stays named, with the number of its message
+    assert f'by name: {user} or {name}, never "you" or "I"' in told
+    assert "keep the number of the message it is in" in told and \
+        f'"{user} asked for the blue one (#12)"' in told
     text = legend.legend(cfg, guarded=False)
     assert f"{user} typed the text right under the time line" in text
     assert "your notes are your own writing" in text

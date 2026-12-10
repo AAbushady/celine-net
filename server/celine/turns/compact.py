@@ -216,18 +216,21 @@ def transcript(items: list[dict], user: str, name: str) -> list[str]:
     block says who wrote it: the user's name only over what the user typed, an Intercom
     message under its own header (it names its sender), and what the app added to the end
     of a message (its mind and memory blocks, its turn's tail) as a block of its own
-    under ADDED, so the agent's notes are never summarised as the user's words."""
+    under ADDED, so the agent's notes are never summarised as the user's words. A
+    message with a number (`n`, as past_conversations__read counts) starts with it:
+    "#12 Sam: ..."."""
     out: list[str] = []
     for it in items:
         role = it["role"]
         raw = it.get("content") or ""
+        num = f"#{it['n']} " if it.get("n") else ""
         files = " ".join(f"[attached {a.get('filename', 'a file')}]"
                          for a in it.get("attachments") or [])
         if role == "user":
             cut = len(raw) - (it.get("added") or 0)
             written = "\n".join(p for p in (raw[:cut].strip(), files) if p)
             typed = (it.get("author") or "user") == "user"
-            out.append(f"{user}: {written}" if typed else written)
+            out.append(num + (f"{user}: {written}" if typed else written))
             if added := raw[cut:].strip():
                 out.append(f"{ADDED}\n{added}")
             continue
@@ -239,7 +242,7 @@ def transcript(items: list[dict], user: str, name: str) -> list[str]:
             lines.append(f"({name} used {c['name']})\n"
                          + stub(c["name"], c.get("arguments"), c.get("result")))
         if lines:
-            out.append("\n".join(lines))
+            out.append(num + "\n".join(lines))
     return out
 
 

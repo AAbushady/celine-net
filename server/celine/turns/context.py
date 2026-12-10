@@ -239,6 +239,19 @@ def malformed(messages: list[dict], cid: str) -> str | None:
 AGENT_FIRST = "This chat starts with your message."   # history: before a reply that is first
 
 
+def numbers(chain: list[dict], calls: dict) -> dict[str, int]:
+    """The message number of each message of `chain` (a conversation's path from its
+    start) that has one, by id, as past_conversations__read counts: every message of the
+    user's or the agent's with words, and the agent's with tool calls."""
+    out: dict[str, int] = {}
+    for m in chain:
+        if m["role"] in ("user", "assistant") and (
+                (m["content"] or "").strip()
+                or (m["role"] == "assistant" and calls.get(m["id"]))):
+            out[m["id"]] = len(out) + 1
+    return out
+
+
 def _thought(it: "_Item") -> dict:
     """The agent's thinking on a reply, sent back with it every time: as
     reasoning_content (a Qwen chat template puts it back inside <think> for the exchange
@@ -457,11 +470,7 @@ class _Plan:
             # its address: which messages it stands for, in the numbers
             # past_conversations__read gives them, and how to read them (a summary is a
             # model's text: what it says can be checked against its messages)
-            calls = self.view["calls"]
-            last = sum(1 for m in self.chain[:self.start]
-                       if m["role"] in ("user", "assistant") and (
-                           (m["content"] or "").strip()
-                           or (m["role"] == "assistant" and calls.get(m["id"]))))
+            last = len(numbers(self.chain[:self.start], self.view["calls"]))
             head = (f"a summary of its messages #1 to #{last}, which a model wrote; the "
                     f"messages themselves are kept, {{{{username}}}} can still see them and "
                     f"past_conversations__read(conversation=\"{self.cid[:8]}\", start=1, "
@@ -911,9 +920,12 @@ async def _summarise(run: _Run, through_idx: int) -> None:
     await store.append_event(cid, CONTEXT_COMPACTING, {
         "trigger": trigger, "messages": len(covered), "through_message_id": through})
     prev = plan.compaction["text"] if plan.compaction else ""
+    # each message with its number, so the summary can say where a thing was said
+    num = numbers(plan.chain[: through_idx + 1], plan.view["calls"])
     try:
         text = await compact.summarize(
-            run.backend, run.cfg, prev, [it.as_dict() for it in covered],
+            run.backend, run.cfg, prev,
+            [{**it.as_dict(), "n": num.get(it.id)} for it in covered],
             window=run.win, focus=run.focus, cap_tokens=cap,
             input_share=run.policy.summary_input_share, limit=run.policy.summary_seconds)
     except compact.SummaryFailed as e:
