@@ -40,11 +40,12 @@ class Unreadable(Exception):
 
 
 async def complete(llm, text: str, body: dict, *, turn: dict | None = None,
-                   conversation_id: str | None = None,
-                   background: bool = False) -> tuple[str, dict | None, str]:
+                   conversation_id: str | None = None, background: bool = False,
+                   thinking: str = OFF) -> tuple[str, dict | None, str]:
     """(what the model wrote, its raw reply, the model) for one user message. `turn`
     (id, conversation_id): the turn it is asked in, None for the owner's own answer
-    (the banner reader)."""
+    (the banner reader). `thinking`: off, or a level (the hijack verdict's, guard.toml);
+    only the words after the thinking come back."""
     if llm is None:
         raise Unavailable("the app's model layer is not running.")
     tid = turn["id"] if turn and not background else None
@@ -53,7 +54,7 @@ async def complete(llm, text: str, body: dict, *, turn: dict | None = None,
                   llm.turn_priority.get(tid or "", Priority.AGENT),
                   conversation_id=turn["conversation_id"] if turn else conversation_id,
                   turn_id=tid, body=body,
-                  thinking=OFF, voice=False, fallback=False, label="Guard",
+                  thinking=thinking, voice=False, fallback=False, label="Guard",
                   first=not background)
     parts: list[str] = []
     raw = None

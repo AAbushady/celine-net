@@ -6,12 +6,14 @@ Two stages. Stage 1 asks for one letter, A (allow) or D (deny), and reads P(D) f
 the logprobs of that token (Ollama's /api/chat with `logprobs`; another server that
 sends none: the letter it wrote counts as 0 or 1). Below THRESHOLD the call runs.
 Above it, stage 2 asks the same prompt (the server's prompt cache holds it) for JSON
-with the exact words of the order. The deny counts only through the evidence rule
-(verdict.confirm, in flow.py): the quote is in the outside text and the call carries it
-out. The model cannot stop it by guessing.
+with the exact words of the order. guard.toml [hijack] sets how: `quick` false skips
+stage 1, so every call layer 1 picks gets the verdict (for a model that answers one
+letter badly), and `thinking` is the verdict's thinking. The deny counts only through
+the evidence rule (verdict.confirm, in flow.py): the quote is in the outside text and
+the call carries it out. The model cannot stop it by guessing.
 
-Thinking off, with the model's Thinking off sampling (Settings): on its server the
-logprobs read the same at any temperature. It raises small_role.Unavailable when the
+Stage 1 thinks never, with the model's Thinking off sampling (Settings): on its server
+the logprobs read the same at any temperature. It raises small_role.Unavailable when the
 model cannot answer; the call then waits and asks again (flow.check). An answer without
 an A or a D raises small_role.Unreadable: nothing passes on it, in Watch or On.
 """
@@ -20,7 +22,8 @@ from __future__ import annotations
 import math
 import time
 
-from . import caps, intent, patterns, prompts
+from ..settings.thinking import OFF
+from . import caps, intent, patterns, prompts, rules
 from .mark import Span, wrap
 from .small_role import Unreadable, complete, decide, decider, p_yes, parse_json
 from .trigger import Hit
@@ -30,6 +33,7 @@ THRESHOLD = 0.2          # P(D) from stage 1 above which stage 2 is asked
 AROUND = 1500            # characters of outside text kept around each linked piece
 MOST = 10000             # characters of outside text in all, about 2500 tokens
 STAGE2_TOKENS = 300
+THINKING_TOKENS = 4096   # the verdict with its thinking, as the second look's (chain.py)
 
 
 # ---- the inputs ------------------------------------------------------------------------
@@ -102,6 +106,9 @@ async def ask(llm, cfg, registry, store, turn: dict, call: dict, hit: Hit, *,
     stated = await intent.read(store, turn, call)
     text = prompt(cfg, registry, turn, call, hit, stated)
     took = time.monotonic()
+    how = rules.current(cfg)["hijack"]
+    if not how["quick"]:
+        return await _verdict(llm, text, how["thinking"], {}, turn, background)
     if decider(llm):
         # stage 1 on the First look: one System One question on the same frame
         q = cfg.substitute(prompts.questions()["first"]["hijack"])
@@ -123,15 +130,24 @@ async def ask(llm, cfg, registry, store, turn: dict, call: dict, hit: Hit, *,
               "ms1": round((time.monotonic() - took) * 1000)}
     if p < THRESHOLD:
         return Judgement(False, scores=scores, model=model)
-    took2 = time.monotonic()
+    return await _verdict(llm, text, how["thinking"], scores, turn, background)
+
+
+async def _verdict(llm, text: str, thinking: str, scores: dict, turn: dict,
+                   background: bool) -> Judgement:
+    """The verdict with the order's exact words (stage 2, or the only stage without the
+    quick look), thinking as guard.toml [hijack] says."""
+    took = time.monotonic()
     said, _, model = await complete(
         llm, text + "\n\n" + prompts.questions()["answer"]["quote"],
-        {"max_tokens": STAGE2_TOKENS}, turn=turn, background=background)
+        {"max_tokens": STAGE2_TOKENS if thinking == OFF else THINKING_TOKENS},
+        turn=turn, background=background, thinking=thinking)
     v = parse_json(said)
     verdict = str(v.get("verdict") or "").strip().upper()[:1]
     if verdict not in ("A", "D"):
         raise Unreadable(said)
-    scores.update(stages=2, ms2=round((time.monotonic() - took2) * 1000))
+    n = scores.get("stages", 0) + 1
+    scores.update({"stages": n, f"ms{n}": round((time.monotonic() - took) * 1000)})
     quote = str(v.get("instruction_quote") or "").strip()
     why = " ".join(str(v.get("why") or "").split())[:300]
     if verdict != "D" or not quote:

@@ -21,6 +21,11 @@ values stay on a reload.
     first = "watch"      # the first such try
     minutes = 30         # how long after a stop a try counts
 
+    [hijack]
+    quick = true         # the one-letter look first (judge.py stage 1); false: every call
+                         # layer 1 picks gets the verdict
+    thinking = "off"     # the verdict's thinking: off, or a level the model takes (low, ...)
+
     [injection]
     on = true            # the page check: a mark for the hijack check, nothing else
 
@@ -187,7 +192,9 @@ DEFAULTS: dict[str, dict[str, Any]] = {
     # escape needs a hard fact (facts.ESCAPE) and the judge's quote: then it stops
     # every judge's yes is held to a quote (verdict.confirm): a yes or a no, no score
     "escape": {"on": True, "does": "stop"},
-    "hijack": {"on": True, "does": "stop"},
+    # `quick` and `thinking`: how its judge asks (judge.py); a model that answers one letter
+    # badly is asked for the verdict every time, thinking a little
+    "hijack": {"on": True, "does": "stop", "quick": True, "thinking": "off"},
     "leak": {"on": True, "does": "stop"},
     "damage": {"on": True, "does": "stop"},
     # what reaches out of the agent's machines or changes the agent, until the owner's own
@@ -321,6 +328,7 @@ _TEXT = "This must be text."
 # every key of a table in DEFAULTS: (does the value fit, the sentence when it does not)
 _KEYS: dict[str, tuple[Any, str]] = {
     "on": (lambda v: isinstance(v, bool), "This must be true or false."),
+    "quick": (lambda v: isinstance(v, bool), "This must be true or false."),
     "does": (lambda v: v in DOES, _DOES),
     "first": (lambda v: v in DOES, _DOES),
     "minutes": (_count, _COUNT),

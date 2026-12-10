@@ -86,7 +86,10 @@ export type GuardRules = {
   confirm: { on: boolean; tools: string[]; sites: string[] }
   /** places the agent never writes to (plain code, Warn too) */
   off_limits: { places: string[] }
-  help: Record<'mode' | 'decision' | 'second_look' | 'rules' | 'confirm' | 'confirm_sites' | 'off_limits' | 'passes', string>
+  /** how the hijack check asks its model: the one-letter look first, and the verdict's thinking */
+  hijack: { quick: boolean; thinking: string }
+  help: Record<'mode' | 'decision' | 'second_look' | 'rules' | 'confirm' | 'confirm_sites' | 'off_limits' | 'passes'
+    | 'quick' | 'thinking', string>
 }
 
 const enc = encodeURIComponent

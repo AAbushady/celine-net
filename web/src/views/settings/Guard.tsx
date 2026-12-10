@@ -39,6 +39,10 @@ const TEXTS: { field: BastetField; title: (name: string) => string; hint: string
 
 const useTexts = () => useResource(() => guardApi.texts().then(r => r.texts), [], { events: ev => ev.type === 'guard.texts.changed' })
 
+/** the hijack verdict's thinking: off, or a level its model is asked at (settings/thinking.py fit) */
+const THINKING = [{ value: 'off', label: 'Off' }, { value: 'low', label: 'Low' },
+                  { value: 'medium', label: 'Medium' }, { value: 'high', label: 'High' }]
+
 export function Guard() {
   const online = useOnline()
   const name = useAgent()?.name ?? ''
@@ -116,6 +120,13 @@ function Rules({ rules, set, disabled }: { rules: GuardRules; set: (r: GuardRule
           <Segmented label={r.label} value={r.act} options={rules.acts} disabled={disabled || save.busy} onChange={v => act(r.rule, v)} />
         </Field>
       ))}
+      {/* how the hijack check asks its model (guard.toml [hijack] quick, thinking) */}
+      <Switch label="Quick look first" help={rules.help.quick} checked={rules.hijack.quick}
+              disabled={disabled || save.busy} onChange={v => void save.run({ hijack: { quick: v } })} />
+      <Field label="Thinking before a verdict" group help={rules.help.thinking}>
+        <Segmented label="Thinking before a verdict" value={rules.hijack.thinking} options={THINKING}
+                   disabled={disabled || save.busy} onChange={v => void save.run({ hijack: { thinking: v } })} />
+      </Field>
       <ListField label="Ask you first" help={rules.help.confirm} disabled={disabled} {...list('tools')} />
       <ListField label="Ask you first on these sites" help={rules.help.confirm_sites} disabled={disabled} {...list('sites')} />
       <ListField label="Off limits" help={rules.help.off_limits} disabled={disabled} {...places} />

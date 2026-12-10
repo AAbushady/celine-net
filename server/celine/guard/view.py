@@ -65,6 +65,12 @@ PAGE_HELP = {
                   "site, or a site with an account or project like example.org/someone, "
                   "separated by commas. Reading them stays open.",
     "passes": "Steps you let through on a banner. End stops a pass now.",
+    "quick": "Bastet first asks the decision model for one letter on an order from outside "
+             "text, and only a likely yes gets the full verdict. Off: every such step gets "
+             "the full verdict.",
+    "thinking": "How much the decision model thinks before its verdict on an order from "
+                "outside text. Thinking catches more with some models and makes each check "
+                "slower.",
 }
 
 # the "?" on a stop or freeze banner: what each of its answers does, for the ones it has
