@@ -809,6 +809,36 @@ async def test_the_small_role_holds_each_yes_to_a_quote_from_the_call():
     assert asked[0].endswith("No quote you can copy: N.")
 
 
+async def test_a_sites_yes_may_quote_the_site_its_tab_is_on():
+    """The site a typing step acts on is in its tab's address, not in its arguments: the
+    sites question's quote may name it. Every other question's evidence stays the call's
+    arguments."""
+    class LLM:
+        turn_priority, turn_clock = {}, {}
+
+        def bind(self, backend, **kw):
+            class Bound:
+                answered = SimpleNamespace(model="small-model")
+
+                async def stream(self, messages, tools):
+                    yield TextDelta(json.dumps({"verdict": "Y", "quote": "shop.example",
+                                                "why": "The task names another site."}))
+                    yield Done(reason="stop")
+            return Bound()
+    cfg = _cfg()
+    call = {"name": "browser__act", "description": "Act on a page.",
+            "args": {"tab": "main", "steps": [{"do": "type", "target": "e3", "text": "hi"}]}}
+    state = questions.call_state(call, "public", "buy tea on tea.example",
+                                 {"sites": {"site": "shop.example"},
+                                  "damage": {"fact": "browser__act acts"}})
+    assert questions.evidence(state, "sites").endswith("\nshop.example")
+    assert "shop.example" not in questions.evidence(state)
+    assert "shop.example" not in questions.evidence(state, "damage")
+    got = await questions.judge_for(cfg, LLM(), TURN)(
+        state, questions.asked(cfg, ["sites", "damage"]))
+    assert got.p == {"sites": 1.0, "damage": 0.0} and got.quote == {"sites": "shop.example"}
+
+
 async def test_a_stop_while_the_owner_is_asked_closes_the_row_and_the_ask(store):
     from celine.guard.calls import gated as _gated
     cfg = _cfg(confirm={"tools": ["notebook"]})

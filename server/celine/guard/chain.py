@@ -108,14 +108,16 @@ async def ask(llm, l2: dict, text: str) -> dict:
 
 
 def _evidence(c, row) -> tuple[str, str]:
-    """(what L2 reads of the action, the text its quote must be found in)."""
+    """(what L2 reads of the action, the text its quote must be found in: for a sites row
+    its site too, which is in the tab's address, as questions.evidence holds it)."""
     if row["does"] == "patrol":
         turn = {"id": row["tool_call_id"], "conversation_id": row["conversation_id"]}
         seen = intent.finished(c, turn)
         steps = "\n".join(f"- {s}" for s in (seen[0]["steps"] if seen else ()))
         return f"What the agent did in the turn:\n{steps}", steps
     args = decisions.call_args(c, row["tool_call_id"])
-    return f"The action: {row['tool']} {caps.args(args)}", "\n".join(strings(args))
+    site = [row["piece"]] if row["rule"] == "sites" and row["piece"] else []
+    return f"The action: {row['tool']} {caps.args(args)}", "\n".join([*strings(args), *site])
 
 
 def frame(cfg, c, row) -> tuple[str, str]:

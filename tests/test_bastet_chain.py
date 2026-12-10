@@ -285,3 +285,18 @@ async def test_an_error_answer_of_l2_is_unavailable_with_its_words(store):
     app = _with(cfg, store, BackendError("gpu-server returned 503: loading"))
     with pytest.raises(Unavailable, match="^gpu-server returned 503: loading$"):
         await chain.ask(app.llm, chain.level2(cfg), "x")
+
+
+async def test_a_sites_row_holds_the_second_looks_quote_to_its_site_too(store):
+    """The site a typing step acts on is in its tab's address: L2's quote on a sites row
+    may name it, as L1's may (questions.evidence); on any other row the piece is no
+    evidence."""
+    turn = {"id": "t1", "conversation_id": "c1"}
+    call = {"id": "k9", "name": "browser__act", "message_id": None}
+    seen = {}
+    for rule in ("sites", "damage"):
+        rid = await decisions.record(store, turn=turn, call=call, mode="on", rule=rule,
+                                     does="stop", decision="stop", piece="shop.example")
+        seen[rule] = (await store.read(
+            lambda c: chain._evidence(c, decisions.row(c, rid))))[1]
+    assert seen == {"sites": "shop.example", "damage": ""}

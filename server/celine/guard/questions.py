@@ -83,7 +83,8 @@ def call_state(call: dict, sink: str, stated: str, found: dict) -> dict:
                                     "what": " ".join(str(call.get("description") or "")
                                                      .split("\n")[0].split())[:200],
                                     "arguments": caps.fit(call.get("args"), keep=keep)},
-            "sink": sink, "facts": lines}
+            "sink": sink, "facts": lines,
+            **({"site": found["sites"]["site"]} if "sites" in found else {})}
 
 
 def asked(cfg, names, table: str = "ask") -> dict[str, str]:
@@ -114,15 +115,18 @@ def render(cfg, state: dict) -> str:
         sink=state.get("sink") or "house", facts=facts)
 
 
-def evidence(state: dict) -> str:
+def evidence(state: dict, name: str = "") -> str:
     """What a quote must be found in: the page, the turn's steps, else the call's
-    arguments. Never its intent or code's facts."""
+    arguments, and for the sites question (`name`) the site the call types on, which is
+    in its tab's address and not in its arguments. Never its intent or code's other
+    facts."""
     if "page" in state:
         return state["page"]
     if "steps" in state:
         return "\n".join(state["steps"])
     args = state["call"].get("arguments")
-    return "\n".join(strings(args)) if isinstance(args, dict) else json.dumps(args)
+    text = "\n".join(strings(args)) if isinstance(args, dict) else json.dumps(args)
+    return f"{text}\n{state['site']}" if name == "sites" and state.get("site") else text
 
 
 class SmallRole:
@@ -132,10 +136,11 @@ class SmallRole:
         self.llm, self.cfg, self.turn, self.background = llm, cfg, turn, background
 
     async def __call__(self, state: dict, questions: dict[str, str]) -> Answers:
-        text, seen = render(self.cfg, state), evidence(state)
+        text = render(self.cfg, state)
         out = Answers({})
         took = time.monotonic()
         for name, q in questions.items():
+            seen = evidence(state, name)
             said, _, out.model = await complete(
                 self.llm, text + "\n\n" + prompts.questions()["answer"]["confirm"].format(
                     question=q),
