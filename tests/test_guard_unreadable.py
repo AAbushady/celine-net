@@ -34,7 +34,7 @@ async def test_a_question_answer_without_a_y_or_n_verdict_is_unreadable_in_both_
         monkeypatch, background):
     monkeypatch.setattr(questions, "complete", _answers("sure thing"))
     monkeypatch.setattr(questions, "render", lambda cfg, state: "")
-    monkeypatch.setattr(questions, "evidence", lambda state: "")
+    monkeypatch.setattr(questions, "evidence", lambda state, name="": "")
     with pytest.raises(small_role.Unreadable, match="sure thing"):
         await questions.SmallRole(None, None, TURN, background=background)({}, {"leak": "q"})
 
@@ -74,7 +74,7 @@ async def test_no_judge_and_not_the_reader_ask_for_a_json_mode(monkeypatch):
     asked = _answers(json.dumps({"verdict": "N"}))
     monkeypatch.setattr(questions, "complete", asked)
     monkeypatch.setattr(questions, "render", lambda cfg, state: "")
-    monkeypatch.setattr(questions, "evidence", lambda state: "")
+    monkeypatch.setattr(questions, "evidence", lambda state, name="": "")
     await questions.SmallRole(None, None, TURN)({}, {"leak": "q"})
     read = _answers(json.dumps({"grant": "keep"}))
     monkeypatch.setattr(banners, "complete", read)
