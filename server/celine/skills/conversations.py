@@ -696,7 +696,7 @@ class PastConversations:
             "own": own is not None})
 
     @tool()
-    async def who_said(
+    async def find_writer(
         self,
         ctx: ToolContext,
         words: Annotated[str, "The words as they were written, a few or a line. Capitals "
@@ -706,7 +706,7 @@ class PastConversations:
         intercom: {{username}}, you, a sub-agent or someone else, or the tool's result
         that showed them to you. Before you say who said something you are not sure of,
         look it up.
-        Example: past_conversations__who_said(words="try the next one whenever")
+        Example: past_conversations__find_writer(words="try the next one whenever")
         Returns: who wrote them first and where (a conversation's title, its id, the
         message number past_conversations__read takes, the time), and whether
         {{username}} ever wrote words like them."""
@@ -742,7 +742,7 @@ class PastConversations:
                 return "tool", (f"First shown to you by a tool: the result of call {k['id']} "
                                 f"({_named(k['name'])}) in {at(first)}." if k else
                                 f"First shown to you by a tool's result in {at(first)}."), like_at
-            name, yours = self._writer(c, first, here)
+            name, yours = self._first_author(c, first, here)
             return first["who"], (f"First written by {name}{' (yours)' if yours else ''} in "
                                   f"{at(first)}."), like_at
         who, said, like_at = await ctx.store.read(fn)
@@ -759,11 +759,12 @@ class PastConversations:
                      f"{user} never wrote these words."]
         return ToolResult(content="\n".join(lines), display={"words": text, "who": who})
 
-    def _writer(self, c: sqlite3.Connection, first: dict, here: str) -> tuple[str, bool]:
+    def _first_author(self, c: sqlite3.Connection, first: dict,
+                      here: str) -> tuple[str, bool]:
         """Who wrote the words quotes.written_first found (not a tool), by name, and
         whether the reader in `here` did: a sub-agent's words are its own, not the
-        agent's."""
-        from ..intercom.store import name_of
+        agent's. Any other sender is named by its stored intercom address, such as
+        system:email: intercom/ imports skills/, so skills/ does not import its names."""
         subs = sub_agents(c, [here])
         if first["who"] == "user":
             return self.cfg.user, False
@@ -778,7 +779,10 @@ class PastConversations:
             addr = (c.execute("SELECT from_addr FROM intercom WHERE id = ?",
                               (first["intercom_id"],)).fetchone() or [None])[0]
         addr = addr or ""
-        return name_of(c, addr) or addr or "someone else", addr == f"agent:{here}"
+        sub = addr.removeprefix("agent:")
+        name = sub_agents(c, [sub]).get(sub) if addr.startswith("agent:") else None
+        who = name or (f"the intercom sender {addr}" if addr else "an unknown sender")
+        return who, addr == f"agent:{here}"
 
     async def _number(self, ctx: ToolContext, cid: str, mid: str) -> str:
         """Where the message `mid` is to read: its number on the conversation's path, or that

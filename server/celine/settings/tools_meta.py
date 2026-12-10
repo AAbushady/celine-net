@@ -180,9 +180,10 @@ TOOLS: dict[str, dict[str, str]] = {
                                  "summary": "Says whether a text was ever sent to {{name}} "
                                             "in a chat and from where, or where {{name}} "
                                             "first wrote it."},
-    "past_conversations__who_said": {"label": "Past chats: look up who wrote words",
-                                     "summary": "Says who first wrote some words in this "
-                                                "app, you, {{name}} or another, and where."},
+    "past_conversations__find_writer": {"label": "Past chats: look up who wrote words",
+                                        "summary": "Says who first wrote some words in "
+                                                   "this app, you, {{name}} or another, "
+                                                   "and where."},
     "shell__run": {"label": "Terminals: run a command",
                    "summary": "Runs a command in one of {{name}}'s terminals, waits until it "
                               "finishes and shows its exit status, duration, output and log."},

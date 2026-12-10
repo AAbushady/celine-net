@@ -1,4 +1,4 @@
-"""past_conversations__who_said: who first wrote some words in the app, and where, by
+"""past_conversations__find_writer: who first wrote some words in the app, and where, by
 quotes.py's lookup; and a quote a note gives with its source, checked against that
 message when the note is saved. The agent credited the user with a line of its own while
 the transcript was open; the record settles it."""
@@ -10,6 +10,7 @@ from chat_fixtures import user_says
 
 from celine.boot import load
 from celine.conversations import store as conversations, tree
+from celine.intercom import store as rows
 from celine.skills import ToolContext, tool_rows
 from celine.skills.conversations import PastConversations
 from celine.skills.notebook import Notebook
@@ -52,7 +53,7 @@ async def _recipes(store) -> str:
 async def _ask(store, cfg, words: str, here: str, turn: str = "t"):
     ctx = ToolContext(conversation_id=here, turn_id=turn, tool_call_id="x", store=store,
                       config=cfg, emit=None)
-    return await PastConversations(cfg).who_said(ctx, words)
+    return await PastConversations(cfg).find_writer(ctx, words)
 
 
 async def test_its_own_line_the_users_line_and_a_cleaned_up_one(store, cfg):
@@ -66,7 +67,7 @@ async def test_its_own_line_the_users_line_and_a_cleaned_up_one(store, cfg):
     assert own.content == (f"First written by {name} (yours) in {where.format(3, '21:27')}.\n"
                            "Sam never wrote these words.")
     assert own.display == {"words": "Try the next one, whenever!", "who": "agent"}
-    assert tool_rows.sentence("past_conversations__who_said",
+    assert tool_rows.sentence("past_conversations__find_writer",
                               {"words": "Try the next one, whenever!"}, own.display) == \
         'Looked up who wrote "Try the next one, whenever!"'
 
@@ -153,6 +154,14 @@ async def test_a_tools_result_a_sub_agent_and_a_message_through_the_intercom(sto
     owls = await _ask(store, cfg, "owls nest in the old barn", here)
     assert owls.content == (f'First written by Sam in "Barn" (conversation {barn[:8]}, #1, '
                             f"Thu 1 Oct 22:59).")
+
+    # another sender on the intercom, by its address
+    mail = await store.write(lambda c: rows.insert(
+        c, "system:email", f"agent:{here}", "notice", "the parcel arrives on friday",
+        created_at="2026-10-01T23:10:00.000+00:00"))
+    parcel = await _ask(store, cfg, "the parcel arrives on friday", here)
+    assert parcel.content.startswith(f"First written by the intercom sender system:email in "
+                                     f"intercom message #{mail} (Thu 1 Oct 23:10).")
 
 
 async def test_a_quote_with_its_source_in_a_note_is_checked_against_the_message(store, cfg):

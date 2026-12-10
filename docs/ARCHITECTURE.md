@@ -1399,7 +1399,7 @@ block (`block`: `<message n at from>`, its text and tool calls, `</message>`, wi
 `yours="yes"` on the reader's own; a closing tag in the text is broken, guard/mark.unclosed),
 the form missions__read's talk and intercom__read's thread take too, while a search hit or
 a list line says `from <name>` or `from <name> (yours)`; `read_tool_call(id, part)`, one
-earlier tool call whole; `who_said(words)`, who first wrote some words and where
+earlier tool call whole; `find_writer(words)`, who first wrote some words and where
 (skills/quotes.py `written_first`, `users_like` and `place`). A sub-agent's replies are
 its own, under its name, not the agent's.
 
