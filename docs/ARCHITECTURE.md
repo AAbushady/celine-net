@@ -1859,6 +1859,14 @@ or stopped; `reason` why it waits; `conversation_id` its one conversation; `resu
 its state word says) and reads `waiting`, its reason "Waiting for the model" (`runs.HELD`),
 while the running run's work waits for a model.
 
+**Corrections** (table `run_amends`). A finished run's `result` is never changed. When the
+agent finds a claim in it wrong later, `routines__amend(run, text)` keeps its correction
+beside the run with when it was written and from which conversation; several stack,
+newest first. They come before the result wherever it is shown or handed on: the run's
+view (`amends`, above the result on the Routines page), the run lines of `routines__read`
+and `routines__list`, and `{{result:<schedule>}}` (`runs.with_amends`). The call is
+the lightest write: off Bastet's confirm list and out of the judge's always-look set.
+
 **When a run exists.** At the next slot, on every `models.state` change, at the end of
 every turn and after every change to the schedules, the scheduler (`schedules/runs.py`,
 one per app) makes the run of every slot of a schedule that is on and came due since its

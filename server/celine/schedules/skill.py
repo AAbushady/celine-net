@@ -1,7 +1,9 @@
 """The agent's hand on the Routines: routines__list (the routines and the triggers, or the
-runs of a calendar day or the newest runs), routines__read, routines__write and routines__run. A write is schedules/edit.py's, the same checks as the Routines page,
+runs of a calendar day or the newest runs), routines__read, routines__write, routines__run and routines__amend. A write is schedules/edit.py's, the same checks as the Routines page,
 recorded as its own (its texts' History by it); a run it starts is `started_by` it
-(runs.started_by), so both show as its own in Events and in the routine's history."""
+(runs.started_by), so both show as its own in Events and in the routine's history. An
+amend is its correction of a finished run's result, kept beside the run (runs.add_amend):
+the result stays as it came, and the correction shows above it."""
 from __future__ import annotations
 
 import datetime as dt
@@ -10,12 +12,12 @@ import json
 from typing import Annotated
 
 from ..clock import zone
-from ..core.ids import when
+from ..core.ids import now, when
 from ..errors import CelineError
 from ..skills import ToolContext, ToolResult, guide, tool, described
 from ..turns.compact import one_line
 from . import shown
-from .runs import ROW, view as run_view
+from .runs import CORRECTION, ENDED, ROW, add_amend, view as run_view
 
 RUNS_SHOWN = 5
 RUNS_MAX = 50       # runs one routines__list(runs=) gives at most
@@ -86,13 +88,23 @@ def _lines(before: str, after: str) -> tuple[str, int, int]:
 def _run_line(r: dict, tz, label: bool = False) -> str:
     """One run (runs.view) as a line: run:<id> (an intercom address that
     past_conversations__read takes too), its routine's label with `label`, its slot, its
-    state, who started it, its error or reason, and its result's last line."""
+    state, who started it, its error or reason, the agent's corrections of its result
+    whole, newest first, and under them its result's last line."""
     last = next((x for x in reversed((r["result"] or "").splitlines()) if x.strip()), "")
+    fixes = "".join("\n  " + CORRECTION.format(at=when(m["at"], tz), text=m["text"].replace(
+        "\n", "\n    ")) for m in r["amends"])
     return (f"- run:{r['id']}" + (f" {r['label']}" if label else "") +
             f" {when(r['slot'], tz)} {r['state']}" +
             (f", started by {r['started_by']}" if r["started_by"] != "clock" else "") +
-            (f": {r['error'] or r['reason']}" if r["error"] or r["reason"] else "") +
+            (f": {r['error'] or r['reason']}" if r["error"] or r["reason"] else "") + fixes +
             (f"\n  result: {one_line(last, RESULT_LINE)}" if last else ""))
+
+
+def _named(c, key: str) -> list:
+    """The runs whose id is `key` or starts with it, the one that is `key` first; two at
+    most."""
+    return c.execute("SELECT id, state FROM runs WHERE id = ? OR substr(id, 1, ?) = ? "
+                     "ORDER BY id = ? DESC LIMIT 2", (key, len(key), key, key)).fetchall()
 
 
 class Routines:
@@ -121,8 +133,9 @@ class Routines:
         """List the Routines (name, label, when, on or off, the newest run) and the
         triggers (name, label, on or off, when it last fired, its background task's
         conversation id). With day or runs, runs instead: each run:<id> with its
-        routine, time, state, reason and its result's last line. A day lists what the
-        Routines page shows under that day."""
+        routine, time, state, reason, your corrections of its result (routines__amend)
+        and its result's last line. A day lists what the Routines page shows under that
+        day."""
         tz = zone(ctx.config)
         if day or runs:
             return await self._runs(ctx, day, runs, tz)
@@ -192,8 +205,8 @@ class Routines:
     ) -> ToolResult:
         """Read one Routine whole (every setting, its prompt and its reviewer prompt)
         and its newest runs: each run:<id> (its address on the intercom, and what
-        past_conversations__read takes) with its time, state, reason and its result's
-        last line."""
+        past_conversations__read takes) with its time, state, reason, your corrections
+        of its result (routines__amend) and its result's last line."""
         s = self._every().get(name.strip())
         if s is None:
             return ToolResult(content=f"There is no routine {name!r}: routines__list.",
@@ -279,11 +292,15 @@ class Routines:
                                   f"{'on' if s.on else 'off'}.",
                           display={"routine": s.name, "new": old is None})
 
-    async def ask_card(self, args: dict) -> tuple[list[tuple[str, str]], tuple[str, str] | None]:
+    async def ask_card(self, args: dict
+                       ) -> tuple[list[tuple[str, str]], tuple[str, str] | None] | None:
         """Bastet's card for a routines__write with `args` (guard/calls.py), against the
         routine as it is: each field it changes before and after, its prompt's changed
         lines under Details; a new routine's fields, its whole prompt there. -> (facts,
-        detail)."""
+        detail). A call with no name (routines__amend) gets none: its arguments are its
+        card."""
+        if "name" not in args:
+            return None
         name = str(args.get("name") or "").strip()
         old = self._every().get(name)
         before = changed(old, {}) if old else {}
@@ -322,3 +339,40 @@ class Routines:
         run = await self.app.schedules.run_now(name, by="agent")
         return ToolResult(content=f"Run run:{run['id']} of {run['label']} waits to start.",
                           display={"run": run["id"]})
+
+    @tool(read_only=False, destructive=False)
+    async def amend(
+        self,
+        ctx: ToolContext,
+        run: Annotated[str, "The run: run:<id> as routines__read and routines__list give "
+                            "it; the first 8 characters of its id are enough."],
+        text: Annotated[str, "Your correction: the claim in its result that was wrong and "
+                             "what is right, in a few sentences."],
+    ) -> ToolResult:
+        """Correct a finished run's result when a claim in it turns out wrong. The result
+        stays as the run gave it; your correction is kept beside it with when you wrote
+        it and shows above it: on the Routines page, in routines__read and
+        routines__list, and in {{result:<routine>}} for the runs after it. A later
+        correction of the same run does not replace an earlier one: they show newest
+        first."""
+        key, text = run.strip().removeprefix("run:").strip(), text.strip()
+        rows = await ctx.store.read(lambda c: _named(c, key)) if key else []
+        r = rows[0] if rows and (len(rows) == 1 or rows[0]["id"] == key) else None
+        if r is None:
+            return ToolResult(content=f"Not saved: more than one run's id starts with "
+                                      f"{key!r}, so give more of it." if rows else
+                                      f"Not saved: there is no run {run.strip()!r} "
+                                      f"(routines__read lists the runs).", is_error=True)
+        if r["state"] not in ENDED:
+            return ToolResult(content=f"Not saved: run:{r['id']} is {r['state']} and has no "
+                                      f"result to correct until it finishes.", is_error=True)
+        if not text:
+            return ToolResult(content="Not saved: the text is empty.", is_error=True)
+        cfg = self.app.cfg
+        out = await ctx.store.write(lambda c: add_amend(c, ctx.store, cfg, r["id"], text,
+                                                        ctx.conversation_id, now()))
+        n = len(out["amends"])
+        return ToolResult(content=f"Saved. It shows above the result of run:{r['id']} "
+                                  f"({out['label']} {when(out['slot'], zone(ctx.config))})" +
+                                  (f", the newest of its {n} corrections." if n > 1 else "."),
+                          display={"run": r["id"]})

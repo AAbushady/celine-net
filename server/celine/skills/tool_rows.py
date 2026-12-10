@@ -769,6 +769,7 @@ ROUTINES: dict[str, Sentence] = {
     "read": lambda a, d, r: f"Read the routine {_path(a, 'name')}".strip(),
     "run": lambda a, d, r: f"Ran the routine {_path(a, 'name')}".strip(),
     "write": lambda a, d, r: f"Wrote the routine {_path(a, 'name')}".strip(),
+    "amend": lambda a, d, r: "Corrected a run's result",
 }
 
 BUGREPORT: dict[str, Sentence] = {

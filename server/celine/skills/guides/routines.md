@@ -41,6 +41,10 @@ approve, it is on that page.
 A run has an address on the intercom: run:<id> (routines__read lists them), or
 routine:<name> for its newest run. Write there to reach a run while it works.
 
+- When a finished run's result holds a claim you later find wrong, correct it with
+  routines__amend(run, text). The result stays as it came; your correction shows above
+  it, newest first, on the Routines page, in routines__read and in {{result:<routine>}}.
+
 A run works for at most its time limit: its routine's `wall_minutes`, never more than
 the Routine time limit in Settings. Its clock runs from its start and stands still only
 while a call of the run waits for the model and none of its calls is answered (the

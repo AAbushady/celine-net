@@ -36,8 +36,8 @@ SKILLS: dict[str, dict[str, str]] = {
     "plan": {"label": "Plan", "summary": "{{name}}'s plan for a chat, pinned at the top "
                                          "of the chat."},
     "routines": {"label": "Routines", "summary": "Lists, reads, writes and runs the "
-                                                 "Routines, and lists their runs and the "
-                                                 "triggers."},
+                                                 "Routines, lists their runs and the "
+                                                 "triggers, and corrects a run's result."},
     "web": {"label": "Web", "summary": "Searches the web through your own SearXNG and "
                                        "reads web pages."},
     "email": {"label": "Email", "summary": "{{name}}'s inbox: lists, searches and reads it, "
@@ -268,6 +268,9 @@ TOOLS: dict[str, dict[str, str]] = {
                                    "the Routines page."},
     "routines__run": {"label": "Routines: run now",
                       "summary": "Starts a run of a Routine now."},
+    "routines__amend": {"label": "Routines: correct a result",
+                        "summary": "Adds {{name}}'s correction to a finished run's result, "
+                                   "shown above it. The result stays as it came."},
     "artifacts__list": {"label": "Pages: list",
                         "summary": "Lists {{name}}'s pages, newest first."},
     "artifacts__read": {"label": "Pages: read",
