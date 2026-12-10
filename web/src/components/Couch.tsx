@@ -1,21 +1,19 @@
 /* The couch: while the agent plays a game of its own on the game helper, a banner across the
-   top opens it. On it the game's screen, the agent's move and its reason beside it, and a
-   box that writes to the conversation it plays from (a turn that runs reads it at its next
-   step). The game is asked once a second while the couch is open and the page visible
-   (lib/couch.ts useWatch). A move with a replay plays it, every frame decoded first, then
-   shows the still; a game with no picture shows its text. When the game ends the couch
-   closes and the banner goes. */
+   top opens it. On it the game's screen, the agent's move and its reason beside it, the chat
+   of the conversation it plays from (the server's, both sides) and a box that writes to it
+   (a turn that runs reads it at its next step). The game is asked once a second while the
+   couch is open and the page visible (lib/couch.ts useWatch). A move with a replay plays it,
+   every frame decoded first, then shows the still; a game with no picture shows its text.
+   When the game ends the couch closes and the banner goes. */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Sofa } from 'lucide-react'
 import { ComposerBox, Fold, InlineError, LoadingRow, Notice, Screen, Sheet, StateWord, SubHead, coarse, cx, usePhone } from '../ui'
 import { conversationApi } from '../lib/api'
-import { couchApi, useCouchState, useWatch, type CouchNow } from '../lib/couch'
+import { couchApi, useCouchState, useWatch, type CouchLine, type CouchNow } from '../lib/couch'
 import { useName } from '../lib/name'
 import { useAction } from '../lib/useAction'
+import { useStickToBottom } from '../lib/useStickToBottom'
 import './Couch.css'
-
-/** how many of the messages you sent from the couch stay in view */
-const SENT = 3
 
 /** answers in a row that find no game before the couch closes: a moment's lost connection keeps it open */
 const MISSES = 2
@@ -61,7 +59,7 @@ function CouchSheet({ game, onClose, onEnded }: { game: string | null; onClose: 
             : <Screen mono className="couch__screen">{shown.digest ?? ''}</Screen>}
           <div className="couch__side">
             <Moves now={shown} error={error} />
-            {shown.conversation_id && <Talk conversation={shown.conversation_id} />}
+            {shown.conversation_id && <Talk key={shown.conversation_id} conversation={shown.conversation_id} lines={shown.talk} />}
           </div>
         </>) : error ? <InlineError message={error} /> : <LoadingRow />}
       </div>
@@ -217,27 +215,47 @@ function Moves({ now, error }: { now: CouchNow; error: string | null }) {
   )
 }
 
-/** the box that writes to the conversation it plays from, and what you sent from here */
-function Talk({ conversation }: { conversation: string }) {
+/** the chat of the conversation it plays from, newest at the bottom, and the box that writes
+    to it. A line you sent shows with Sent until its turn reads it and the server's copy takes
+    its place */
+function Talk({ conversation, lines }: { conversation: string; lines: CouchLine[] }) {
   const name = useName()
   const [text, setText] = useState('')
-  const [sent, setSent] = useState<string[]>([])
+  const [sent, setSent] = useState<{ id: number; text: string }[]>([])
   const send = useAction(async (words: string) => {
-    await conversationApi.send(conversation, words)
+    const r = await conversationApi.send(conversation, words)
     setText(t => (t === words ? '' : t))
-    setSent(s => [...s, words].slice(-SENT))
+    setSent(s => [...s, { id: r.intercom_id, text: words }])
   })
-  return (
-    <div className="couch__talk">
-      {sent.length > 0 && (
-        <ul className="couch__sent">
-          {sent.map((s, i) => <li key={i}><span className="couch__sent-text">{s}</span><StateWord>Sent</StateWord></li>)}
+  const landed = new Set(lines.map(l => l.intercom_id))
+  const waiting = sent.filter(s => !landed.has(s.id))
+  // a line whose copy came is done with: it stays gone when its copy leaves the chat's window
+  useEffect(() => {
+    const ids = new Set(lines.map(l => l.intercom_id))
+    setSent(s => (s.some(x => ids.has(x.id)) ? s.filter(x => !ids.has(x.id)) : s))
+  }, [lines])
+  const rows = [
+    ...lines.map(l => ({ key: l.id, by: l.by, text: l.text, sent: false })),
+    ...waiting.map(s => ({ key: `sent-${s.id}`, by: 'user' as const, text: s.text, sent: true })),
+  ]
+  const box = useRef<HTMLDivElement>(null)
+  const { onScroll } = useStickToBottom(box, [rows.at(-1)?.key], [conversation], [rows.length > 0])
+  return (<>
+    {rows.length > 0 && (
+      <div ref={box} className="couch__talk" role="log" onScroll={onScroll}>
+        <ul className="couch__lines">
+          {rows.map((r, i) => (
+            <li key={r.key} className="couch__line">
+              {rows[i - 1]?.by !== r.by && <span className="couch__who">{r.by === 'user' ? 'You' : name}</span>}
+              <span className="couch__said">{r.text}{r.sent && <> <StateWord>Sent</StateWord></>}</span>
+            </li>
+          ))}
         </ul>
-      )}
-      {send.error && <InlineError compact message={send.error} />}
-      <ComposerBox value={text} onChange={setText} placeholder={`Message ${name}`} autoFocus={!coarse()}
-                   ready={!!text.trim() && !send.busy} running={send.busy}
-                   onSend={() => void send.run(text)} />
-    </div>
-  )
+      </div>
+    )}
+    {send.error && <InlineError compact message={send.error} />}
+    <ComposerBox value={text} onChange={setText} placeholder={`Message ${name}`} autoFocus={!coarse()}
+                 ready={!!text.trim() && !send.busy} running={send.busy}
+                 onSend={() => void send.run(text)} />
+  </>)
 }
