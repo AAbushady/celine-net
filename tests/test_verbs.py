@@ -38,7 +38,9 @@ VERBS = {"search", "read", "list", "get", "count", "look_up", "scroll", "write",
          # an image or track it made, kept from clearing (comfyui/life.py)
          "keep",
          # its correction of a finished run's result, kept beside it (schedules/skill.py)
-         "amend"}
+         "amend",
+         # a file it wrote into the Documents trash, which the user can restore (skills/documents.py)
+         "trash"}
 PAGING = {"part", "from", "count", "offset", "page", "from_line", "before", "after",
           "limit"}
 

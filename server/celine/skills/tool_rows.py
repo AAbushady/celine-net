@@ -286,6 +286,8 @@ USER_DOCUMENTS: dict[str, Sentence] = {
         f"{_str(d.get('path')) or _str(a.get('path')) or ''}".strip(),
     "add_file": lambda a, d, r: f"Added the document "
         f"{_str(d.get('path')) or _str(a.get('path')) or ''}".strip(),
+    "trash": lambda a, d, r: f"Trashed the document "
+        f"{_str(d.get('path')) or _str(a.get('document')) or ''}".strip(),
 }
 
 
@@ -884,7 +886,7 @@ VERBS = {
     "Saved": ("Saving", "save"), "Took": ("Taking", "take"), "Filled": ("Filling", "fill"),
     "Went": ("Going", "go"), "Pointed": ("Pointing", "point"), "Dragged": ("Dragging", "drag"),
     "Uploaded": ("Uploading", "upload"), "Resized": ("Resizing", "resize"),
-    "Recorded": ("Recording", "record"),
+    "Recorded": ("Recording", "record"), "Trashed": ("Trashing", "trash"),
     "Pasted": ("Pasting", "paste"), "Dropped": ("Dropping", "drop"),
     "Selected": ("Selecting", "select"), "Switched": ("Switching", "switch"),
     "Hovered": ("Hovering", "hover"), "Created": ("Creating", "create"),
