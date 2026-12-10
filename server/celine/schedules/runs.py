@@ -120,6 +120,10 @@ fails takes what its conversation and its sub-agents still had scheduled (its re
 messages set for later; `_drop_timers`); a done one keeps them. A run keeps its schedule's
 label. Every change is `run.state {run}` on the global feed.
 
+A finished run's result is never changed. The agent's corrections of it (routines__amend,
+`add_amend`) are kept beside it and come first, newest first, wherever the result is shown
+or handed on: view `amends`, `results` (`with_amends`), routines__read.
+
 A run's conversation after the run ended. A message can still wake it (a reminder it set,
 a sub-agent's report). That work, its turns and its sub-agents' at any depth, runs under
 the run's own limit, counted from the wake on a clock of its own (`_woken`, held while it
@@ -146,7 +150,7 @@ from ..backends import tokens
 from ..backends.base import BackendError, Done, TextDelta, ToolCallDelta
 from ..backends.llm import HeldClock
 from ..conversations import store as conversations, tree
-from ..core.ids import iso, new_id, now
+from ..core.ids import iso, new_id, now, when
 from ..core.statuses import LIVE_TURNS_SQL, RunState
 from ..skills import ToolContext
 from ..clock import day_of, zone
@@ -198,11 +202,19 @@ PASSED = f"More than {LATE_MINUTES} minutes late"
 NEXT_DUE = "The next run was due"     # a Skip routine's older waiting run, at a newer slot
 RETRY_OF = "Retry of the {at} run"    # a Retry routine's run again, until its time
 HELD = "Waiting for the model"         # a running run's reason while its work waits (view)
-# a run's row for `view`, with the slot of the run it runs again and the id and slot of
-# the run that runs it again (`retried`)
-ROW = ("SELECT r.*, a.slot AS again_slot, x.id AS retried, x.slot AS retried_slot "
+# the agent's corrections of run `r`'s result (run_amends) as one JSON list, for `amends_of`
+AMENDS = ("(SELECT json_group_array(json_object('id', m.id, 'text', m.text, 'at', m.at, "
+          "'conversation_id', m.conversation_id)) FROM run_amends m WHERE m.run_id = r.id)")
+# a run's row for `view`, with the slot of the run it runs again, the id and slot of the
+# run that runs it again (`retried`) and its corrections
+ROW = ("SELECT r.*, a.slot AS again_slot, x.id AS retried, x.slot AS retried_slot, "
+       f"{AMENDS} AS amends "
        "FROM runs r LEFT JOIN runs a ON a.id = r.again_of LEFT JOIN runs x ON x.id = "
        "(SELECT y.id FROM runs y WHERE y.again_of = r.id ORDER BY y.slot DESC LIMIT 1)")
+# a correction above the result it corrects, as the agent reads it (`with_amends`; the run
+# lines of routines__read and routines__list say it the same way)
+CORRECTION = "Your correction, written {at}: {text}"
+RESULT_HEAD = "The result as the run gave it:"
 WAITED_ON = ("((c.kind = 'mission' AND {mission}) OR (c.kind = 'chat' AND "
              "c.trigger_key IS NULL))")
 
@@ -297,7 +309,7 @@ def view(r: sqlite3.Row | dict, cfg, held: bool = False) -> dict:
     `state` waiting and `reason` HELD while it runs and its work waits for a model
     (`held`, its RunClock), `reason_why` its reason without the "Waiting" (why_alone);
     `again_of` the run it runs again and `retried` the run that runs it again, each
-    {id, at} or None."""
+    {id, at} or None; `amends` the agent's corrections of its result (amends_of)."""
     s = (getattr(cfg, "schedules", None) or {}).get(r["schedule"])
     waits = held and r["state"] == "running"
     reason = HELD if waits else r["reason"]
@@ -308,7 +320,8 @@ def view(r: sqlite3.Row | dict, cfg, held: bool = False) -> dict:
             "display": RunState("waiting" if waits else r["state"]).display,
             "reason": reason, "reason_why": why_alone(reason),
             "conversation_id": r["conversation_id"], "result": r["result"],
-            "error": r["error"], "created_at": r["created_at"],
+            "error": r["error"], "amends": amends_of(r["amends"]),
+            "created_at": r["created_at"],
             "started_at": r["started_at"], "finished_at": r["finished_at"],
             "started_by": r["started_by"],
             "again_of": {"id": r["again_of"], "at": time_of(r["again_slot"], cfg)}
@@ -320,6 +333,32 @@ def view(r: sqlite3.Row | dict, cfg, held: bool = False) -> dict:
 def time_of(slot: str, cfg) -> str:
     """A slot's time of day in the app's zone: "02:00"."""
     return datetime.fromisoformat(slot).astimezone(zone(cfg)).strftime("%H:%M")
+
+
+def amends_of(raw: str | None) -> list[dict]:
+    """A ROW's `amends` (AMENDS) as a list, newest first: each {id, text, at,
+    conversation_id}."""
+    return sorted(json.loads(raw or "[]"), key=lambda m: (m["at"], m["id"]), reverse=True)
+
+
+def with_amends(amends: list[dict], tz, text: str) -> str:
+    """`text`, a run's result as it is handed on, under the agent's corrections of it
+    (`amends`, newest first), each a CORRECTION, then RESULT_HEAD; with none, `text` as
+    it is. The result itself is never changed: the claim stays what it was."""
+    if not amends:
+        return text
+    return "\n\n".join([*(CORRECTION.format(at=when(m["at"], tz), text=m["text"])
+                          for m in amends), f"{RESULT_HEAD}\n{text}"])
+
+
+def add_amend(c: sqlite3.Connection, store, cfg, rid: str, text: str, cid: str | None,
+              at: str) -> dict:
+    """Inside a write: the agent's correction `text` of run `rid`'s result, written at
+    `at` from conversation `cid` (None when that is not a conversation), and the feed
+    told. -> the run's view."""
+    c.execute("INSERT INTO run_amends(run_id, text, at, conversation_id) VALUES (?, ?, ?, "
+              "(SELECT id FROM conversations WHERE id = ?))", (rid, text, at, cid))
+    return _set(c, store, cfg, rid)
 
 
 def _set(c: sqlite3.Connection, store, cfg, rid: str, held: bool = False,
@@ -442,18 +481,21 @@ def results(c: sqlite3.Connection, night: str, cfg, root) -> dict[str, str]:
     answer, with the run's error under it when it has one (its note not written, or
     written before its last calls), or "(no result: <why>)", with its note when the
     notebook at `root` has it (bug 133: a review written in full read to the run after
-    it as if nothing was left); the latest run of a schedule counts."""
+    it as if nothing was left); the latest run of a schedule counts. The agent's
+    corrections of that run come first (with_amends)."""
     out: dict[str, str] = {}
     ended: dict[str, sqlite3.Row] = {}
-    for r in c.execute("SELECT schedule, slot, again_of, state, result, error, reason FROM "
-                       "runs WHERE night = ? AND state IN ('done', 'failed', 'skipped', "
-                       "'stopped') ORDER BY slot", (night,)):
+    tz, every = zone(cfg), getattr(cfg, "schedules", None) or {}
+    for r in c.execute(f"SELECT r.schedule, r.slot, r.again_of, r.state, r.result, r.error, "
+                       f"r.reason, {AMENDS} AS amends FROM runs r WHERE r.night = ? AND "
+                       f"r.state IN ('done', 'failed', 'skipped', 'stopped') ORDER BY r.slot",
+                       (night,)):
         if r["state"] == "done" and r["result"]:
-            out[r["schedule"]] = r["result"] + (f"\n\n({r['error']})" if r["error"] else "")
+            out[r["schedule"]] = with_amends(amends_of(r["amends"]), tz, r["result"] + (
+                f"\n\n({r['error']})" if r["error"] else ""))
             ended.pop(r["schedule"], None)
         else:
             ended[r["schedule"]] = r
-    tz, every = zone(cfg), getattr(cfg, "schedules", None) or {}
     for name, r in ended.items():
         why = (r["error"] or r["reason"] or "no answer").strip()
         s, kept = every.get(name), ""
@@ -464,7 +506,7 @@ def results(c: sqlite3.Connection, night: str, cfg, root) -> dict[str, str]:
             if facts := note_facts(root, path, tz):
                 kept = (" " if why.endswith((".", "!", "?")) else ". ") + \
                     f"Its note {path} is in the notebook, {facts}."
-        out[name] = f"(no result: {why}{kept})"
+        out[name] = with_amends(amends_of(r["amends"]), tz, f"(no result: {why}{kept})")
     return out
 
 

@@ -21,11 +21,11 @@ EXPECTED_TABLES = {
     "message_context", "media_batches", "context_state", "runs", "moods",
     "guard_decisions", "agent", "text_versions", "compactions", "freezes", "guard_passes", "work",
     "tabs", "bugreports", "plans", "push_subscriptions", "model_grants", "model_requests", "needs",
-    "quick_lines",
+    "quick_lines", "run_amends",
 }
 LOG_TABLES = {"events", "global_events", "raw_responses", "requests", "terminal_commands"}
 NOTEBOOK_TABLES = {"notebook_index", "notebook_fts"}
-LATEST = 55
+LATEST = 56
 
 
 def _version(db) -> int:
