@@ -89,7 +89,7 @@ async def test_a_yes_confirms_and_the_owner_hears_it(store):
     said = await chain.after_stop(app, v.row, v.note, "c1", "t1")
     assert said == "yes" and seen == [Priority.BACKGROUND], "in the queue, behind the turns"
     [(model, body)] = L2.calls
-    assert model == "judge-model" and body["temperature"] <= 0.3
+    assert model == "judge-model" and "temperature" not in body, "the model's own sampling"
     assert "docker run --privileged" in body["messages"][0]["content"]
     one = await decisions.one(store, v.row)
     levels = decisions.levels(one)

@@ -139,7 +139,7 @@ class SmallRole:
             said, _, out.model = await complete(
                 self.llm, text + "\n\n" + prompts.questions()["answer"]["confirm"].format(
                     question=q),
-                {"temperature": 0, "max_tokens": 300},
+                {"max_tokens": 300},
                 turn=self.turn, background=self.background)
             v = parse_json(said)
             verdict = str(v.get("verdict") or "").strip().upper()[:1]

@@ -74,12 +74,11 @@ async def ask(llm, l2: dict, text: str) -> dict:
     backend = llm.make(l2["ref"], l2["thinking"]) if llm is not None else None
     if backend is None:
         raise Unavailable(f"{l2['model']} is not a saved model of its provider.")
-    # a judge: low temperature; no response_format: tabbyAPI's JSON mode can mangle the
-    # keys ("/verdict/")
+    # its sampling is the model's own in Settings (with thinking off, its Thinking off set);
+    # no response_format: tabbyAPI's JSON mode can mangle the keys ("/verdict/")
     qb = llm.bind(backend, role="guard", priority=Priority.BACKGROUND, fallback=False,
                   voice=False, label="Guard",
-                  body={"temperature": 0.2, "top_p": 0.95, "top_k": 20,
-                        "max_tokens": TOKENS if l2["thinking"] == OFF else THINKING_TOKENS})
+                  body={"max_tokens": TOKENS if l2["thinking"] == OFF else THINKING_TOKENS})
     said: dict[str, list[str]] = {"content": [], "reasoning": []}
     took = time.monotonic()
     try:

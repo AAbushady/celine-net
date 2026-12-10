@@ -238,7 +238,7 @@ class Waiting(Exception):
     """No model of the Photo descriptions task can answer now; the sentence says why."""
 
 
-BODY = {"temperature": 0.2, "max_tokens": 500, "response_format": {"type": "json_object"}}
+BODY = {"max_tokens": 500, "response_format": {"type": "json_object"}}
 
 
 def messages_for(data: bytes, mime: str) -> list[dict[str, Any]]:

@@ -80,14 +80,14 @@ async def take_once(store, cid: str, tool: str, args: dict) -> bool:
 # ---- the owner's answer -------------------------------------------------------------------
 
 async def read(app, text: str, banner: dict) -> dict:
-    """Their words read by the guard role: one JSON object, thinking off, temperature 0,
-    {"grant", "rule", "minutes", "where"}. Raises Unavailable."""
+    """Their words read by the guard role: one JSON object, thinking off, with the model's
+    Thinking off sampling, {"grant", "rule", "minutes", "where"}. Raises Unavailable."""
     cfg = app.cfg
     prompt = cfg.substitute(prompts.text("reader"), braces=True).format(
         line=banner["line"], rule=banner["rule"], text=text)
     said, _, _ = await complete(
         getattr(app, "llm", None), prompt,
-        {"temperature": 0, "max_tokens": 80},
+        {"max_tokens": 80},
         conversation_id=banner["conversation_id"])
     return parse_json(said)
 

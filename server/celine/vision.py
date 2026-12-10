@@ -101,7 +101,7 @@ async def ask(llm, image: bytes, question: str, answer_as: str, *, conversation_
     qb = llm.bind(None, role=role,
                   priority=llm.turn_priority.get(turn_id, Priority.AGENT),
                   conversation_id=conversation_id, turn_id=turn_id,
-                  body={"temperature": 0, "max_tokens": TOKENS[answer_as]}, thinking=OFF,
+                  body={"max_tokens": TOKENS[answer_as]}, thinking=OFF,
                   fallback=False)
     parts: list[str] = []
     try:

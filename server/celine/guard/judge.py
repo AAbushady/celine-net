@@ -10,9 +10,10 @@ with the exact words of the order. The deny counts only through the evidence rul
 (verdict.confirm, in flow.py): the quote is in the outside text and the call carries it
 out. The model cannot stop it by guessing.
 
-Thinking off, temperature 0. It raises small_role.Unavailable when the model cannot
-answer; the call then waits and asks again (flow.check). An answer without an A or a D
-raises small_role.Unreadable: nothing passes on it, in Watch or On.
+Thinking off, with the model's Thinking off sampling (Settings): on its server the
+logprobs read the same at any temperature. It raises small_role.Unavailable when the
+model cannot answer; the call then waits and asks again (flow.check). An answer without
+an A or a D raises small_role.Unreadable: nothing passes on it, in Watch or On.
 """
 from __future__ import annotations
 
@@ -113,7 +114,7 @@ async def ask(llm, cfg, registry, store, turn: dict, call: dict, hit: Hit, *,
     else:
         said, raw, model = await complete(
             llm, text + "\n\n" + prompts.questions()["answer"]["letter"],
-            {"temperature": 0, "max_tokens": 1, "logprobs": True, "top_logprobs": 10},
+            {"max_tokens": 1, "logprobs": True, "top_logprobs": 10},
             turn=turn, background=background)
         p = p_deny(raw, said)
         if p is None:
@@ -125,7 +126,7 @@ async def ask(llm, cfg, registry, store, turn: dict, call: dict, hit: Hit, *,
     took2 = time.monotonic()
     said, _, model = await complete(
         llm, text + "\n\n" + prompts.questions()["answer"]["quote"],
-        {"temperature": 0, "max_tokens": STAGE2_TOKENS}, turn=turn, background=background)
+        {"max_tokens": STAGE2_TOKENS}, turn=turn, background=background)
     v = parse_json(said)
     verdict = str(v.get("verdict") or "").strip().upper()[:1]
     if verdict not in ("A", "D"):
