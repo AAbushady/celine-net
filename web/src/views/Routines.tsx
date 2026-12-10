@@ -5,7 +5,8 @@
    it), fourteen days as a row above it (a day whose newest try of a schedule failed in
    the error tone; Earlier and Later step through older ones), the state and the schedule
    to narrow it. Each run says its state as a word and the server's line under it. A run
-   opens on its page (its result, the turns with a reviewer, what it started, what it was
+   opens on its page (its result under the agent's corrections of it, newest first, the
+   turns with a reviewer, what it started, what it was
    asked; Run now, Retry, Stop). A schedule opens to edit (when, what it runs after, who,
    the prompt, the reviewer, the Limits with When a run fails, its runs; Run now, Delete
    asks first); its prompts open in the large editor with History. Triggers:
@@ -22,7 +23,7 @@ import {
   Play, Plus, RotateCcw, SearchX, Trash2, Zap,
 } from 'lucide-react'
 import type { Display, Message as ChatMessage } from '../lib/api'
-import { LOCALE, listTime, shortDate, turnStep } from '../lib/format'
+import { LOCALE, listTime, shortDate, stamp, turnStep } from '../lib/format'
 import { AgentsContext, agentsApi } from '../lib/agents'
 import { click } from '../components/ConversationList'
 import { TreeLine, Work, treeOrder } from './Missions'
@@ -43,7 +44,7 @@ import { PlanButton } from '../components/Plan'
 import { LongEditor, TextHistory, textHistory } from '../components/editor'
 import {
   Avatar, Button, Checkbox, Choice, ConfirmDialog, copied, EmptyState, Facts, Field, GroupHead, ICON, IconButton, InlineError, Input,
-  ListRow, Loaded, LoadingRow, MenuButton, Message, NumberField, PageIndex, Place, PlaceHead, Section, Segmented,
+  ListRow, Loaded, LoadingRow, MenuButton, Message, NumberField, PageIndex, Place, PlaceHead, Quote, Section, Segmented,
   StateWord, Switch, Toolbar, useContextMenu, VirtualList, type Crumb, type MenuItem,
 } from '../ui'
 import './Routines.css'
@@ -318,7 +319,8 @@ function RunsDay({ list, day, today, days, nodes, runs, all, active, go, onEarli
                                       muted={n.state === 'planned'}
                                       subtitle={r && LIVE.includes(r.state) && r.conversation_id
                                         ? <LiveStep run={r} turns={n.schedule?.reviewer ? n.schedule.turns : 0} active={active} />
-                                        : r?.reason_why || (r?.error ?? (r?.result ? r.result.split('\n')[0] : n.schedule?.after.length
+                                        : r?.reason_why || (r?.error ?? (r?.amends.length ? `Correction: ${r.amends[0]!.text.split('\n')[0]}`
+                                          : r?.result ? r.result.split('\n')[0] : n.schedule?.after.length
                                           ? `Runs after ${label(n.schedule.after[0]!)}` : n.schedule?.every))}
                                       cell={<StateWord tone={n.display.tone}>{n.display.words}</StateWord>}
                                       meta={n.at}
@@ -546,6 +548,7 @@ function RunPage({ id, day, go, active, schedules }: {
 }) {
   const online = useOnline()
   const nav = useNav()
+  const agentName = useName()
   const res = useResource(signal => routinesApi.run(id, signal), [id], { events: ev => isRunEvent(ev) && ((ev as { run?: Run }).run)?.id === id })
   const open = (r: Run) => go({ day: r.day, run: r.id })
   const again = useAction(async (name: string) => { open((await routinesApi.runNow(name)).run) })
@@ -583,6 +586,7 @@ function RunPage({ id, day, go, active, schedules }: {
                                 ...(nodes.length ? [{ id: 'r-agents', label: 'Sub-agents', count: nodes.length }] : []),
                                 { id: 'r-ask', label: 'Prompt' }]}>
             <Section id="r-res" title="Result">
+              {r.amends.map(a => <Quote key={a.id} who={`Correction by ${agentName}, ${stamp(a.at)}`}>{a.text}</Quote>)}
               {r.reason && <p className="routines-prose routines-prose--quiet">{r.reason}</p>}
               {r.error && r.error !== r.reason && <InlineError compact message={r.error} />}
               {r.result ? <div className="prose"><Markdown text={r.result} /></div>
