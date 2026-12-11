@@ -552,6 +552,8 @@ async def test_in_a_chat_with_the_user_her_reply_is_the_message(store, cfg):
                          ("", theirs), ("", mine)):
         out = await skill.send(ctx, "done?", to, reply_to=reply_to)
         assert out.is_error and out.content == IN_CHAT.format(user=cfg.user), (to, reply_to)
+        # what became of the text comes first: words it meant for them were left unsaid (bug 175)
+        assert out.content.startswith("Not sent:") and "has not seen this text" in out.content
     assert await store.read(lambda c: c.execute(
         "SELECT count(*) FROM intercom").fetchone()[0]) == before, "nothing was sent"
     # a bug report's thread is its record: an update found in a chat goes there (bug #148)

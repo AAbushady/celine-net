@@ -25,8 +25,11 @@ PER_COUNTERPART = 3  # threads intercom__read lists per counterpart, the rest a 
 AWAY = ("background", "mission")     # kinds where start_chat is offered
 COVERS = timedelta(hours=24)    # a thread to the user from the same source this recent
 ACTIONS = 6         # the source's last tool calls the new chat's opening names
-IN_CHAT = ('This is a chat with {user}: your reply here is your message to them, and a '
-           'message for later is a reminder to "me" at that time.')
+# the refusal opens with what became of the text: read as a rule about where to write, it left
+# the words unsaid (bug 175)
+IN_CHAT = ('Not sent: this is a chat with {user}, where your reply is your message to them. '
+           '{user} has not seen this text, so say in your reply what they still need from it. '
+           'A message for later is a reminder to "me" at that time.')
 
 
 def _chat_with_user(c, cid: str) -> bool:
