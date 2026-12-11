@@ -196,6 +196,15 @@ def _app(store, cfg) -> FastAPI:
     return app
 
 
+def test_the_games_numbers_carry_the_players_names():
+    said = "self_hp=91 | opp_phase=recovery | opp_busy_f=28 | distance=1934 | p1_rounds=1"
+    assert watch._numbers(said, ["Joe", "Mia"], 1) == (
+        "Mia hp=91 | Joe phase=recovery | Joe busy f=28 | distance=1934 | Joe rounds=1")
+    assert watch._numbers(said, ["Mia", "the computer"], 0).startswith("Mia hp=91 | the computer phase=")
+    assert watch._numbers(said, [], 0) == said, "a game started without names"
+    assert watch._numbers(None, ["Joe", "Mia"], 1) is None
+
+
 async def test_the_routes_proxy_the_watch_its_frame_and_its_replay(store, cfg, helper):
     cid = await conversations.create(store, "a quiet evening")
     await _calls(store, (cid, "play__act", "2026-03-11T10:00:00Z", json.dumps({"session_id": OURS}), None))

@@ -46,6 +46,7 @@ class Link {
   private told = ''
   private sound = new Sound(on => this.heard(on))
   private wantsSound = false
+  private paused = false
   /** the sound of the tick whose pictures come now, and how many of them came */
   private piece: { at: number; long: number; pictures: number } | null = null
   private decoded: Promise<void> = Promise.resolve()
@@ -85,6 +86,12 @@ class Link {
 
   wake() { this.say({ type: 'wake' }) }
 
+  /** you type to the agent: the game stands still until you are done */
+  pause(on: boolean) {
+    this.paused = on
+    this.say({ type: 'hold', on })
+  }
+
   show(full: boolean) {
     this.full = full
     this.say({ type: 'view', full })
@@ -120,6 +127,7 @@ class Link {
       this.say({ type: 'view', full: this.full })
       this.heard(this.sound.playing)
       if (!visible()) this.say({ type: 'away', away: true })
+      if (this.paused) this.say({ type: 'hold', on: true })
       this.tell()
     }
     sock.onmessage = e => {
@@ -276,6 +284,8 @@ export type Seat = {
   hold: (source: string, buttons: readonly Button[]) => void
   /** the agent's wait ends: you wrote to it */
   wake: () => void
+  /** the game stands still while you type to the agent */
+  pause: (on: boolean) => void
   sounding: boolean
   setSound: (on: boolean) => void
 }
@@ -313,9 +323,10 @@ export function useSeat(picture: (img: ImageBitmap) => void, full: boolean): Sea
   const leave = useCallback(() => { link.current?.leave(); gone() }, [gone])
   const hold = useCallback((source: string, buttons: readonly Button[]) => link.current?.hold(source, buttons), [])
   const wake = useCallback(() => link.current?.wake(), [])
+  const pause = useCallback((on: boolean) => link.current?.pause(on), [])
   const setSound = useCallback((on: boolean) => { setWanted(on); void link.current?.play(on) }, [setWanted])
 
   useEffect(() => link.current?.show(full), [full])
   useEffect(() => () => link.current?.leave(), [])
-  return { state, stance, end, join, leave, hold, wake, sounding, setSound }
+  return { state, stance, end, join, leave, hold, wake, pause, sounding, setSound }
 }

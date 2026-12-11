@@ -222,6 +222,23 @@ async def test_a_hidden_page_stops_the_game_and_lets_every_button_go(seat, helpe
         assert helper.ticks[ticks]["buttons"] == []
 
 
+async def test_the_game_stands_still_while_the_user_types_and_goes_on_after(seat, helper):
+    page = FakePage()
+    async with sitting(seat, page):
+        page.says("pad", buttons=["right"])
+        page.says("hold", on=True)
+        page.says("seen", frames=AHEAD)
+        await settled()
+        ticks = len(helper.ticks)
+        page.says("wake")                          # the message is sent: the agent hears at the next tick
+        await settled()
+        assert len(helper.ticks) == ticks
+        page.says("hold", on=False)
+        await settled()
+        assert len(helper.ticks) > ticks
+        assert (helper.ticks[ticks]["buttons"], helper.ticks[ticks]["wake"]) == ([], True)
+
+
 async def test_a_tick_holds_the_buttons_held_now_and_a_tap_counts_for_one(seat, helper):
     page = FakePage()
     async with sitting(seat, page):
@@ -309,12 +326,12 @@ async def test_the_page_hears_the_rules_on_port_2_when_they_change(seat, helper)
 async def test_the_agent_hears_once_that_the_user_sat_down_and_that_they_left(seat, helper, time):
     page = FakePage(draws=20)
     async with sitting(seat, page):
-        assert helper.ticks[0]["callout"] == "Joe sat down at Port 1."
+        assert helper.ticks[0]["callout"] == "Joe sat down to play."
         assert len(helper.callouts) == 1
         page.says("pad", buttons=["right"])
         page.says("leave")
         await settled()
-        assert helper.callouts[1:] == ["Joe left Port 1, and the game stands still."]
+        assert helper.callouts[1:] == ["Joe stopped playing, and the game stands still."]
         last = helper.ticks[-1]
         assert last["buttons"] == [] and last["frames"] == 1 and not last.get("view")
         assert page.closed and not [m for m in page.heard if m["type"] == "end"]
@@ -342,7 +359,7 @@ async def test_a_page_that_comes_back_at_once_tells_the_agent_nothing(seat, help
         assert len(helper.callouts) == 1
         time.at += AWAY
         await seat.look()
-        assert helper.callouts[1:] == ["Joe left Port 1, and the game stands still."]
+        assert helper.callouts[1:] == ["Joe stopped playing, and the game stands still."]
 
 
 async def test_a_message_from_the_couch_ends_the_agents_wait_at_the_next_tick(seat, helper):
@@ -411,7 +428,7 @@ async def test_a_lost_answer_is_asked_again_for_a_moment(seat, helper, time):
 
 @pytest.mark.parametrize(("status", "state", "words"), [
     (409, "over", "The game ended."), (404, "over", "The game ended."),
-    (403, "refused", "The game helper refused Port 1.")])
+    (403, "refused", "The game helper refused your seat.")])
 async def test_a_refused_tick_ends_the_seat_at_once(seat, helper, time, status, state, words):
     page = FakePage()
     async with sitting(seat, page):

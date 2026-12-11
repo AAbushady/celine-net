@@ -548,6 +548,7 @@ async def test_retro_rom_upload_approval_card_user_bypass_and_frame_attachment(s
         f"Port 1 is {cfg.user}'s, from the couch in the app on any device. The game stands still "
         "until they sit down, and play__wait returns when they do.\n")
     assert "127.0.0.1" not in started.content and "ctok" not in started.content
+    assert h.posted[-1]["players"] == [cfg.user, cfg.name], "the game's lines say who did what"
     assert started.images == ["img1"]
     assert saved_frames == [("play-retro01-30.png", "image/png")]
 

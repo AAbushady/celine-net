@@ -42,6 +42,7 @@ ANSWER = ("Answer {user} in a short line of text with your next move (they read 
 # play__start's result for a game with a second seat (couch/seat.py)
 PORT_1 = ("Port 1 is {user}'s, from the couch in the app on any device. The game stands still until "
           "they sit down, and play__wait returns when they do.")
+COMPUTER = "the computer"     # the other side of a solo game, in its play-by-play
 ROM_SYSTEMS: dict[str, str] = {
     ".gb": "GB",
     ".gbc": "GBC",
@@ -455,6 +456,9 @@ class Play:
         """Start a new game session or resume a saved run inside an isolated container and return its opening state."""
         game_id = game.strip()
         body: dict[str, Any] = {"game": game_id, "mode": mode.strip() or "solo"}
+        if game_id.lower() == "retro":       # Port 1 and Port 2 by name: its lines say who did what
+            coop = body["mode"].lower() == "coop"
+            body["players"] = [self.cfg.user, self.cfg.name] if coop else [self.cfg.name, COMPUTER]
         if save_id is not None and save_id.strip():
             cleaned_save = _clean_id(save_id)
             if cleaned_save is None:

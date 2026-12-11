@@ -6,8 +6,9 @@ while a page has the seat, one tick of FRAMES frames after the other at the pace
 runs at (Pace) with the buttons held on the page now (Pad), over one client. A tick's
 sound and pictures go to the page as binary messages (`sound`, `picture`). The page says
 how many pictures it has drawn, and the clock waits while more than AHEAD are still on
-their way: the user never plays blind. It waits too while the page is hidden, and it ends
-with the socket, so the game stands still until they are back.
+their way: the user never plays blind. It waits too while the page is hidden and while the
+user types to the agent, and it ends with the socket, so the game stands still until they
+are back.
 
 There is one seat. A page that sits down while another has it takes it over, and the first
 hears so. The agent hears that the user sat down and that they left as a callout, which
@@ -21,6 +22,7 @@ The page sends text messages:
   halved for a small screen with the sound in mono.
 - {"type": "sound", "on": bool}: it plays the game's sound.
 - {"type": "away", "away": bool}: it is hidden, or back.
+- {"type": "hold", "on": bool}: the user types to the agent, and the game stands still.
 - {"type": "wake"}: the agent's play__wait ends at the next tick (the user wrote to it).
 - {"type": "leave"}.
 
@@ -64,8 +66,8 @@ LOOK = 1.0                  # seconds between two looks whether it has to
 BUTTONS = frozenset(("up", "down", "left", "right", "a", "b", "x", "y", "l", "r", "l2", "r2",
                      "start", "select"))
 OPPOSITES = (frozenset(("left", "right")), frozenset(("up", "down")))
-SAT = "{user} sat down at Port 1."
-LEFT = "{user} left Port 1, and the game stands still."
+SAT = "{user} sat down to play."
+LEFT = "{user} stopped playing, and the game stands still."
 # a binary message's first byte: what it holds
 PICTURE, SOUND = 1, 2
 
@@ -163,6 +165,7 @@ class Page:
         self.end: SeatEnd | None = None     # why its seat ended here; None while it has it, or it went
         self.left = False                   # it said leave
         self.away = False
+        self.held = False                   # the user types to the agent
         self.full = False
         self.sound = False
         self.wake = False
@@ -171,8 +174,8 @@ class Page:
 
     @property
     def ready(self) -> bool:
-        """The next tick may run: the page shows, and is not behind."""
-        return not self.away and self.sent - self.seen < AHEAD
+        """The next tick may run: the page shows, nobody types on it, and it is not behind."""
+        return not self.away and not self.held and self.sent - self.seen < AHEAD
 
     async def until_ready(self) -> None:
         while not self.ready:
@@ -195,6 +198,9 @@ class Page:
                 self.sound = m.get("on") is True
             case "away":
                 self.away = m.get("away") is True
+                self.pad.release()
+            case "hold":
+                self.held = m.get("on") is True
                 self.pad.release()
             case "wake":
                 self.wake = True

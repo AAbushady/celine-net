@@ -82,6 +82,9 @@ function CouchSheet({ game, onClose, onEnded }: { game: string | null; onClose: 
   // the game has the keys: the page's focus goes to its picture, and from a button back to it
   const toGame = () => stage.current?.focus({ preventScroll: true })
   const join = () => { setChat(false); seat.join(); toGame() }
+  // the message box has the keys: the game stands still until you are done with it
+  const { pause } = seat
+  useEffect(() => { if (seated) pause(typing) }, [seated, typing, pause])
   return (
     <Sheet title={title} size={seated ? 'full' : 'xl'} onClose={onClose} closeButton={!sideways}
            tools={seated && <>
@@ -97,7 +100,9 @@ function CouchSheet({ game, onClose, onEnded }: { game: string | null; onClose: 
             {shown.has_frame || seated
               ? <Frames screen={screen} step={shown.step} clip={shown.clip_step} live={seated} onSize={setSize} />
               : <Screen mono className="couch__screen">{shown.digest ?? ''}</Screen>}
-            {seat.state === 'reconnecting' && <span className="couch__lost" role="status"><StateWord tone="running">Reconnecting</StateWord></span>}
+            {seat.state === 'reconnecting'
+              ? <span className="couch__lost" role="status"><StateWord tone="running">Reconnecting</StateWord></span>
+              : seated && typing && <span className="couch__lost" role="status"><StateWord>Paused</StateWord></span>}
           </div>
           {shown.seat && !seated && (
             <div className="couch__join">
@@ -106,12 +111,12 @@ function CouchSheet({ game, onClose, onEnded }: { game: string | null; onClose: 
             </div>
           )}
           <div className="couch__side" hidden={sideways && !chat}
-               onFocus={e => setTyping(isTyping(e.target))} onBlur={() => setTyping(false)}>
+               onFocus={e => setTyping(isTyping(e.target))} onBlur={() => { if (document.hasFocus()) setTyping(false) }}>
             {seated && touch
-              ? seat.stance && <Port2 stance={seat.stance} />
+              ? <Plan stance={seat.stance} />
               : <Moves now={shown} error={error}>
                   {seated && <Controls pad={pad} />}
-                  {seat.stance && <Port2 stance={seat.stance} />}
+                  <Plan stance={seat.stance} />
                 </Moves>}
             {shown.conversation_id && (
               <Talk key={shown.conversation_id} conversation={shown.conversation_id} lines={shown.talk}
@@ -126,9 +131,11 @@ function CouchSheet({ game, onClose, onEnded }: { game: string | null; onClose: 
   )
 }
 
-/** the standing rules the agent left on its own side of the game, which play while it thinks */
-function Port2({ stance }: { stance: string }) {
-  return <p className="couch__action">Port 2: {stance}</p>
+/** the standing rules the agent left on its own side of the game, which play while it thinks;
+    nothing while it left none */
+function Plan({ stance }: { stance: string | null }) {
+  const name = useName()
+  return stance && stance !== 'idle' ? <p className="couch__action">{name}'s plan: {stance}</p> : null
 }
 
 /** the keys of the game's pad */

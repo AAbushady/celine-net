@@ -11,6 +11,7 @@ conversation it plays from (`talk`), its quick voice's lines in it (talker.py)."
 from __future__ import annotations
 
 import logging
+import re
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -123,6 +124,20 @@ def _text(v: Any) -> str | None:
     return v if isinstance(v, str) and v else None
 
 
+# the game's numbers by their names: p1_hp is Port 1's, self_hp the agent's, opp_hp the other's
+SIDE = re.compile(r"\b(p1|p2|self|opp)_(\w+?)=")
+
+
+def _numbers(v: Any, players: list[str], agent: int) -> str | None:
+    """The game's numbers with the players' names for its sides ("Sam hp=91"); as they came
+    for a game started without names. `agent`: the agent's place in `players`."""
+    text = _text(v)
+    if text is None or len(players) != 2 or not all(players):
+        return text
+    who = {"p1": players[0], "p2": players[1], "self": players[agent], "opp": players[1 - agent]}
+    return SIDE.sub(lambda m: f"{who[m[1]]} {m[2].replace('_', ' ')}=", text)
+
+
 def _int(v: Any) -> int | None:
     return v if isinstance(v, int) and not isinstance(v, bool) else None
 
@@ -169,7 +184,9 @@ async def now(cfg: Any, store: Store) -> dict[str, Any] | None:
     if w is None or w.get("playing") is not True or w.get("yours") is not True or sid is None:
         return None
     cid, said = await store.read(lambda c: _played(c, sid))
-    events = w.get("events")
+    events, names = w.get("events"), w.get("players")
+    players = [n for n in names if isinstance(n, str)] if isinstance(names, list) else []
+    agent = 1 if w.get("mode") == "coop" else 0
     return {
         "playing": True,
         "game": _text(w.get("game")),
@@ -182,8 +199,8 @@ async def now(cfg: Any, store: Store) -> dict[str, Any] | None:
         "reason": _text(w.get("reason")),
         "wake": _text(w.get("wake")),
         "events": [e for e in events if isinstance(e, str)] if isinstance(events, list) else [],
-        "signals": _text(w.get("signals")),
-        "ram": _text(w.get("ram")),
+        "signals": _numbers(w.get("signals"), players, agent),
+        "ram": _numbers(w.get("ram"), players, agent),
         "has_frame": w.get("has_frame") is True,
         "digest": _text(w.get("digest")),
         "clip_step": _int(w.get("clip_step")),

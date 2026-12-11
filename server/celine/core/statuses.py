@@ -214,7 +214,7 @@ _SEAT_SHOWN = {
     SeatEnd.TAKEN: ("You joined the game on another page.", Tone.MUTED),
     SeatEnd.OVER: ("The game ended.", Tone.MUTED),
     SeatEnd.LOST: ("The game helper stopped answering.", Tone.ERROR),
-    SeatEnd.REFUSED: ("The game helper refused Port 1.", Tone.ERROR),
+    SeatEnd.REFUSED: ("The game helper refused your seat.", Tone.ERROR),
 }
 
 # each shown set's members as (words, tone); one table per set, since a member equals its
