@@ -197,9 +197,29 @@ _KEY_SHOWN = {
     KeyState.NOT_SET: ("Not set", Tone.MUTED),
 }
 
+
+class SeatEnd(Shown):
+    """Why the user's seat at Port 1 of a co-op game ended on the server (couch/seat.py):
+    there is no such game, another page took the seat, the game ended, or the game helper
+    stopped answering or refused a tick. The words are the sentence the couch shows."""
+    NONE = "none"
+    TAKEN = "taken"
+    OVER = "over"
+    LOST = "lost"
+    REFUSED = "refused"
+
+
+_SEAT_SHOWN = {
+    SeatEnd.NONE: ("No co-op game is running.", Tone.MUTED),
+    SeatEnd.TAKEN: ("You joined the game on another page.", Tone.MUTED),
+    SeatEnd.OVER: ("The game ended.", Tone.MUTED),
+    SeatEnd.LOST: ("The game helper stopped answering.", Tone.ERROR),
+    SeatEnd.REFUSED: ("The game helper refused Port 1.", Tone.ERROR),
+}
+
 # each shown set's members as (words, tone); one table per set, since a member equals its
 # string and "done" of one set would be "done" of another in a shared table
 _DISPLAYS: dict[type[Shown], Mapping[Any, tuple[str, Tone]]] = {
     RunState: _RUN_SHOWN, MissionStatus: _MISSION_SHOWN,
     PlanStepState: _PLAN_STEP_SHOWN, AgentState: _AGENT_SHOWN, MadeLife: _MADE_LIFE_SHOWN,
-    ModelFileState: _MODEL_FILE_SHOWN, KeyState: _KEY_SHOWN}
+    ModelFileState: _MODEL_FILE_SHOWN, KeyState: _KEY_SHOWN, SeatEnd: _SEAT_SHOWN}

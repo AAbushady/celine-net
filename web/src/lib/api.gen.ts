@@ -191,6 +191,10 @@ export type CouchNow = {
   playing: boolean
   game: string | null
   role: string | null
+  /** a co-op game: the user can play Port 1 (seat.py) */
+  seat: boolean
+  /** the console it is for, such as PS1 or GBA: which buttons Port 1 has */
+  system: string | null
   /** its move: one per action it took */
   step: number | null
   /** seconds since its last move */
@@ -233,6 +237,8 @@ export type CouchReplay = {
 export type CouchState = {
   playing: boolean
   game: string | null
+  /** a co-op game: the user can play Port 1 (seat.py) */
+  seat: boolean
   /** the conversation it plays from */
   conversation_id: string | null
 }

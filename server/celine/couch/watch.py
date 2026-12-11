@@ -36,7 +36,7 @@ TALK_LINES = 12         # the most lines of its chat the couch shows
 TALK_WINDOW = timedelta(minutes=30)     # how far back they go
 TALK_CHARS = 600        # each line cut to this many characters
 
-NOT_PLAYING: dict[str, Any] = {"playing": False, "game": None, "conversation_id": None}
+NOT_PLAYING: dict[str, Any] = {"playing": False, "game": None, "seat": False, "conversation_id": None}
 
 # the session a call names: act's session_id as play.py's _clean_id reads it (whitespace and
 # a leading "#" off), start's as its result's display holds it
@@ -137,14 +137,26 @@ async def _ours(cfg: Any) -> dict[str, Any] | None:
     return h if h is not None and h.get("yours") is True and _text(h.get("session_id")) else None
 
 
+def _seat(h: dict[str, Any]) -> bool:
+    """The game of a /health or /watch/now.json is co-op: Port 1 is the user's (seat.py)."""
+    return h.get("mode") == "coop"
+
+
+async def seat(cfg: Any) -> str | None:
+    """The session of the app's own game whose Port 1 the user can take, or None."""
+    h = await _ours(cfg)
+    return h["session_id"] if h is not None and _seat(h) else None
+
+
 async def state(cfg: Any, store: Store) -> dict[str, Any]:
-    """The banner's state: the agent plays a game of its own on the helper now, which, and
-    the conversation it plays from. /health only: nobody is marked as watching."""
+    """The banner's state: the agent plays a game of its own on the helper now, which,
+    whether the user can play with it, and the conversation it plays from. /health only:
+    nobody is marked as watching."""
     h = await _ours(cfg)
     if h is None:
         return NOT_PLAYING
     sid = h["session_id"]
-    return {"playing": True, "game": _text(h.get("game")),
+    return {"playing": True, "game": _text(h.get("game")), "seat": _seat(h),
             "conversation_id": await store.read(lambda c: played_from(c, sid))}
 
 
@@ -162,6 +174,8 @@ async def now(cfg: Any, store: Store) -> dict[str, Any] | None:
         "playing": True,
         "game": _text(w.get("game")),
         "role": _text(w.get("role")),
+        "seat": _seat(w),
+        "system": _text(w.get("system")),
         "step": _int(w.get("step")),
         "since_s": _number(w.get("since_s")),
         "action": _text(w.get("action")),

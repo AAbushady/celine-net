@@ -35,6 +35,7 @@ class FakeHelper:
         self.down = False
         self.session: str | None = None
         self.yours = False
+        self.mode = "solo"
         self.step = 7
         self.clip_step: int | None = None
         self.frame: bytes | None = None
@@ -53,13 +54,15 @@ class FakeHelper:
             return httpx.Response(200, json={
                 "ok": True, "busy": playing, "game": "retro" if playing else None,
                 "caller": "app" if self.yours else "guest", "session_id": self.session,
-                "yours": playing and self.yours, "allowlist": ["nethack", "retro"]})
+                "yours": playing and self.yours, "mode": self.mode if playing else None,
+                "allowlist": ["nethack", "retro"]})
         if path == "/watch/now.json":
             if not playing:
                 return httpx.Response(200, json={"playing": False})
             return httpx.Response(200, json={
                 "playing": True, "sid": self.session, "player": "app", "yours": self.yours,
-                "game": "retro", "role": "GBA:demo-quest.gba", "step": self.step, "since_s": 4.5,
+                "game": "retro", "role": "GBA:demo-quest.gba", "mode": self.mode, "system": "GBA",
+                "stance": "idle", "step": self.step, "since_s": 4.5,
                 "action": "press:a", "reason": "open the door", "wake": "", "events": ["hit the slime", 3],
                 "signals": "hp 12 | foe 4", "ram": "x 10 | y 20", "has_frame": True, "digest": "",
                 "clip_step": self.clip_step})
@@ -106,7 +109,10 @@ async def test_the_banner_follows_health_and_shows_only_the_agents_own_games(sto
     cid = await conversations.create(store, "a quiet evening")
     await _calls(store, (cid, "play__start", "2026-03-11T10:00:00Z", None, json.dumps({"session": OURS})))
     helper.plays(OURS)
-    assert await watch.state(cfg, store) == {"playing": True, "game": "retro", "conversation_id": cid}
+    assert await watch.state(cfg, store) == {
+        "playing": True, "game": "retro", "seat": False, "conversation_id": cid}
+    helper.mode = "coop"
+    assert (await watch.state(cfg, store))["seat"] is True, "a co-op game: the user can play"
 
     helper.plays(GUEST, yours=False)
     assert await watch.state(cfg, store) == watch.NOT_PLAYING
@@ -138,7 +144,8 @@ async def test_the_pages_hear_each_change_once(store, cfg, helper, monkeypatch):
     helper.plays(OURS)
     await banner.look()
     await banner.look()
-    assert told == [{"type": "couch.state", "playing": True, "game": "retro", "conversation_id": cid}]
+    assert told == [{"type": "couch.state", "playing": True, "game": "retro", "seat": False,
+                     "conversation_id": cid}]
 
     # its game is over for the pages only at the second look in a row that finds none: a
     # moment's lost connection keeps the couch open
@@ -146,7 +153,8 @@ async def test_the_pages_hear_each_change_once(store, cfg, helper, monkeypatch):
     await banner.look()
     assert len(told) == 1
     await banner.look()
-    assert told[1:] == [{"type": "couch.state", "playing": False, "game": None, "conversation_id": None}]
+    assert told[1:] == [{"type": "couch.state", "playing": False, "game": None, "seat": False,
+                         "conversation_id": None}]
 
     await banner.off()
     assert len(told) == 2, "switched off while it plays nothing: nothing to tell"
@@ -194,7 +202,7 @@ async def test_the_routes_proxy_the_watch_its_frame_and_its_replay(store, cfg, h
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=_app(store, cfg)),
                                  base_url="http://test") as c:
         status = (await c.get("/api/couch/status")).json()
-        assert status == {"playing": False, "game": None, "conversation_id": None}
+        assert status == {"playing": False, "game": None, "seat": False, "conversation_id": None}
         now = (await c.get("/api/couch")).json()
         assert now["playing"] is False and now["conversation_id"] is None and now["events"] == []
         assert (await c.get("/api/couch/frame")).status_code == 404
@@ -203,16 +211,19 @@ async def test_the_routes_proxy_the_watch_its_frame_and_its_replay(store, cfg, h
         helper.plays(OURS)
         helper.seen.clear()
         assert (await c.get("/api/couch/status")).json() == {
-            "playing": True, "game": "retro", "conversation_id": cid}
+            "playing": True, "game": "retro", "seat": False, "conversation_id": cid}
         assert helper.seen == ["/health"], "the status never marks the user as watching"
 
         now = (await c.get("/api/couch")).json()
         assert now == {
-            "playing": True, "game": "retro", "role": "GBA:demo-quest.gba", "step": 7, "since_s": 4.5,
+            "playing": True, "game": "retro", "role": "GBA:demo-quest.gba", "seat": False,
+            "system": "GBA", "step": 7, "since_s": 4.5,
             "action": "press:a", "reason": "open the door", "wake": None, "events": ["hit the slime"],
             "signals": "hp 12 | foe 4", "ram": "x 10 | y 20", "has_frame": True, "digest": None,
             "clip_step": None, "conversation_id": cid, "talk": []}
         assert helper.seen[-1] == "/watch/now.json"
+        helper.mode = "coop"
+        assert (await c.get("/api/couch")).json()["seat"] is True
 
         assert (await c.get("/api/couch/replay")).status_code == 404
         helper.clip_step = 7

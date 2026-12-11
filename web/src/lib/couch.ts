@@ -23,7 +23,7 @@ export const couchApi = {
   frame: (step: number | null) => `/api/couch/frame?step=${step ?? 0}`,
 }
 
-const OFF: CouchState = { playing: false, game: null, conversation_id: null }
+const OFF: CouchState = { playing: false, game: null, seat: false, conversation_id: null }
 
 /** whether it plays a game of its own: the server's state, then each couch.state. `reload`:
     the couch found the game over first, so the server's state is asked again */
@@ -35,6 +35,7 @@ export function useCouchState(): { state: CouchState; reload: () => void } {
     set({
       playing: ev.playing === true,
       game: typeof ev.game === 'string' ? ev.game : null,
+      seat: ev.seat === true,
       conversation_id: typeof ev.conversation_id === 'string' ? ev.conversation_id : null,
     })
   })

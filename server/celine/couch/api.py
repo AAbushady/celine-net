@@ -21,6 +21,7 @@ class CouchState(Answer):
     same as the event couch.state."""
     playing: bool
     game: str | None
+    seat: bool = Field(description="a co-op game: the user can play Port 1 (seat.py)")
     conversation_id: str | None = Field(description="the conversation it plays from")
 
 
@@ -42,6 +43,9 @@ class CouchNow(Answer):
     playing: bool
     game: str | None
     role: str | None
+    seat: bool = Field(description="a co-op game: the user can play Port 1 (seat.py)")
+    system: str | None = Field(description="the console it is for, such as PS1 or GBA: which "
+                                           "buttons Port 1 has")
     step: int | None = Field(description="its move: one per action it took")
     since_s: float | None = Field(description="seconds since its last move")
     action: str | None = Field(description="its last move")
@@ -59,7 +63,7 @@ class CouchNow(Answer):
 
 
 NOT_PLAYING_NOW = CouchNow(
-    playing=False, game=None, role=None, step=None, since_s=None, action=None, reason=None,
+    playing=False, game=None, role=None, seat=False, system=None, step=None, since_s=None, action=None, reason=None,
     wake=None, events=[], signals=None, ram=None, has_frame=False, digest=None, clip_step=None,
     conversation_id=None, talk=[])
 

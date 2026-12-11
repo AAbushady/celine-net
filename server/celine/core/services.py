@@ -175,8 +175,8 @@ class Services:
     intercom: Intercom = _LATER
     terminals: Terminals = _LATER
     mcp: Mcp = _LATER
-    # connectors, batches, model files and push are handed on whole: no package reads a
-    # member of them through here
+    # connectors, batches, model files, push and the seat are handed on whole: no package
+    # reads a member of them through here
     connectors: Any = None          # kb/connectors.py Connectors
     batches: Any = None             # comfyui/batches.py Batches, while images or music are on
     model_files: Any = None         # comfyui/model_files.py ModelFiles, while images or video is on
@@ -186,5 +186,6 @@ class Services:
     vault: Vault = _LATER
     approvals: Approvals = _LATER
     push: Any = None                # push.py Push: web push to the user's devices
+    seat: Any = None                # couch/seat.py Seat: the user's Port 1 of a co-op game
     runners: Runners = _LATER       # core/runners.py: what runs for each service feature
     feature_probes: Any = None      # settings/features.py probe_all(): (monotonic, {id: probe})

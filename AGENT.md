@@ -48,7 +48,7 @@ The map of the code and the rules it follows.
 | `attachments.py`, `box_files.py` | files on a message; files between the app and the box |
 | `comfyui/`, `image_catalog.py`, `vision.py` | images and music; the model catalog; one question about one image |
 | `terminals/`, `browser/`, `vault/`, `artifacts/`, `shares.py` | terminals, browser, vault (bw), pages, and shares of its box at /share/<token>/ |
-| `couch/` | the couch: whether the agent plays a game of its own on the game helper (the banner, `couch.state`), and the game as you watch it (its picture, the replay of its last move); `talker.py` its quick voice, a quick model call that answers you in a few words while its game turn goes on, its lines in `quick_lines` (`quick.py`) |
+| `couch/` | the couch: whether the agent plays a game of its own on the game helper (the banner, `couch.state`), and the game as you watch it (its picture, the replay of its last move); `seat.py` your seat at Port 1 of a co-op game (the game's clock while you play); `talker.py` its quick voice, a quick model call that answers you in a few words while its game turn goes on, its lines in `quick_lines` (`quick.py`) |
 | `mcp.py` | MCP servers as skills |
 | `shellbox.py`, `speech.py` | the app's client for its shellbox; the speech HTTP client |
 | `commands/` | slash commands the composer runs |

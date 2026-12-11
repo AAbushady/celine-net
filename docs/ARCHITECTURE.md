@@ -2302,6 +2302,23 @@ WebSocket `GET /ws/browser` (`browser/api.py`) is the browser box's screen: a TC
 connection to its Xvnc relayed both ways as binary frames for noVNC. The page's input
 reaches the screen only while you have taken the browser.
 
+WebSocket `GET /ws/couch/seat` (`couch/seat.py`, its docstring has every message) is your
+seat at Port 1 of a co-op game the agent started on the game helper. The helper's game
+stands still between two calls, so the app is its clock while you sit there: one tick of 4
+frames at the pace the game runs at (about 15 ticks a second), each a
+`POST /sessions/{id}/partner` with the buttons your page holds now. The tick's sound (16-bit
+PCM as the game made it, mixed down to one channel for a small screen) and its pictures (a
+JPEG for every second frame) go to the page as binary messages, their first byte their
+type. The page says how many pictures it has drawn, and the clock waits while more than 10
+are on their way, while the page is hidden and once the socket is gone: the game stands
+still until you are back. One page has the seat, and a second one takes it over. The agent
+hears that you sat down and left as the helper's callouts, which end its `play__wait`, as
+does a message you send it from the couch. The page (`web/src/lib/seat.ts`) draws each
+picture with its sound: the sound goes through a buffer of about a tenth of a second on the
+browser's audio thread (`lib/sound.ts`, `lib/pcm.ts`), which browsers give a page only on
+localhost or over https; elsewhere, and where the browser refuses sound, the game goes on
+without it.
+
 The agent's terminal history (`terminals/sync.py`, `terminals/store.py`): every sync round appends
 the daemon's bytes after the stored size to `<data dir>/terminals/<id>.raw`, every known
 secret blanked to stars; an ended terminal is gzipped to `<id>.raw.gz`. Nothing is ever
@@ -2323,8 +2340,8 @@ notices as system notifications; it has no fetch handler, so nothing is cached.
 One socket for the app (`lib/socket.ts`, `WS /ws/events`): the global feed (every page listens
 through `lib/bus`) and a subscription per conversation on screen (`lib/useConversation.ts`,
 `follow`), plus a terminal page's own (`/ws/terminals/{id}`) and the browser page's
-(`/ws/browser`). A frame with `gid` is the feed's; any other with `conversation` goes to
-that conversation. A conversation drops frames at or below its last `seq`, takes a fresh
+(`/ws/browser`), and the couch's while you play (`/ws/couch/seat`). A frame with `gid` is
+the feed's; any other with `conversation` goes to that conversation. A conversation drops frames at or below its last `seq`, takes a fresh
 snapshot (subscribe after 0) on `resync`, `version.changed` and `message.purged`, and
 applies `message.rewritten` like `message.done`. After a reconnect
 the client calls `/api/changes` once with its last `gid` and its conversations, follows the

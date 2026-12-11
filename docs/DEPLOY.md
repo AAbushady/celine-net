@@ -503,7 +503,7 @@ CELINE_TRUSTED_PROXIES=192.168.1.2      # the proxy's address (or network, 192.1
 ```
 
 The proxy must pass the `Host` header and upgrade WebSockets (`/ws/events`,
-`/ws/terminals/*`, `/ws/browser`); Traefik and Caddy do both by default.
+`/ws/terminals/*`, `/ws/browser`, `/ws/couch/seat`); Traefik and Caddy do both by default.
 Point the router for `celine.example.net` at `http://192.168.1.5:8766`.
 
 The app reads the client's address from `X-Forwarded-For` only when the request comes

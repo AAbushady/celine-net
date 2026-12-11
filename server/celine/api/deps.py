@@ -5,6 +5,7 @@ What a route takes as a typed parameter is in core/route_params.py."""
 from __future__ import annotations
 
 import json
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 import anyio
@@ -87,26 +88,30 @@ GONE = (OSError, RuntimeError, WebSocketDisconnect, anyio.BrokenResourceError,
         anyio.ClosedResourceError)
 
 
-async def page_frames(ws: WebSocket, on_bytes) -> bool:
-    """A live view's socket (the browser's screen, a terminal) until one side leaves:
-    each binary frame of the page to `on_bytes`, which returns None to go on or the
-    answer; a ping answered with pong. True when the page left or this side closed the
-    socket."""
+async def page_frames(ws: WebSocket, on_bytes: Callable[[bytes], Awaitable[bool | None]] | None = None,
+                      on_message: Callable[[dict[str, Any]], Awaitable[bool | None]] | None = None) -> bool:
+    """A live view's socket (the browser's screen, a terminal, the couch's seat) until one
+    side leaves: each binary frame of the page to `on_bytes` and each JSON object to
+    `on_message`, which return None to go on or the answer; a ping answered with pong. True
+    when the page left or this side closed the socket."""
     while True:
         msg = await ws.receive()
         if msg["type"] == "websocket.disconnect":
             return True
         if msg.get("bytes") is not None:
-            done = await on_bytes(msg["bytes"])
-            if done is not None:
+            if on_bytes is not None and (done := await on_bytes(msg["bytes"])) is not None:
                 return done
             continue
         try:
             text = json.loads(msg.get("text") or "")
         except ValueError:
             continue
-        if isinstance(text, dict) and text.get("type") == "ping":
+        if not isinstance(text, dict):
+            continue
+        if text.get("type") == "ping":
             try:
                 await ws.send_json({"type": "pong"})
             except RuntimeError:
                 return True
+        elif on_message is not None and (done := await on_message(text)) is not None:
+            return done
