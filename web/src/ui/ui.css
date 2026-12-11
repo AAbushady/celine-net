@@ -323,8 +323,9 @@
 .dialog--lg { width: min(var(--dialog-lg), 100%); }
 /* a view over the app (the couch): as tall as the window allows; under the head one box that
    fills the rest and scrolls inside, so the dialog itself never scrolls */
-.dialog--xl { width: min(var(--dialog-xl), 100%); height: calc(var(--vh, 100dvh) - 2 * var(--s-4)); overflow: hidden;
+.dialog--xl, .dialog--full { width: min(var(--dialog-xl), 100%); height: calc(var(--vh, 100dvh) - 2 * var(--s-4)); overflow: hidden;
   grid-template-rows: auto minmax(0, 1fr); }
+.dialog--full { width: 100%; }
 .dialog:focus { outline: none; }
 /* the one dialog header: the title left, on the X's line; the X pinned top right. It stays
    in view while a long dialog scrolls, as the buttons do at the bottom */
@@ -336,22 +337,36 @@
 /* under a sheet's grabber (a phone) the head takes only the gap, not the grabber's room */
 .sheet__grab + .dialog__head { margin-top: calc(-1 * var(--s-3)); padding-top: var(--s-3); }
 .dialog__title { margin: 0; min-width: 0; font-size: var(--t-xl); line-height: var(--lh-title); font-weight: var(--fw-bold); letter-spacing: var(--tracking-title); }
+/* its controls, at the X's side of the head; the title gives way */
+.dialog__head:has(> .dialog__tools) > .dialog__title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dialog__tools { flex: none; display: flex; align-items: center; gap: var(--s-2); margin-left: auto; }
 /* the one close: 36 px, --s-4 from the top right of the surface it closes */
 .close-x { position: absolute; top: var(--s-4); right: var(--s-4); width: var(--h-md); height: var(--h-md); z-index: var(--z-sticky); }
 /* centred by `translate`, so the press's scale(.98) never drops it half its height from under the pointer */
 .dialog__head > .close-x { top: calc(50% + (var(--s-4) - var(--s-2)) / 2); translate: 0 -50%; right: var(--dialog-pad); }
+.sheet__grab + .dialog__head > .close-x { top: calc(50% + (var(--s-3) - var(--s-2)) / 2); }
 /* in a head the close X stays in the row, inset like every other head action */
 :is(.place-head__acts, .drawer__head) > .close-x:last-child { position: static; }
 /* a sheet: a list to pick from; from the bottom edge on a phone */
-.dialog.sheet:not(.dialog--lg, .dialog--xl) { width: min(var(--dialog-md), 100%); }
+.dialog.sheet:not(.dialog--lg, .dialog--xl, .dialog--full) { width: min(var(--dialog-md), 100%); }
 .dialog.sheet { --dialog-pad: var(--s-4); gap: var(--s-3); align-self: start; margin-top: calc(0.12 * var(--vh, 100dvh));
   max-height: calc(0.88 * var(--vh, 100dvh) - 2 * var(--s-4)); }
-.dialog.sheet.dialog--xl { align-self: center; margin-top: 0; max-height: none; }
+.dialog.sheet:is(.dialog--xl, .dialog--full) { align-self: center; margin-top: 0; max-height: none; }
 @media (max-width: 767px) {
   .dialog.sheet { margin-top: 0; max-height: calc(var(--vh, 100dvh) - var(--s-3)); align-self: end; border-bottom-left-radius: 0; border-bottom-right-radius: 0;
     animation: sheet-up var(--dur-slow) var(--ease); }
   /* xl on a phone: the whole screen under the scrim's edge, its grabber a row of its own */
-  .dialog.sheet.dialog--xl { align-self: end; height: calc(var(--vh, 100dvh) - var(--s-3)); grid-template-rows: auto auto minmax(0, 1fr); }
+  .dialog.sheet:is(.dialog--xl, .dialog--full) { align-self: end; height: calc(var(--vh, 100dvh) - var(--s-3)); grid-template-rows: auto auto minmax(0, 1fr); }
+}
+/* full on a touch screen held sideways: the whole screen, clear of its notch, the head only
+   its controls in the top corner, over the body */
+@media (pointer: coarse) and (min-width: 600px) and (min-aspect-ratio: 1/1) {
+  .dialog-scrim:has(> .sheet.dialog--full) { padding: 0; }
+  .dialog.sheet.dialog--full { --dialog-pad: var(--s-3); height: var(--vh, 100dvh); border-radius: 0; grid-template-rows: minmax(0, 1fr);
+    padding: var(--s-3) max(var(--s-3), env(safe-area-inset-right)) max(var(--s-3), env(safe-area-inset-bottom)) max(var(--s-3), env(safe-area-inset-left)); }
+  .dialog--full > .sheet__grab { display: none; }
+  .dialog--full > .dialog__head { position: absolute; top: var(--s-2); right: max(var(--s-3), env(safe-area-inset-right)); margin: 0; padding: 0; background: none; }
+  .dialog--full > .dialog__head > .dialog__title { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 }
 /* the grabber: a phone only; drag it down to close */
 .sheet__grab { display: none; }
@@ -374,7 +389,7 @@
   .dialog-scrim { align-items: end; padding: var(--s-3); }
   /* a sheet sits on the bottom edge, only its top corners round */
   .dialog-scrim:has(> .sheet) { padding: var(--s-3) 0 0; }
-  .dialog.sheet, .dialog.sheet:not(.dialog--lg, .dialog--xl) { width: 100%; }
+  .dialog.sheet, .dialog.sheet:not(.dialog--lg, .dialog--xl, .dialog--full) { width: 100%; }
   .dialog__actions .btn { height: var(--h-lg); flex: 1 0 auto; }
 }
 
@@ -1249,6 +1264,33 @@ span.picture__fav { display: grid; place-items: center; width: var(--h-sm); heig
 .screen__body > :is(img, svg) { display: block; width: 100%; height: auto; }
 .screen--mono .screen__body { padding: var(--s-3) var(--s-4); font-family: var(--font-mono); font-size: var(--t-xs); line-height: var(--lh-body);
   color: var(--text-primary); white-space: pre; }
+
+/* ── Pad: half a gamepad on a touch screen. Keys are greys a step up; a held one is the
+   light fill, as a switch that is on. Nothing on it scrolls, selects, zooms or calls a menu. ── */
+.pad { --cell: calc(var(--pad-size) / 3); display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: var(--s-2);
+  touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; font-weight: var(--fw-medium); color: var(--text-secondary); }
+.pad__row { display: flex; justify-content: center; gap: var(--s-2); width: var(--pad-size); }
+.pad--left .pad__row { justify-content: flex-start; }
+.pad--right .pad__row { justify-content: flex-end; }
+.pad__key { display: grid; place-items: center; background: var(--surface-3); border-radius: var(--r-full); }
+.pad__key--wide { flex: 0 1 calc((var(--pad-size) - var(--s-2)) / 2); height: var(--h-lg); font-size: var(--t-md); }
+.pad__key--round { width: 100%; height: 100%; font-size: var(--t-lg); }
+.pad__dpad, .pad__face { display: grid; grid-template: repeat(3, var(--cell)) / repeat(3, var(--cell)); }
+.pad__arm, .pad__hub { display: grid; place-items: center; background: var(--surface-3); }
+.pad__arm--up { grid-area: 1 / 2; border-radius: var(--r-md) var(--r-md) 0 0; }
+.pad__arm--left { grid-area: 2 / 1; border-radius: var(--r-md) 0 0 var(--r-md); }
+.pad__arm--right { grid-area: 2 / 3; border-radius: 0 var(--r-md) var(--r-md) 0; }
+.pad__arm--down { grid-area: 3 / 2; border-radius: 0 0 var(--r-md) var(--r-md); }
+.pad__hub { grid-area: 2 / 2; }
+.pad__spot--x { grid-area: 1 / 2; }
+.pad__spot--y { grid-area: 2 / 1; }
+.pad__spot--a { grid-area: 2 / 3; }
+.pad__spot--b { grid-area: 3 / 2; }
+/* two buttons: aslant under the thumb, as on a handheld */
+.pad__face--two { align-content: center; justify-content: end; grid-template: repeat(6, calc(var(--pad-size) / 6)) / repeat(6, calc(var(--pad-size) / 6)); }
+.pad__face--two .pad__spot--a { grid-area: 2 / 4 / span 2 / span 2; scale: 1.2; }
+.pad__face--two .pad__spot--b { grid-area: 4 / 1 / span 2 / span 2; scale: 1.2; }
+:is(.pad__key, .pad__arm).is-held { background: var(--accent-fill); color: var(--text-on-accent); }
 
 /* ── Tree ── */
 .tree { display: grid; min-width: 0; }

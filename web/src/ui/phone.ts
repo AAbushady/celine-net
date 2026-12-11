@@ -6,6 +6,11 @@ import { useCallback, useMemo, useRef, useSyncExternalStore, type PointerEvent }
 const PHONE = '(max-width: 767px)'
 const NARROW = '(max-width: 1023px)'
 const COMPACT = '(max-width: 1199px)'
+const TOUCH = '(pointer: coarse)'
+/** wider than tall; a phone held upright stays out of it when its keyboard takes the height */
+const LANDSCAPE = '(min-width: 600px) and (min-aspect-ratio: 1/1)'
+/** a phone's screen either way up, or a window no larger */
+const SMALL = '(max-width: 599px), (max-height: 500px)'
 
 function useMedia(query: string) {
   return useSyncExternalStore(f => {
@@ -17,7 +22,16 @@ function useMedia(query: string) {
 
 /** a touch screen: nothing takes the focus by itself there (the keyboard would come up
     and cover the page before anyone asked for it) */
-export const coarse = () => matchMedia('(pointer: coarse)').matches
+export const coarse = () => matchMedia(TOUCH).matches
+
+/** a touch screen, kept up to date */
+export const useTouch = () => useMedia(TOUCH)
+
+/** a window wider than tall, kept up to date */
+export const useLandscape = () => useMedia(LANDSCAPE)
+
+/** a screen as small as a phone's, either way up, kept up to date */
+export const useSmall = () => useMedia(SMALL)
 
 /** a phone-width window, now */
 export const isPhone = () => matchMedia(PHONE).matches

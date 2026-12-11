@@ -79,6 +79,7 @@
   --h-lg: 44px;   /* composer send, the Go to field, touch */
   --row-sm: 32px; --row-md: 40px; --row-lg: 64px;   /* rail and tree rows, one-line rows, two-line rows */
   --row-column: 12rem; --row-cell: 7.5rem; --row-time: 4.75rem;   /* a wide row's columns: a terminal's conversation, a word, the time */
+  --pad-size: clamp(132px, 40vmin, 168px);           /* the d-pad and the face buttons of a Pad, three buttons wide */
   --row-indent: 40px;                                /* one step of a row under its parent */
   --header-h: 56px;                                  /* every head */
   --header-line: calc(var(--header-h) + 1px);        /* a head with its hairline under it */

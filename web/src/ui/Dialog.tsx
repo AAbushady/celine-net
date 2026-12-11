@@ -54,8 +54,11 @@ type DialogProps = {
   children?: ReactNode
   /** buttons row at the bottom, right-aligned (the primary action last) */
   actions?: ReactNode
-  /** xl: a view over the app (the couch), as tall as the window; its body one box that fills it */
-  size?: 'sm' | 'md' | 'lg' | 'xl'
+  /** xl: a view over the app (the couch), as tall as the window; its body one box that fills
+      it. full: the same, as wide as the window too */
+  size?: 'sm' | 'md' | 'lg' | 'xl' | 'full'
+  /** its controls in the head, before the X */
+  tools?: ReactNode
   className?: string
   /** false while something must finish first: Escape and the scrim do nothing */
   dismissable?: boolean
@@ -68,7 +71,7 @@ type DialogProps = {
 }
 
 /* the dialog's own box: its head, its body, its actions */
-function DialogBox({ title, onClose, children, actions, size = 'sm', className, dismissable = true, closeButton = true, grab,
+function DialogBox({ title, onClose, children, actions, tools, size = 'sm', className, dismissable = true, closeButton = true, grab,
                      inline, titleId, box, onKeyDown }: DialogProps & {
   titleId?: string; box?: React.RefObject<HTMLDivElement | null>; onKeyDown?: (e: React.KeyboardEvent) => void
 }) {
@@ -79,6 +82,7 @@ function DialogBox({ title, onClose, children, actions, size = 'sm', className, 
       {grab}
       <div className={cx('dialog__head', closeButton && 'dialog__head--x')}>
         <h2 className="dialog__title" id={titleId}>{title}</h2>
+        {tools && <div className="dialog__tools">{tools}</div>}
         {closeButton && <CloseButton onClick={onClose} disabled={!dismissable} />}
       </div>
       {children}

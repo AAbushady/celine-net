@@ -312,9 +312,12 @@ The Toolbar's filter menus are Menus, so they get the faces, the search and the 
 ### Dialog
 **When:** a task that needs a few fields or a decision, over the page.
 **Props:** `title`, `onClose`, `actions` (Cancel first, then the primary or danger),
+`tools` (its controls in the head, before the X; the title gives way to them),
 `size` (`sm` 440, `md` 560, `lg` 720; `xl` 1120 is a view over the app, the couch: as tall as
 the window, its one child under the head a box that fills the rest and scrolls inside, the
-whole screen on a phone), `dismissable`, `closeButton`, `inline` (drawn in place;
+whole screen on a phone; `full` is the same as wide as the window, the couch while you play:
+on a touch screen held sideways it is the whole screen and its head only the controls in the
+top corner), `dismissable`, `closeButton`, `inline` (drawn in place;
 ConfirmDialog and Sheet take it too).
 **Do:** Escape and the scrim close a dismissable dialog; focus is trapped and returned;
 the server's error shows in the dialog above its actions.
@@ -531,9 +534,21 @@ selecting),
 **Props:** `src`, `title`, `detail`, `onClose`. Play and Pause, its name, how far, close.
 
 ### Screen
-**When:** what its terminal or its browser shows, and its browser's shots.
+**When:** what its terminal or its browser shows, its browser's shots, and the couch's game.
 **Props:** `title` (a program, an address), `mono` (a terminal's text), `current` (the one
 shown now among shots), children.
+
+### Pad
+**When:** a game played from the page on a touch screen (the couch): one half of a gamepad
+at each side of the picture, or both under it.
+**Props:** `side` (`left`: the shoulder buttons, the d-pad, Select; `right`: the shoulder
+buttons, the face buttons, Start), `keys` (the console's buttons, lib/gamepad.ts `padOf`: one
+it has not is not drawn, a PlayStation's face buttons are its shapes), `onHold` (the buttons
+the half holds, on each change; none once it goes).
+**Do:** count every finger by itself: one that starts on the d-pad steers until it lifts,
+eight ways; one on the buttons presses the nearest, so a thumb rolls from one to the next.
+`--pad-size` wide, every button at least 44 px; a held one is the light fill.
+**Don't:** show it to a mouse; put anything that scrolls under it.
 
 ## Motion
 
