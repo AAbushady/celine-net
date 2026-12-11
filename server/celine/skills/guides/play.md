@@ -37,10 +37,11 @@ returns a compact text digest of the board after every turn.
 - In `mode="coop"`, you play on Port 2 and {{username}} plays Port 1 from the couch in the app, on
   any device. The game stands still until {{username}} sits down and while they are away. With
   {{username}} on Port 1 it runs on at full speed while you think, and Port 2 does only what you
-  left standing there: leave `stance_rules:` (or a simple `stance:`) on Port 2 before you call
-  `play__wait`, and leave them again each time they hand control back to you. `play__wait` also
-  returns when {{username}} sits down, leaves or writes to you from the couch. Your standing rules
-  keep running then.
+  left standing there: leave `stance_rules:` on Port 2 before you call `play__wait`. They go on
+  while you think, also after they hand control back to you, until you leave new ones; with
+  `"after_wake": "stop"` Port 2 stands idle from then on, as it does after a simple `stance:`.
+  `play__wait` also returns when {{username}} sits down, leaves or writes to you from the couch.
+  In a game where a second player joins by pressing Start, press `start` once on Port 2.
 - Retro actions:
   - Direct inputs: `press:<btn>`, `hold:<btn>:<frames>`, `combo:<b1+b2>:<frames>`, `seq:<b1,b2>`,
     and `wait:<frames>` (buttons: `a`, `b`, `x`, `y`, `l`, `r`, `l2`, `r2`, `up`, `down`, `left`,
@@ -66,7 +67,7 @@ program.
 
 - Program keys: `rules` (up to 32), `max_frames` (1 to 600, default 180), `reaction_frames`,
   `wake_on` (a list of event kinds that hand control back), `default_action` (what to do when no
-  rule acts), and `watchdog`.
+  rule acts), `watchdog`, and in `stance_rules:` `after_wake` (`"keep"`, the default, or `"stop"`).
 - A rule: `id`, `priority` (the higher acts when two want the pad), `when` (a condition), `edge`
   (`on_enter`, the default, acts when the condition turns true; `while` keeps acting while it holds;
   `on_exit`), `cooldown_frames`, `do`, `interruptible` (default true; false lets a string finish),

@@ -55,6 +55,7 @@ ws_router = APIRouter()      # the socket lives under /ws/, not /api/
 FRAMES = 4                  # frames of the game in one tick
 FPS = 60.0                  # the game's frames a second until the helper says its own
 AHEAD = 10                  # pictures on their way to the page before the clock waits (5 ticks)
+CONNECT = 1.0               # seconds to reach the helper: a connection that hangs is tried anew
 READ = 10.0                 # seconds for one tick: a move of the agent's may run before it
 RETRY_FOR = 3.0             # seconds a tick without an answer is asked again
 RETRY_EVERY = 0.25          # seconds between two tries
@@ -269,7 +270,7 @@ class Seat:
         pace = Pace(self.clock())
         stance = None
         try:
-            async with services_mod.client(self.cfg, play.SERVICE, READ) as client:
+            async with services_mod.client(self.cfg, play.SERVICE, READ, connect=CONNECT) as client:
                 while True:
                     await page.until_ready()
                     await self.sleep(pace.wait(self.clock()))
@@ -326,7 +327,7 @@ class Seat:
             return
         self.told = None
         try:
-            async with services_mod.client(self.cfg, play.SERVICE, READ) as client:
+            async with services_mod.client(self.cfg, play.SERVICE, READ, connect=CONNECT) as client:
                 # one frame, the least the helper runs
                 await self._step(client, gone.sid, {"buttons": [], "frames": 1, "live": True,
                                                     "callout": LEFT.format(user=self.cfg.user)})
