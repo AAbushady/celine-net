@@ -154,6 +154,13 @@ block at the end of this file lists the words no UI string uses.
 | Bastet | the guard who checks the agent's actions before they run; a sender on the Intercom; the Guard setting | a name like the agent's |
 | Created | when it was made; the sort option | Finder "Date Created" |
 | Sit on the couch with (its name), Open | the banner while it plays a game of its own on the game helper; Open opens the couch, where you watch it play and write to it | the owner's words (2026-12-09) |
+| Play with (its name) | the same banner while the game it started is co-op: a place at Port 1 is yours | Steam, Xbox "Play with" |
+| Join game, Leave game | the couch, in a co-op game: you take Port 1 and play live, and you leave it; the game stands still while nobody plays there | Xbox "Join game", "Leave game"; Steam "Join Game" |
+| Reconnecting | over the couch's picture while you play: the connection went, the game stands still until it is back | Discord, Slack "Reconnecting" |
+| Mute, Unmute | a live sound's button, off and on again (the game on the couch); kept on this device | YouTube, Zoom "Mute", "Unmute" |
+| Controls; D-pad, Cross, Circle, Square, Triangle, A, B, X, Y, L, R, L1, R1, L2, R2, Start, Select | the couch, while you play with a keyboard: the fold with the keys of each button, every button by its name on the console's own pad | PlayStation, Steam "Controls" |
+| Port 2: (its rules) | the couch, while you play: the standing rules your agent left on its own side of the game, "idle" for none | the game helper's words |
+| No co-op game is running., You joined the game on another page., The game ended., The game helper stopped answering., The game helper refused Port 1. | the couch, beside Join game: why your seat ended (the server's, core/statuses.py SeatEnd) | plain |
 | Move 12, Thinking for 12 s, Handed back: (what), Recent, Numbers, You, (its name), Sent | the couch: the move it is on (one per action it takes; Turn stays its turn at the model), the time since its last move, what handed control back to it, its last plays, the game's numbers, the chat of the conversation it plays from (your lines under You, its own under its name, as in an Intercom thread), a line you sent from there that its turn has not read yet | chess apps "Move 12"; Claude "Thought for 12s"; Gmail "Sent"; Slack, WhatsApp "You" |
 | Quick voice, Round reactions | the couch: the mark (a lightning icon with this tip) on a line of its quick voice, a quick model call that answers you in a few words while it plays, shown under its name in a lighter, slanted register; on its page under Behaviour, the switch for it and the switch for its lines when a round ends; Quick voice is also its prompt on Settings, Prompts | plain |
 

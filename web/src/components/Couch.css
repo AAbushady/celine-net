@@ -1,21 +1,42 @@
 /* The couch (Couch.tsx): the game's screen, and beside it the agent's moves over its chat
    and the box that writes to it; on a phone the screen over the moves. The moves and the chat
-   scroll, each in its own region. */
-.couch { min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) var(--drawer-w); gap: var(--s-4); }
+   scroll, each in its own region. --shape is the picture's height over its width (a
+   television's console is shown 4:3 whatever it draws), so the screen is exactly as large as
+   its place allows. While you play, the sheet takes the whole window: a window taller than
+   wide has the screen over the rest, and a touch screen has the pad under the picture, or
+   at both sides of it held sideways. */
+.couch { container-type: size; min-height: 0; display: grid; column-gap: var(--s-4);
+  grid-template: "stage side" minmax(0, 1fr) "join side" auto / minmax(0, 1fr) var(--drawer-w); }
+.couch__stage { grid-area: stage; container-type: size; min-width: 0; min-height: 0; position: relative; display: grid; }
+.couch__stage:focus { outline: none; }
 .couch__screen { min-height: 0; }
-.couch__canvas { display: block; width: 100%; height: 100%; object-fit: contain; image-rendering: pixelated; }
+.couch__screen > .screen__body { display: grid; place-items: center; }
+.couch__canvas { display: block; width: min(100cqw, 100cqh / var(--shape)); height: min(100cqh, 100cqw * var(--shape)); }
+.couch__canvas[data-lines='few'] { image-rendering: pixelated; }
 .couch__canvas--empty { visibility: hidden; }
-.couch__side { min-height: 0; display: flex; flex-direction: column; gap: var(--s-3); }
+/* the connection went: over the last picture */
+.couch__lost { position: absolute; inset: auto auto var(--s-3) var(--s-3); padding: var(--s-1) var(--s-3); border-radius: var(--r-full); background: var(--surface-4); }
+.couch__join { grid-area: join; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--s-2) var(--s-3); padding-top: var(--s-3); }
+.couch__side { grid-area: side; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: var(--s-3); }
+.couch__side[hidden] { display: none; }
 .couch__moves { flex: 1 1 0; min-height: 0; overflow-y: auto; display: grid; align-content: start; gap: var(--s-3);
   font-size: var(--t-md); line-height: var(--lh-body); color: var(--text-secondary); overflow-wrap: anywhere; }
-.couch__moves p { margin: 0; }
+.couch__moves p, .couch__action { margin: 0; }
 .couch__now { display: flex; flex-wrap: wrap; gap: var(--s-1) var(--s-3); color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .couch__reason { color: var(--text-primary); white-space: pre-wrap; }
 .couch__action, .couch__numbers { font-family: var(--font-mono); font-size: var(--t-xs); line-height: var(--lh-ui); }
 .couch__plays, .couch__numbers, .couch__lines { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--s-1); }
-/* the chat: as tall as its lines up to half the column, then it scrolls; each speaker's name
-   over their lines */
-.couch__talk { flex: 0 1 auto; min-height: 0; max-height: 50%; overflow-y: auto; }
+/* the keys: the d-pad's on a line of their own, then the buttons side by side */
+.couch__controls { margin: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--row-cell), 1fr)); gap: var(--s-1) var(--s-5); }
+.couch__controls > div { display: flex; justify-content: space-between; gap: var(--s-2); }
+.couch__controls > div:first-child { grid-column: 1 / -1; }
+.couch__controls dd { margin: 0; white-space: nowrap; }
+.couch__controls kbd:last-child { margin-right: 0; }
+/* the chat: as tall as its lines up to about half the column, then it scrolls; each speaker's
+   name over their lines */
+.couch__chat { flex: 0 1 auto; min-height: 0; max-height: 60%; display: flex; flex-direction: column; gap: var(--s-3); }
+.couch__chat > .composer-box { flex: none; }
+.couch__talk { flex: 0 1 auto; min-height: 0; overflow-y: auto; }
 .couch__lines { font-size: var(--t-md); line-height: var(--lh-body); color: var(--text-secondary); overflow-wrap: anywhere; }
 .couch__line { display: grid; }
 .couch__who { padding-top: var(--s-2); font-weight: var(--fw-medium); color: var(--text-primary); }
@@ -24,9 +45,44 @@
 .couch__said--quick { color: var(--text-muted); font-style: italic; }
 .couch__quick { display: inline-flex; vertical-align: middle; margin-inline-end: var(--s-1); }
 
-/* a phone: the screen at its own shape over the moves, the box at the foot */
+/* a phone: the screen over the moves, the box at the foot */
 @media (max-width: 767px) {
-  .couch { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: var(--s-3); }
-  .couch__screen { max-height: calc(0.4 * var(--vh, 100dvh)); }
-  .couch__canvas { height: auto; max-height: calc(0.4 * var(--vh, 100dvh)); }
+  .couch { grid-template: "stage" auto "join" auto "side" minmax(0, 1fr) / minmax(0, 1fr); }
+  .couch__stage { height: min(100cqw * var(--shape), 45cqh); }
+  .couch__join > .btn { flex: 1 0 100%; justify-content: center; }
+  .couch__side { padding-top: var(--s-3); }
+}
+
+/* while you play, a window taller than wide: the screen as large as it can be over the moves
+   and the chat, side by side */
+@media (min-width: 768px) and (max-aspect-ratio: 1/1) {
+  .couch--seated { grid-template: "stage" auto "side" minmax(0, 1fr) / minmax(0, 1fr); row-gap: var(--s-4); }
+  .couch--seated > .couch__stage { height: min(100cqw * var(--shape), 100cqh - 2 * var(--row-cell)); }
+  .couch--seated > .couch__side { display: grid; grid-template: minmax(0, 1fr) / repeat(2, minmax(0, 1fr)); gap: var(--s-5); }
+  .couch--seated .couch__chat { max-height: none; justify-content: flex-end; }
+}
+
+/* a touch screen while you play: upright the picture, the chat, the pad under the thumbs */
+@media (pointer: coarse) {
+  .couch--seated { grid-template: "stage stage" auto "side side" minmax(0, 1fr) "left right" auto / minmax(0, 1fr) minmax(0, 1fr); gap: 0; }
+  .couch--seated > .couch__stage { height: min(100cqw * var(--shape), 45cqh); }
+  .couch--seated > .couch__side:not([hidden]) { display: flex; gap: var(--s-2); padding-block: var(--s-2); }
+  .couch--seated .couch__chat { flex: 1 1 0; max-height: none; justify-content: flex-end; }
+  /* the pad under it leaves the picture the rest, less the box that writes */
+  .couch--padded > .couch__stage { height: min(100cqw * var(--shape), 45cqh,
+    100cqh - var(--pad-size) - 2 * var(--h-lg) - 2 * var(--s-2) - 1.5 * var(--row-lg)); }
+  /* few lines have room here: one that is cut fades out under the picture */
+  .couch--seated .couch__talk { padding-top: var(--s-3); mask-image: linear-gradient(transparent, var(--opaque) var(--s-3)); }
+  .couch--seated > .pad--left { grid-area: left; align-items: flex-start; }
+  .couch--seated > .pad--right { grid-area: right; align-items: flex-end; }
+  /* sideways: the picture between the two halves, or beside the chat */
+  .couch--sideways { grid-template: "left stage right" minmax(0, 1fr) / auto minmax(0, 1fr) auto; gap: var(--s-3); }
+  .couch--sideways > .couch__stage { height: auto; }
+  .couch--chat { grid-template: "stage side" minmax(0, 1fr) / minmax(0, 1fr) minmax(0, var(--drawer-w)); }
+  /* a short phone held upright: the box that writes, its lines once the keyboard is up */
+  @container (max-height: 560px) {
+    .couch--padded:not(.couch--sideways) :is(.couch__talk, .couch__action) { display: none; }
+  }
+  /* under the sheet's controls in the corner */
+  .couch--chat > .couch__side:not([hidden]) { padding-top: var(--row-lg); }
 }
