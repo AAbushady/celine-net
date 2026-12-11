@@ -39,6 +39,9 @@ WROTE = '{user} wrote while you played: "{text}"'
 QUICK = 'Your quick voice said to {user}: "{text}"'
 ANSWER = ("Answer {user} in a short line of text with your next move (they read it beside "
           "your moves), then keep playing.")
+# play__start's result for a game with a second seat (couch/seat.py)
+PORT_1 = ("Port 1 is {user}'s, from the couch in the app on any device. The game stands still until "
+          "they sit down, and play__wait returns when they do.")
 ROM_SYSTEMS: dict[str, str] = {
     ".gb": "GB",
     ".gbc": "GBC",
@@ -494,9 +497,8 @@ class Play:
             head = f"Started session #{sid} (save #{got_save}, {', '.join(meta_parts)})."
         else:
             head = f"Started session #{sid} ({', '.join(meta_parts)})."
-        coop_url = str(got.get("coop_url") or "").strip()
-        if coop_url:
-            head += f" P1 Co-op page: {coop_url}"
+        if got.get("coop_url"):         # the helper opened a second seat
+            head += " " + PORT_1.format(user=self.cfg.user)
         return await self._with_frame(ctx, sid, got, _format_digest(got, header=head),
                                       display={"session": sid} if sid else None)
 

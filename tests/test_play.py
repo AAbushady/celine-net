@@ -543,13 +543,17 @@ async def test_retro_rom_upload_approval_card_user_bypass_and_frame_attachment(s
     assert not started.is_error
     assert len(asked) == 2 and len(h.uploads) == 1
     assert h.uploads[0]["ext"] == "gba" and h.uploads[0]["data"] == bytes(gba_bytes)
-    assert "P1 Co-op page: http://127.0.0.1:8793/coop/retro01?token=ctok" in started.content
+    assert started.content.startswith(
+        f"Started session #retro01 (retro, GBA:upload:{rom_row['sha256'][:12]}-pocket-quest.gba). "
+        f"Port 1 is {cfg.user}'s, from the couch in the app on any device. The game stands still "
+        "until they sit down, and play__wait returns when they do.\n")
+    assert "127.0.0.1" not in started.content and "ctok" not in started.content
     assert started.images == ["img1"]
     assert saved_frames == [("play-retro01-30.png", "image/png")]
 
     # 5. User-attached ROM -> uploads directly with NO approval card!
     user_started = await p.start(ctx, "retro", rom=user_row["id"][:8], mode="solo")
-    assert not user_started.is_error
+    assert not user_started.is_error and "Port 1" not in user_started.content
     assert len(asked) == 2, "user-attached ROM must not show an approval card"
     assert len(h.uploads) == 2 and h.uploads[1]["ext"] == "gb"
 

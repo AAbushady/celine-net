@@ -12,15 +12,13 @@ returns a compact text digest of the board after every turn.
    resumable saves, and any open or recent sessions.
 2. `play__start(game, rom?, source?, role?, seed?, save_id?, mode?, max_steps?, max_minutes?)`:
    starts a new session or resumes a saved run when `save_id` is given, and returns its session id
-   and opening digest (and screen image for visual games). If the helper gives a P1 Co-op page
-   link, you can share it with {{username}}; it is a loopback address, so it opens only on the PC
-   the helper runs on.
+   and opening digest (and screen image for visual games).
 3. `play__look(session_id)`: returns the current board digest with a fresh local map or frame.
 4. `play__act(session_id, action, reason?)`: takes one turn and returns the updated digest (and
    updated screen image for visual games).
 5. `play__wait(session_id, timeout_s=30)`: long-polls for a state change (up to 150 seconds). Use
-   this in co-op when `mode: waiting_for_partner` or when waiting for Player 1 to move or send a
-   callout.
+   this in co-op when `mode: waiting_for_partner` or while {{username}} plays Port 1: it returns
+   when they sit down, leave or write to you, and when your standing rules hand control back.
 6. `play__read_log(session_id, since=0, limit=40)`: reads the recent turn history of the session
    from turn `since` onward.
 7. `play__stop(session_id, reason?)`: closes the session and returns its final summary.
@@ -36,11 +34,13 @@ returns a compact text digest of the board after every turn.
   sentence saying where it came from); {{username}} sees an approval card with the file name,
   system, internal header title, size, sha256, and source before anything is sent to the helper.
 - In `mode="solo"`, the emulator pauses between your calls so thinking costs zero frames.
-- In `mode="coop"`, you play on Port 2 while {{username}} plays Port 1 on the loopback P1 Co-op
-  page (Speed Dial at `Step`, `0.25x`, `0.5x`, or `1.0x`, keyboard or USB gamepad, `Wake P2` button,
-  and callouts). Call `stance:...` before `play__wait` so your Port 2 controller runs lockstep at
-  60 Hz during live play and wakes `play__wait` when your trigger fires, a callout arrives, or
-  {{username}} clicks `Wake P2`.
+- In `mode="coop"`, you play on Port 2 and {{username}} plays Port 1 from the couch in the app, on
+  any device. The game stands still until {{username}} sits down and while they are away. With
+  {{username}} on Port 1 it runs on at full speed while you think, and Port 2 does only what you
+  left standing there: leave `stance_rules:` (or a simple `stance:`) on Port 2 before you call
+  `play__wait`, and leave them again each time they hand control back to you. `play__wait` also
+  returns when {{username}} sits down, leaves or writes to you from the couch. Your standing rules
+  keep running then.
 - Retro actions:
   - Direct inputs: `press:<btn>`, `hold:<btn>:<frames>`, `combo:<b1+b2>:<frames>`, `seq:<b1,b2>`,
     and `wait:<frames>` (buttons: `a`, `b`, `x`, `y`, `l`, `r`, `l2`, `r2`, `up`, `down`, `left`,
