@@ -62,8 +62,10 @@ returns a compact text digest of the board after every turn.
 second) and acts at game speed until a rule hands control back to you or `max_frames` runs out. In
 co-op, `stance_rules:<json>` installs one for Port 2 that runs through live play until it wakes
 `play__wait`; `stance:idle` clears it. The `PACE:` line says what handed control back,
-`EVENTS:` lists the latest game events, and `TALLY:` counts every kind of event over a longer
-program.
+`EVENTS:` lists the latest game events, `TALLY` counts every kind of event, and `FIRED` lists each
+of your rules with how often it fired and the frame it last fired (0 for a rule that never did).
+All three count from your last act, including what happened during a co-op pause while you thought;
+your next act starts them afresh.
 
 - Program keys: `rules` (up to 32), `max_frames` (1 to 600, default 180), `reaction_frames`,
   `wake_on` (a list of event kinds that hand control back), `default_action` (what to do when no

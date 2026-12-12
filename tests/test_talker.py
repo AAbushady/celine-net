@@ -34,6 +34,9 @@ DIGEST = ("RETRO (PS1 / demo core) | step {step}/200 | time 3/60m | mode: solo\n
 WATCHING = "WATCHING: Sam has the watch page open and sees your screen.\n"
 WON = "PACE: woke on round_won after 412f\nEVENTS: P1 wins the round\n"
 LOST = "PACE: woke on round_lost after 380f\nEVENTS: P2 wins the round\n"
+# a round that ended early in a long pause: only the count since the agent's last act names it
+LOST_IN_TALLY = ("PACE: woke on hit_taken after 90f\nEVENTS: P1 hits P2 (mid)\n"
+                 "TALLY since frame 3900: hit_taken 5, round_lost 1\n")
 
 
 class Game:
@@ -223,7 +226,7 @@ async def test_a_round_end_gets_at_most_one_reaction_and_only_while_watched(game
     assert len(model.bound) == 1
 
     await game.result(ago=8)
-    await game.result(pace=LOST, ago=6)
+    await game.result(pace=LOST_IN_TALLY, ago=6)
     await talker.look()
     assert len(model.bound) == 2
     assert [x["event"] for x in await game.lines()] == ["round_won", "round_lost"]

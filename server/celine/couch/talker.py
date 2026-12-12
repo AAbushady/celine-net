@@ -63,7 +63,7 @@ SAID_CHARS = 600                    # each message it answers cut to this many c
 SKIP = "skip"                       # its answer to a round end worth no word: nothing shows
 LABEL = "Quick voice"               # who its calls are for in the model queue
 ROUND = re.compile(r"\b(round_won|round_lost)\b")
-EVENT_LINES = ("PACE:", "EVENTS:", "TALLY:")     # where a game result names its events
+EVENT_LINES = ("PACE:", "EVENTS:", "TALLY ")     # where a game result names its events
 NUMBER = re.compile(r"\d+")
 # what it reads, before each part (talker.md names them)
 GAME_HEAD = "Your last moves, the newest last:"
