@@ -191,6 +191,12 @@ async def test_a_reply_with_no_to_is_read_where_the_intercom_sends_it(store):
         assert (look("intercom__send", args, False, page()) is None) is (sink == "house")
     kept = {"to": "scout", "reply_to": asked["intercom_id"], "text": "hi"}
     assert await addressed(store, cid, "intercom__send", kept) is kept, "a to stays as given"
+    # a shell call that names no terminal is read where it runs, the conversation's own
+    run = await addressed(store, cid, "shell__run", {"command": "git push"})
+    from celine.terminals.store import default_terminal
+    assert run["terminal"] == await default_terminal(store, cid) and run["terminal"].startswith("c-")
+    named = {"command": "git push", "terminal": "build"}
+    assert await addressed(store, cid, "shell__run", named) is named
 
 
 def test_a_read_that_carries_its_data_out_in_the_url_is_looked_at():

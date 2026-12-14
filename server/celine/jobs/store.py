@@ -10,6 +10,7 @@ import sqlite3
 from .. import attachments as files
 from ..core.ids import now, when
 from ..intercom.store import insert as intercom_insert
+from ..terminals.store import OWN_TERMINAL, own_terminal
 from ..turns import store as turns
 from ..skills import tool_rows
 from ..core.event_types import JOB_STATE, TOOL_DETACHED, TOOL_DONE
@@ -18,15 +19,19 @@ from ..core.event_types import JOB_STATE, TOOL_DETACHED, TOOL_DONE
 PROMPT_SHOWN = 120      # characters of a running job's prompt in its tail
 
 
-def terminal_of(arguments: str | None, tool_name: str) -> str | None:
-    """The terminal a shell call types into or looks at; None for other tools."""
-    if not tool_name.startswith("shell__"):
+def terminal_of(c: sqlite3.Connection, arguments: str | None, tool_name: str,
+                conversation_id: str) -> str | None:
+    """The terminal a shell call types into or looks at: the one it names, else its
+    conversation's own (terminals/store.own_terminal); None for other tools."""
+    if tool_name not in OWN_TERMINAL:
         return None
     try:
         a = json.loads(arguments or "")
     except ValueError:
         return None
-    return str(a.get("terminal") or "main") if isinstance(a, dict) else None
+    if not isinstance(a, dict):
+        return None
+    return str(a.get("terminal") or "") or own_terminal(c, conversation_id)
 
 
 _SELECT = (
@@ -82,7 +87,7 @@ def interrupt_running(c: sqlite3.Connection, store) -> list[tuple[str, str]]:
     return out
 
 
-def _view(r: sqlite3.Row) -> dict:
+def _view(c: sqlite3.Connection, r: sqlite3.Row) -> dict:
     d = dict(r)
     # while it runs the call has no result display yet
     d["display"] = (json.loads(d["display"])
@@ -91,7 +96,7 @@ def _view(r: sqlite3.Row) -> dict:
     d["prompt"] = tool_rows.prompt_of(arguments, d["tool_name"])
     # a shell job's terminal, also while it runs (display is empty then): the UI
     # opens the live terminal from it
-    d["terminal"] = terminal_of(arguments, d["tool_name"])
+    d["terminal"] = terminal_of(c, arguments, d["tool_name"], d["conversation_id"])
     return d
 
 
@@ -99,7 +104,7 @@ def running_parts(c: sqlite3.Connection, cid: str, tz) -> list[str]:
     """This conversation's own jobs still running, oldest first, each as its tool, what it
     was asked, its terminal and since when."""
     parts = []
-    for j in (_view(r) for r in c.execute(
+    for j in (_view(c, r) for r in c.execute(
             f"{_SELECT} WHERE j.conversation_id=? AND j.state='running' ORDER BY j.created_at",
             (cid,))):
         what = j["tool_name"] + (f" `{j['prompt'][:PROMPT_SHOWN]}`" if j["prompt"] else "")
@@ -213,7 +218,7 @@ async def list(store, state: str | None = None, *,  # noqa: A001 - the module's 
                + (" WHERE " + " AND ".join(where) if where else "")
                + " ORDER BY (j.state = 'running') DESC, j.created_at DESC, j.id DESC "
                  "LIMIT ?")
-        return [_view(r) for r in c.execute(sql, [*args, limit])]
+        return [_view(c, r) for r in c.execute(sql, [*args, limit])]
 
     return await store.read(fn)
 
@@ -221,6 +226,6 @@ async def list(store, state: str | None = None, *,  # noqa: A001 - the module's 
 async def get(store, job_id: str) -> dict | None:
     def fn(c: sqlite3.Connection) -> dict | None:
         r = c.execute(f"{_SELECT} WHERE j.id=?", (job_id,)).fetchone()
-        return _view(r) if r else None
+        return _view(c, r) if r else None
 
     return await store.read(fn)

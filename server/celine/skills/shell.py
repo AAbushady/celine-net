@@ -69,6 +69,8 @@ KEY_NAMES = ("C-a to C-z (Ctrl), M-a (Alt), Escape, Enter, Tab, ShiftTab, Up, Do
              "F12, or one single character")
 NAME_RULE = ("A terminal name is up to 16 lowercase letters, digits, - or _, starting with a "
              "letter or digit, like terminal=\"build\".")
+OWN_HELP = Annotated[str | None, "Which terminal, by name. Left out: your own terminal in "
+                                  "this conversation."]
 APT_LINE = "apt installs are gone after the reset. Put them in ~/boot.sh."
 APT_INSTALL = re.compile(r"\bapt(?:-get)?\b.*\binstall\b")
 APT_ERROR = re.compile(r"^E:", re.M)      # apt failed, whatever exit a pipe reports
@@ -464,8 +466,9 @@ class Shell:
         ctx: ToolContext,
         command: Annotated[str, "The command line, run by your shell as if typed at its "
                                 "prompt. Several lines are fine."],
-        terminal: Annotated[str, "Which terminal, by name. A new name opens a new "
-                                 "terminal."],
+        terminal: Annotated[str | None, "Which terminal, by name. A new name opens a new "
+                                        "terminal. Left out: your own terminal in this "
+                                        "conversation."] = None,
         timeout: Annotated[float | None, TIMEOUT_HELP + " The command keeps running "
                                                         "after it."] = None,
         background: Annotated[bool, BACKGROUND_HELP] = False,
@@ -481,7 +484,7 @@ class Shell:
         Returns: a status line (terminal, directory, exit status and duration, or still
         running), the output (its start and end when long) and the log's path."""
         try:
-            name = check_name(str(terminal))
+            name = await self._terminal(ctx, terminal)
             command = "" if command is None else str(command)
             if not command.strip():
                 raise ToolRefused("command is the command line to run, like command=\"ls -la\".")
@@ -558,7 +561,7 @@ class Shell:
     async def wait(
         self,
         ctx: ToolContext,
-        terminal: Annotated[str, "Which terminal, by name."],
+        terminal: OWN_HELP = None,
         timeout: Annotated[float | None, TIMEOUT_HELP] = None,
         background: Annotated[bool, BACKGROUND_HELP] = False,
     ) -> ToolResult:
@@ -567,7 +570,7 @@ class Shell:
         already, its result at once. A message from {{username}} ends the wait at once.
         Returns: as shell__run."""
         try:
-            name = check_name(str(terminal))
+            name = await self._terminal(ctx, terminal)
             seconds = self._seconds(ctx, timeout, as_bool(background, "background"))
         except ToolRefused as e:
             return self._refused(str(e), terminal)
@@ -626,7 +629,7 @@ class Shell:
     async def type(
         self,
         ctx: ToolContext,
-        terminal: Annotated[str, "Which terminal, by name."],
+        terminal: OWN_HELP = None,
         text: Annotated[str, "Typed exactly as written. Several lines arrive as one paste. "
                              "Use real line breaks: a written \\n arrives as a backslash and "
                              "an n."] = "",
@@ -644,7 +647,7 @@ class Shell:
         Returns: a status line (terminal, what is in front and whether it waits for input),
         then the screen."""
         try:
-            name = check_name(str(terminal))
+            name = await self._terminal(ctx, terminal)
             text = "" if text is None else str(text)
             key_list = parse_keys(keys)
             press = as_bool(enter, "enter")
@@ -670,7 +673,7 @@ class Shell:
     async def stop(
         self,
         ctx: ToolContext,
-        terminal: Annotated[str, "Which terminal, by name."],
+        terminal: OWN_HELP = None,
     ) -> ToolResult:
         """Press Ctrl-C in a terminal: the program in front stops, or the run waiting
         there ends (usually exit 130). A program that reads Ctrl-C as a key (python3, nano)
@@ -678,7 +681,7 @@ class Shell:
         this call.
         Returns: how the run ended, or the screen."""
         try:
-            name = check_name(str(terminal))
+            name = await self._terminal(ctx, terminal)
         except ToolRefused as e:
             return self._refused(str(e), terminal)
         if (refused := await self._not_own(ctx, name)) is not None:
@@ -1062,6 +1065,16 @@ class Shell:
         return ToolResult(content=text, is_error=True,
                           display={"terminal": str(terminal) if terminal else None,
                                    "refused": True})
+
+    @staticmethod
+    async def _terminal(ctx: ToolContext, terminal: Any) -> str:
+        """The terminal a call names, else this conversation's own (prompt_fragment)."""
+        if terminal is not None and str(terminal).strip():
+            return check_name(str(terminal).strip())
+        if ctx.store is None:
+            raise ToolRefused(NAME_RULE)
+        from ..terminals.store import default_terminal
+        return await default_terminal(ctx.store, ctx.conversation_id)
 
     async def _not_own(self, ctx: ToolContext, name: str) -> ToolResult | None:
         """The user's own terminal: its own to read, to touch only while they allow it."""

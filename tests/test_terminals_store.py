@@ -85,6 +85,22 @@ async def test_default_terminal_for_a_mission_a_sub_agent_and_a_plain_conversati
         await terminals.default_terminal(store, plain), "plain conversations never share one"
 
 
+async def test_a_call_that_names_no_terminal_is_listed_in_its_conversations_own(store):
+    from celine.jobs.store import terminal_of
+    cid = await conversations.create(store, "Plain")
+    _, tid, _ = await user_says(store, cid, "go")
+    mid = await tree.start_assistant_message(store, cid, None, tid)
+    await turns.record_tool_calls(store, cid, mid, [
+        {"id": "c0", "name": "shell__run", "arguments": json.dumps({"command": "ls"})},
+        {"id": "c1", "name": "shell__read", "arguments": "{}"}])
+    own = "c-" + cid[:6]
+    rows, _ = await terminals.commands(store)
+    assert {r["id"]: r["terminal"]["name"] for r in rows} == {"c0": own, "c1": ""}, \
+        "a listing read names no terminal"
+    assert await store.read(lambda c: terminal_of(c, '{"command": "ls"}', "shell__run", cid)) == own
+    assert await store.read(lambda c: terminal_of(c, '{"terminal": "b"}', "shell__wait", cid)) == "b"
+
+
 async def test_a_call_that_returned_while_its_program_ran_is_settled(store):
     cid = await conversations.create(store, "Build")
     await terminals.upsert(store, "ab12cd", "build", "celine", "2026-10-02T01:00:00.000+00:00")

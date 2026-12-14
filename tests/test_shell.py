@@ -302,6 +302,20 @@ async def test_a_screen_tells_once_that_its_last_run_ended(shell, box):
     assert "ended" not in (await shell.type(ctx(), terminal="main", text="y")).content
 
 
+async def test_a_call_that_names_no_terminal_goes_to_the_conversations_own(store, shell, box):
+    await store.write(lambda c: c.execute(
+        "INSERT INTO conversations(id, title, created_at, updated_at) "
+        "VALUES('c', 't', 'x', 'x')"))
+    await shell.run(ctx(store), command="ls")
+    await shell.wait(ctx(store))
+    await shell.type(ctx(store), text="y")
+    await shell.stop(ctx(store))
+    assert [b["terminal"] for b in box.bodies] == ["c-c"] * 4
+    named = await shell.run(ctx(store), terminal="build", command="ls")
+    assert box.bodies[-1]["terminal"] == "build" and not named.is_error
+    assert (await shell.run(ctx(), command="ls")).is_error, "no store: no conversation to ask"
+
+
 async def test_bad_input_sends_nothing(shell, box):
     for args in ({"text": "make", "keys": "Down Ctrl+Shift+x"},
                  {"text": "ls", "terminal": "Build"},

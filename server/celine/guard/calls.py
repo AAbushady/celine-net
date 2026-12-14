@@ -65,7 +65,11 @@ async def addressed(store, cid: str, name: str, args: dict) -> dict:
     """`args` as Bastet reads them: an intercom__send that answers a message with no `to`
     gets the `to` the intercom gives it (intercom/store.py replies_to), so a reply to the
     owner stays in the house (a self-review's reply to its owner's thread was judged a
-    send to other people)."""
+    send to other people); a shell call that names no terminal gets the conversation's own,
+    where it runs (a push is read there)."""
+    from ..terminals.store import OWN_TERMINAL, default_terminal
+    if name in OWN_TERMINAL and not str(args.get("terminal") or "").strip():
+        return {**args, "terminal": await default_terminal(store, cid)}
     reply_to = args.get("reply_to")
     if name != "intercom__send" or str(args.get("to") or "").strip() or \
             not isinstance(reply_to, int) or isinstance(reply_to, bool):

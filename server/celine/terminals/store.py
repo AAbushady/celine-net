@@ -47,7 +47,8 @@ SHELL_CALLS = "tc.name LIKE 'shell\\_\\_%' ESCAPE '\\'"
 
 # The agent's commands: one row per shell tool call (a run's text is its command, a stop's keys C-c). The terminal id comes from the result's
 # display; a call still at work has no result yet, so it is the open terminal of that
-# name. A shell__read without a terminal lists the terminals: terminal {null, ""}.
+# name (a call that named none, OWN_TERMINAL, gets it when it returns, and its name from
+# commands). A shell__read without a terminal lists the terminals: terminal {null, ""}.
 # The calls an MCP server shows here (the ? : a JSON list of their wire names, mcp.placed,
 # such as the Mac's shell) come with their command or typed input and no terminal: the
 # row names where they ran (commands `where`).
@@ -68,7 +69,7 @@ SELECT tc.id AS id, tc.name AS tool,
                  AND json_extract(tc.arguments, '$.terminal') <> ''
             THEN json_extract(tc.arguments, '$.terminal')
             WHEN tc.name = 'shell__read' THEN ''
-            ELSE 'main' END AS terminal_name,
+            END AS terminal_name,
        CASE WHEN mi.conversation_id IS NOT NULL THEN 'mission'
             WHEN c.agent_of IS NOT NULL THEN 'sub_agent'
             ELSE 'conversation' END AS from_kind,
@@ -274,25 +275,31 @@ async def last_conversation(store, terminal_id: str) -> dict | None:
     return await store.read(fn)
 
 
-async def default_terminal(store, conversation_id: str) -> str:
+# the shell tools that run in the conversation's own terminal when they name none
+OWN_TERMINAL = frozenset({"shell__run", "shell__wait", "shell__type", "shell__stop"})
+
+
+def own_terminal(c: sqlite3.Connection, conversation_id: str) -> str:
     """The conversation's own terminal and browser tab, named in the shell and browser
     skills' fragments: the mission's terminal, a sub-agent's own name cut to fit and
     -<the first 4 characters of its id>, else the conversation's own, c-<the first 6
     characters of its id>: two conversations never share one."""
-    def fn(c: sqlite3.Connection) -> str:
-        r = c.execute(
-            "SELECT mi.terminal, c.agent_of, c.agent_name FROM conversations c "
-            "LEFT JOIN missions mi ON mi.conversation_id = c.id WHERE c.id=?",
-            (conversation_id,)).fetchone()
-        if r is not None and r["terminal"]:
-            return r["terminal"]
-        if r is not None and r["agent_of"]:
-            tail = "-" + slug(conversation_id)[:4]
-            return (slug(r["agent_name"] or "")[:NAME_MAX - len(tail)].rstrip("-")
-                    or "agent") + tail
-        return "c-" + (slug(conversation_id)[:6] or "main")
+    r = c.execute(
+        "SELECT mi.terminal, c.agent_of, c.agent_name FROM conversations c "
+        "LEFT JOIN missions mi ON mi.conversation_id = c.id WHERE c.id=?",
+        (conversation_id,)).fetchone()
+    if r is not None and r["terminal"]:
+        return r["terminal"]
+    if r is not None and r["agent_of"]:
+        tail = "-" + slug(conversation_id)[:4]
+        return (slug(r["agent_name"] or "")[:NAME_MAX - len(tail)].rstrip("-")
+                or "agent") + tail
+    return "c-" + (slug(conversation_id)[:6] or "main")
 
-    return await store.read(fn)
+
+async def default_terminal(store, conversation_id: str) -> str:
+    """own_terminal on the store."""
+    return await store.read(lambda c: own_terminal(c, conversation_id))
 
 
 async def commands(store, terminal_id: str | None = None, kind: str | None = None,
@@ -345,7 +352,15 @@ async def commands(store, terminal_id: str | None = None, kind: str | None = Non
             if cid not in links:
                 links[cid] = homes.of(c, cid)["link"]
             return links[cid]
-        rows = [_command(r, live, link(r["conversation_id"]), placed) for r in c.execute(
+        owns: dict[str, str] = {}
+
+        def own(r: sqlite3.Row) -> str:     # a call that named no terminal ran in its own
+            if r["tool"] not in OWN_TERMINAL or r["conversation_id"] is None:
+                return ""
+            if r["conversation_id"] not in owns:
+                owns[r["conversation_id"]] = own_terminal(c, r["conversation_id"])
+            return owns[r["conversation_id"]]
+        rows = [_command(r, live, link(r["conversation_id"]), placed, own(r)) for r in c.execute(
             f"{union}SELECT * FROM cmds{page_where} ORDER BY at DESC, id DESC LIMIT ?",
             [*page_args, limit])]
         return rows, int(total)
@@ -364,7 +379,9 @@ def _view(r: sqlite3.Row) -> dict:
     return d
 
 
-def _command(r: sqlite3.Row, live: dict, link: str | None, placed: dict[str, str]) -> dict:
+def _command(r: sqlite3.Row, live: dict, link: str | None, placed: dict[str, str],
+             own: str = "") -> dict:
+    """One row of `commands`; `own`: the terminal of a shell call that named none."""
     display = _dict(r["display"])
     outcome = None
     if r["kind"] == "line":         # a line the user typed: settled like its own
@@ -380,7 +397,7 @@ def _command(r: sqlite3.Row, live: dict, link: str | None, placed: dict[str, str
         keys = str(keys)
     return {"id": r["id"], "kind": r["kind"], "at": r["at"],
             "terminal": {"id": r["terminal_id"],
-                         "name": r["terminal_name"] or placed.get(r["tool"]) or ""},
+                         "name": r["terminal_name"] or placed.get(r["tool"]) or own},
             "from": {"kind": r["from_kind"], "conversation_id": r["conversation_id"],
                      "title": r["title"], "link": link},
             "text": r["text"] or "", "keys": keys or "", "outcome": outcome,

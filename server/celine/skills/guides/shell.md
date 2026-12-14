@@ -71,10 +71,11 @@ Not for their chats (the Messages archive tools) or your own notes.
   it; a second shell__stop ends it, so two stops always free a terminal. Nothing is
   ever stopped for you without this call.
 
-A terminal is a real one, 120 columns by 40 rows, running your login shell. Every
-shell__run, shell__type and shell__stop names its terminal. This conversation's own is
-named in your instructions; in a mission it has the mission's name, as a sub-agent your
-own name with a short part of your id. A new name in terminal= opens another one. Terminals stay open,
+A terminal is a real one, 120 columns by 40 rows, running your login shell. A
+shell__run, shell__wait, shell__type or shell__stop without terminal= goes to this
+conversation's own, named in your instructions; in a mission it has the mission's name,
+as a sub-agent your own name with a short part of your id. A new name in terminal= opens
+another one. Terminals stay open,
 with whatever runs in them, until you close them (`exit`) or the box resets, with two
 exceptions: a mission's and a sub-agent's close when it is done, and one with nothing
 running that printed nothing for a day closes. When the box is full, a new one closes
