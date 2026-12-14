@@ -286,7 +286,9 @@ class Pool:
                 if self._stopping:
                     return
                 log.exception("work loop failed", extra={"event": "work.loop_failed"})
-                await self._idle()
+                # a fixed wait with no read: a store that failed fails next_due too, and
+                # an error out of here ends the app's task group, the store's writer with it
+                await self._idle(IDLE_MAX)
 
     async def _idle(self, secs: float | None = None) -> None:
         if secs is None:

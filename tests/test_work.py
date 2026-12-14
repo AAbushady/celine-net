@@ -5,6 +5,7 @@ once RETRY_DOWN has passed; nothing else asks it. Fixed clocks, fake servers."""
 from __future__ import annotations
 
 import asyncio
+import sqlite3
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
@@ -252,6 +253,54 @@ async def test_any_answer_from_a_host_means_it_is_up_and_only_a_rejected_key_is_
     status["gpu"] = 401
     st = await router.probe("gpu", max_age=0)
     assert st.reachable is False and st.error.startswith("llama-swap returned 401")
+
+
+class _Failing:
+    """The store, whose reads and writes fail with SQLite's disk I/O error while `broken`."""
+
+    def __init__(self, store):
+        self.store, self.broken, self.reads, self.refused = store, False, 0, 0
+
+    def __getattr__(self, name):
+        return getattr(self.store, name)
+
+    def _check(self) -> None:
+        if self.broken:
+            self.refused += 1
+            raise sqlite3.OperationalError("disk I/O error")
+
+    async def read(self, fn):
+        self.reads += 1
+        self._check()
+        return await self.store.read(fn)
+
+    async def write(self, fn):
+        self._check()
+        return await self.store.write(fn)
+
+
+async def test_a_store_error_stays_in_the_loop_and_the_loop_runs_on_after_it(store):
+    """A loop that failed on the store waits without asking the store again: an error
+    out of the loop would end the app's task group, and the store's writer with it."""
+    failing = _Failing(store)
+    pool = work.Pool(failing, clock=lambda: T0, workers=1)
+    ran = anyio.Event()
+
+    async def job(_p):
+        ran.set()
+    pool.handle("x", (), job)
+    async with anyio.create_task_group() as tg:
+        await pool.start(tg)
+        await until(lambda: failing.reads >= 1)        # it looked, found nothing, waits
+        failing.broken = True
+        pool.notify()
+        await until(lambda: failing.refused >= 1)
+        failing.broken = False
+        assert failing.refused == 1, "it waits without a read after the error"
+        await pool.put("x", {})
+        await until(ran.is_set)
+        await pool.stop()
+        tg.cancel_scope.cancel()
 
 
 async def test_an_item_of_a_kind_nobody_handles_does_not_wake_the_pool(store):
