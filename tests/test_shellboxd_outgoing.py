@@ -112,6 +112,24 @@ def test_a_grant_is_checked_kept_by_terminal_and_revoked(d, monkeypatch):
     assert d.credential_for(os.getpid(), "forge.example") is None and d.grants == {}
 
 
+def _serving(d, sock):
+    """shellboxd's credential socket served from a thread, once it takes a connection. Its
+    file appears at bind, before listen, so a file that exists may still refuse one."""
+    import socket
+    import threading
+    threading.Thread(target=d.serve_credentials, daemon=True).start()
+    for _ in range(200):
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            s.connect(str(sock))
+            return
+        except OSError:
+            threading.Event().wait(0.05)
+        finally:
+            s.close()
+    raise AssertionError(f"{sock} never took a connection")
+
+
 def test_github_read_gets_with_the_runs_read_token_and_follows_the_pages(d, tmp_path,
                                                                        monkeypatch, capsys):
     """The box's github-read: the read token granted to its run (read:github.com on the
@@ -120,20 +138,15 @@ def test_github_read_gets_with_the_runs_read_token_and_follows_the_pages(d, tmp_
     import importlib.machinery
     import importlib.util
     import os
-    import threading
     from test_shellbox_net_tag import ROOT
     sock = tmp_path / "credential.sock"
     monkeypatch.setattr(d, "CREDENTIAL_SOCK", sock)
-    threading.Thread(target=d.serve_credentials, daemon=True).start()
+    _serving(d, sock)
     loader = importlib.machinery.SourceFileLoader(
         "github_read", str(ROOT / "shellbox" / "etc" / "github-read"))
     g = importlib.util.module_from_spec(importlib.util.spec_from_loader("github_read", loader))
     loader.exec_module(g)
     monkeypatch.setattr(g, "SOCK", str(sock))
-    for _ in range(100):
-        if sock.exists():
-            break
-        threading.Event().wait(0.05)
     d.grants.clear()
     monkeypatch.setattr(d, "pane", lambda name: {"pid": os.getpid()})
     assert g.token() == "", "no grant"
@@ -184,18 +197,13 @@ def test_gits_helper_gets_the_token_only_under_the_granted_terminal(d, tmp_path,
     """The helper script as git runs it, against the socket served from a thread."""
     import os
     import sys
-    import threading
     from test_shellbox_net_tag import ROOT
     sock = tmp_path / "credential.sock"
     monkeypatch.setattr(d, "CREDENTIAL_SOCK", sock)
-    threading.Thread(target=d.serve_credentials, daemon=True).start()
+    _serving(d, sock)
     helper = tmp_path / "git-credential-box"
     helper.write_text((ROOT / "shellbox" / "etc" / "git-credential-box").read_text()
                       .replace("/run/shellbox/credential.sock", str(sock)))
-    for _ in range(100):
-        if sock.exists():
-            break
-        threading.Event().wait(0.05)
 
     def ask(action="get", host="forge.example"):
         r = subprocess.run([sys.executable, str(helper), action],
