@@ -563,6 +563,16 @@ async def test_retro_rom_upload_approval_card_user_bypass_and_frame_attachment(s
     assert wrong_game.is_error and "only for game \"retro\"" in wrong_game.content
     assert len(asked) == 2 and len(h.uploads) == 2
 
+    # 7. A sent file's short id written like the library's uploads is that file; a library name passes on
+    short = user_row["id"][:8]
+    for shape in (f"upload:{short}-user-game.gb", f"{short}-user-game.gb", f"upload:{short}"):
+        again = await p.start(ctx, "retro", rom=shape)
+        assert not again.is_error, shape
+        assert h.posted[-1]["rom"] == f"upload:{user_row['sha256'][:12]}-user-game.gb"
+    assert len(h.uploads) == 5 and len(asked) == 2
+    await p.start(ctx, "retro", rom="upload:0123456789ab-other.gb")
+    assert h.posted[-1]["rom"] == "upload:0123456789ab-other.gb" and len(h.uploads) == 5
+
 
 async def test_intercom_self_sent_rom_still_requires_approval_card(store, cfg):
     """A ROM saved by an agent call and delivered back via intercom__send(to='me') lands on a

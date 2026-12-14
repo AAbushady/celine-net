@@ -25,8 +25,11 @@ returns a compact text digest of the board after every turn.
 
 ## Retro emulator games (`game="retro"`)
 
-- Pass `rom` as either a ROM name listed by `play__list_games` or the short attachment id of a ROM
-  file (`.gb`, `.gbc`, `.gba`, `.nes`, `.sfc`, `.smc`) from the conversation.
+- Pass `rom` as either a ROM name listed by `play__list_games` or the short id of a ROM file
+  (`.gb`, `.gbc`, `.gba`, `.nes`, `.sfc`, `.smc`) in the conversation, as `shell__send` or an
+  attachment gives it. Once played, the library lists it as `upload:<the start of its sha256>-<name>`:
+  an upload is kept by its bytes, so a changed file sent again is a new entry, and the old one
+  stays for its saves.
 - PlayStation discs (system `PS1`) come from the library only, named by their folder and `.cue`
   file as `play__list_games` lists them, such as `Some Game/Some Game.cue`.
 - Library ROMs from `play__list_games` and ROMs {{username}} attaches directly start right away.

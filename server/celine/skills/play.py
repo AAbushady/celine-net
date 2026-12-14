@@ -54,6 +54,9 @@ ROM_SYSTEMS: dict[str, str] = {
 ROM_EXTS = frozenset(ROM_SYSTEMS)
 SESSION_ID = re.compile(r"[A-Za-z0-9._-]+")
 SHORT_ID = re.compile(r"[0-9a-f]{4,32}")
+# a sent file's short id written the way play__list_games names the library's uploads,
+# "upload:<short id>-<name>"; the library's own carry 12 characters of the ROM's sha256
+SENT_AS_LISTED = re.compile(r"(?:upload:)?([0-9a-f]{8})(?:-.+)?")
 
 
 def _clean_ascii_title(raw: bytes) -> str | None:
@@ -442,7 +445,8 @@ class Play:
         ctx: ToolContext,
         game: Annotated[str, "The game id from play__list_games, such as \"nethack\" or \"retro\"."],
         rom: Annotated[str | None, "For game \"retro\": a ROM name from play__list_games, or the short id of a ROM "
-                                   "attachment (.gb, .gbc, .gba, .nes, .sfc, .smc) in this conversation."] = None,
+                                   "file (.gb, .gbc, .gba, .nes, .sfc, .smc) in this conversation as shell__send "
+                                   "or an attachment gives it, such as \"3f9a0c2e\"."] = None,
         source: Annotated[str | None, "Where you got the ROM (an https link or short sentence). Required when "
                                       "bringing a ROM of your own for approval; omit for library ROMs or ROMs "
                                       "{{username}} attached."] = None,
@@ -470,9 +474,14 @@ class Play:
                 return ToolResult(content="rom and source are only for game \"retro\".", is_error=True)
         if rom is not None and rom.strip():
             rom_ref = rom.strip()
-            if SHORT_ID.fullmatch(rom_ref.lower()) and ctx.store is not None:
+            short = rom_ref.lower() if SHORT_ID.fullmatch(rom_ref.lower()) else None
+            if short is None and ctx.store is not None and \
+                    (m := SENT_AS_LISTED.fullmatch(rom_ref.lower())) and isinstance(
+                        await life.own(self.cfg, ctx.store, m[1], ctx.conversation_id), dict):
+                short = m[1]
+            if short is not None and ctx.store is not None:
                 try:
-                    rom_ref = await self._upload_rom_attachment(ctx, rom_ref, source)
+                    rom_ref = await self._upload_rom_attachment(ctx, short, source)
                 except HelperError as e:
                     return ToolResult(content=str(e), is_error=True)
             body["rom"] = rom_ref
