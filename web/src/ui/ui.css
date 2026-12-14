@@ -904,9 +904,6 @@ a.list-row, button.list-row, .list-row[role='button'] { cursor: pointer; }
 .chip--busy > svg:first-child { animation: spin var(--dur-pulse) linear infinite; }
 .is-invisible { visibility: hidden; }
 
-/* a single line break in a message stays a line break (markdown would join the lines) */
-.md-p { white-space: pre-line; }
-
 /* ── code: a command in a row or a title, and a block of output ─────────── */
 .mono { font-family: var(--font-mono); font-size: var(--t-xs); }
 .code-block {

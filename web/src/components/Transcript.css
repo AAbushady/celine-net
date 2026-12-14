@@ -60,6 +60,9 @@
 
 /* its prose: markdown with real type */
 .msg__prose { font-size: var(--t-lg); line-height: var(--lh-read); color: var(--text-primary); overflow-wrap: anywhere; }
+/* a single line break in a reply stays a line break (markdown would join the lines); a
+   note, a file or a run's result in .prose flows, since they come wrapped at a width */
+.msg__prose .md-p { white-space: pre-line; }
 .msg__prose > :first-child { margin-top: 0; }
 .msg__prose > :last-child { margin-bottom: 0; }
 .msg__prose p, .msg__prose ul, .msg__prose ol, .msg__prose pre, .msg__prose blockquote, .msg__prose table { margin: 0 0 var(--s-3); }
