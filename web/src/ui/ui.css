@@ -622,8 +622,10 @@ a.list-row, button.list-row, .list-row[role='button'] { cursor: pointer; }
 .vlist__row { position: absolute; top: 0; left: 0; right: 0; }
 
 /* ── Section: a block of a page, on its own surface ─────────────────────── */
+/* one column as wide as the section: an auto column would grow to its widest child's
+   min-content (a code block's longest line) and carry every paragraph past the screen */
 .ui-section {
-  display: grid; gap: var(--s-4); align-content: start; min-width: 0; scroll-margin-top: var(--s-4);
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-4); align-content: start; min-width: 0; scroll-margin-top: var(--s-4);
   padding: var(--pad-section); border-radius: var(--r-lg); background: var(--surface-1);
 }
 .ui-section__head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); min-height: var(--h-md); min-width: 0;
@@ -656,7 +658,7 @@ a.list-row, button.list-row, .list-row[role='button'] { cursor: pointer; }
 .page-index__nav > a:hover { background: var(--surface-1); color: var(--text-primary); }
 .page-index__nav > a[aria-current='true'] { background: var(--surface-2); color: var(--text-primary); }
 .page-index__n { margin-left: auto; font-size: var(--t-xs); color: var(--text-muted); font-variant-numeric: tabular-nums; }
-.page-index__body { flex: 1 1 0; display: grid; gap: var(--s-4); min-width: 0; }
+.page-index__body { flex: 1 1 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-4); min-width: 0; }
 @container (max-width: 45rem) {
   .page-index__nav { flex-basis: 100%; z-index: var(--z-sticky); top: 0; flex-direction: row; gap: var(--s-1); overflow-x: auto; scrollbar-width: none;
     margin: 0; padding: var(--s-2) 0; background: var(--bg-canvas);
