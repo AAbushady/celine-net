@@ -85,6 +85,9 @@ def test_a_label_names_where_outside_text_came_from_and_shell_counts_only_with_a
         == {"source": "x.io/a", "by": None}
     assert sources.label("shell__run", {"command": "curl x.io"},
                          ToolResult("not run", display={"gated": True})) is None
+    # the chokepoint's own refusal of a call's arguments is the app's words (bug 178)
+    assert sources.label("browser__open", {"url": "https://x.io/a"}, ToolResult(
+        "invalid arguments: missing tab", is_error=True, display={"app_said": True})) is None
     # a label given (a job, an old call read again) stays
     given = {"source": "reddit.com", "by": "u/x"}
     assert sources.label("past_conversations__read_tool_call", {},

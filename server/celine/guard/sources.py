@@ -70,8 +70,8 @@ def label(name: str, args: dict, result, mcp=None) -> dict | None:
     server's mcp.toml block (facts.mcp_of); one with `outside = "shell"` (its own
     device's shell and files) is read as the box shell is."""
     d = result.display or {}
-    if d.get("gated"):
-        return None                          # not run: nobody's text
+    if d.get("gated") or d.get("app_said"):
+        return None                          # not run: nobody's text, or the app's own refusal
     given = d.get("outside")
     if isinstance(given, dict):
         return given                         # labelled already (a job, an old call read again)
@@ -97,12 +97,16 @@ def line_label(iv: dict | None) -> dict | None:
     owner's or its own: the label it carries (a mail trigger's sender and subject, a job's
     outside result, the report of a sub-agent that read outside), else the whole line
     when a host script or another app sender wrote it (only the owner's
-    messages are trusted). A trigger's own words are the app's."""
+    messages are trusted). A trigger's own words are the app's, and so are the lines of a
+    routine's reviewer (schedules/runs.py), a model the owner set to review its runs."""
     if not iv:
         return None
-    given = (iv.get("data") or {}).get("outside")
+    data = iv.get("data") or {}
+    given = data.get("outside")
     if isinstance(given, dict):
         return given
+    if data.get("reviewer"):
+        return None
     if iv.get("kind") != "trigger" and (iv.get("source") or {}).get("kind") in (
             "token", "connector"):
         return {"source": iv.get("from_name") or iv.get("from") or "outside", "by": None}

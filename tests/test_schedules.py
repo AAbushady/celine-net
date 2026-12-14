@@ -1094,6 +1094,11 @@ async def test_a_reviewer_and_the_agent_alternate_up_to_the_turns_then_its_answe
         "system:mentor", "assistant"] * 3 + ["system:schedules", "assistant"]
     assert [t for w, t in said if w == "system:mentor"] == [
         "Question 1.", "Question 2.", "Question 3."]
+    from celine.guard.sources import line_label
+    lines = [m["intercom"] for m in (await view.snapshot(store, cid))["messages"]
+             if (m["intercom"] or {}).get("from") == "system:mentor"]
+    assert lines and all(line_label(iv) is None for iv in lines), \
+        "the reviewer's lines are the house's, never outside text for Bastet"
     first, tools = backend.reviewer[0]
     assert "Review: A good day." in first and "This is line 1 of at most 3." in first
     assert "past_conversations__list_day" in tools and "notebook__write" not in tools

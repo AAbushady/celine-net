@@ -260,16 +260,18 @@ async def _resolve(turn, call, store, cfg, registry, overrides, token, jobs):
         return no
     if call.get("held") is not None:          # a known secret was in what it wrote
         if not spec.secrets:
-            return "error", ToolResult(content=HELD, is_error=True), None
+            return "error", ToolResult(content=HELD, is_error=True, display=dict(APP_SAID)), None
         call = {**call, "args": parsed(call["held"])}     # the vault takes it as written
     if (arg := _masked(call["args"], spec.secrets)) is not None:
-        return "error", ToolResult(content=MASKED.format(arg=arg), is_error=True), None
+        return "error", ToolResult(content=MASKED.format(arg=arg), is_error=True,
+                                   display=dict(APP_SAID)), None
     args = _lenient(call["args"], spec.schema)
     if (wrong := _invalid(args, call["arguments"], spec, cfg)) is not None:
         # a tool sent by name: what it takes, in one line, with the error
         full = "" if spec.skill in CORE else f"\n{call['name']} takes {_takes(spec.schema)}."
         return "error", ToolResult(content=f"invalid arguments: {wrong}{full}"
-                                           f"{_as_sent(spec, call)}", is_error=True), None
+                                           f"{_as_sent(spec, call)}", is_error=True,
+                                   display=dict(APP_SAID)), None
 
     said: list[str] = []
 
@@ -311,6 +313,9 @@ async def _resolve(turn, call, store, cfg, registry, overrides, token, jobs):
 SENT_SHORT = 60         # characters of a string shown as it is
 SENT_MOST = 600         # characters of the call as shown; past it lists and objects are
                         # shown by their size
+# a refusal the chokepoint writes before the call runs (arguments, a secret): the app's
+# own words, never labelled outside text, whatever the tool reads (guard/sources.py label)
+APP_SAID = {"app_said": True}
 NOT_REFUSED = frozenset({"time_up", "raised", "expired"})    # display keys of a call
                                                              # stopped or crashed
 

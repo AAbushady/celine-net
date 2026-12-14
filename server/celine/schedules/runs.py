@@ -1481,7 +1481,9 @@ class Scheduler:
                 await self.app.intercom.send("system:schedules", f"agent:{cid}", _say(
                     cfg, "reviewer_own.md", who=who, n=n, why=switched[0]), wake=False)
             history.append({"role": "assistant", "content": said})
-            sent = await self.app.intercom.send(sender, f"agent:{cid}", said)
+            # its lines are the house's, never outside text (guard/sources.py line_label)
+            sent = await self.app.intercom.send(sender, f"agent:{cid}", said,
+                                                data={"reviewer": who})
             await self._settle(cid)
             history.append({"role": "user", "content": await self.app.store.read(
                 lambda c: _answer(c, cid, sent["intercom_id"])) or "(no answer)"})
