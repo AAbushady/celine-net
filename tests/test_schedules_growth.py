@@ -268,6 +268,33 @@ def test_the_nightly_backups_are_made_once_a_night_and_seven_kept(tmp_path):
     assert "notes.xz" in kept, "a name that is not a night stays"
 
 
+def test_the_notebooks_index_is_backed_up_by_sqlite_and_its_live_files_stay_out(tmp_path):
+    """The index is a live database the app writes: the backup holds a whole copy of it,
+    its last writes still in the WAL included, and no -wal or -shm of its own."""
+    nb = tmp_path / "notebook"
+    nb.mkdir()
+    (nb / "a.md").write_text("a")
+    db = tmp_path / "celine.db"
+    sqlite3.connect(db).execute("CREATE TABLE t(x)").connection.commit()
+    live = sqlite3.connect(nb / ".index.db")
+    live.execute("PRAGMA journal_mode=WAL")
+    live.execute("PRAGMA wal_autocheckpoint=0")       # its writes stay in the WAL
+    live.execute("CREATE TABLE notes(path)")
+    live.execute("INSERT INTO notes VALUES ('a.md')")
+    live.commit()
+    assert (nb / ".index.db-wal").stat().st_size > 0
+    made = nightly(tmp_path, db, nb, date(2026, 10, 16))
+    with tarfile.open(made[0]) as tar:
+        names = set(tar.getnames())
+        assert {"notebook/a.md", "notebook/.index.db"} <= names
+        assert not {"notebook/.index.db-wal", "notebook/.index.db-shm"} & names
+        tar.extract("notebook/.index.db", tmp_path / "restored", filter="data")
+    copy = sqlite3.connect(tmp_path / "restored" / "notebook" / ".index.db")
+    assert copy.execute("SELECT path FROM notes").fetchall() == [("a.md",)]
+    assert live.execute("SELECT count(*) FROM notes").fetchone() == (1,), "still open"
+    assert not list(Path(tmp_path, "backups").rglob("*.part*"))
+
+
 async def test_tool_failures_say_each_error_and_the_conversations_it_happened_in(store):
     """The tally gave a tool's first error and every conversation where the tool failed
     for any reason, by title alone: two runs with one title read as one, and the review

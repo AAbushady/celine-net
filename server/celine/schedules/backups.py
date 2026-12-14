@@ -2,9 +2,12 @@
 [runtime] backup_keep_days nights (config/celine.toml): older ones are deleted then: its whole
 notebook as one unit, `.versions`, `.trash` and its index `.index.db` included, as
 var/backups/notebook/<night>.tar.xz, the database as var/backups/db/<night>.db.xz and the
-logs as var/backups/log/<night>.db.xz (SQLite's online backup, then xz). A night that
-has them is not backed up again. Restore is by hand: unpack the notebook over its own, or
-unxz a database in place of var/celine.db or var/log.db with the app stopped."""
+logs as var/backups/log/<night>.db.xz. Every SQLite file goes through SQLite's online
+backup, the notebook's index too: it is whole while the app writes, and the live files
+are never opened as plain files, since closing any handle on a database file drops
+every POSIX lock this process holds on it, SQLite's with them. A night that has them is
+not backed up again. Restore is by hand, with the app stopped: unpack the notebook over
+its own, or unxz a database in place of var/celine.db or var/log.db."""
 from __future__ import annotations
 
 import logging
@@ -15,7 +18,7 @@ import tarfile
 from datetime import date
 from pathlib import Path
 
-from ..db.migrate import log_path
+from ..db.migrate import log_path, notebook_db
 
 log = logging.getLogger("celine.backups")
 
@@ -38,8 +41,17 @@ def nightly(data_dir: Path, db_path: Path, notebook: Path | None, night: date,
     if notebook is not None and notebook.is_dir() and not nb.exists():
         nb.parent.mkdir(parents=True, exist_ok=True)
         part = nb.with_suffix(".part")
+        index = notebook_db(db_path)
+        live = {f"notebook/{index.name}{end}" for end in ("", "-wal", "-shm", "-journal")}
         with tarfile.open(part, "w:xz") as tar:
-            tar.add(notebook, arcname="notebook")
+            # the filter sees each file's stat before anything opens it
+            tar.add(notebook, arcname="notebook",
+                    filter=lambda m: None if m.name in live else m)
+            if index.exists():
+                copy = part.with_name(part.name + index.name)
+                _backup(index, copy)
+                tar.add(copy, arcname=f"notebook/{index.name}")
+                copy.unlink()
         part.rename(nb)
         made.append(nb)
     for src, out in ((db_path, db), (log_path(db_path), lg)):
@@ -52,16 +64,21 @@ def nightly(data_dir: Path, db_path: Path, notebook: Path | None, night: date,
     return made
 
 
-def _sqlite(src: Path, out: Path) -> None:
-    """SQLite's online backup of `src`, xz-packed, at `out`."""
-    out.parent.mkdir(parents=True, exist_ok=True)
-    copy = out.with_suffix(".part")
-    a, b = sqlite3.connect(src), sqlite3.connect(copy)
+def _backup(src: Path, to: Path) -> None:
+    """SQLite's online backup of database `src` into the file `to`."""
+    a, b = sqlite3.connect(src), sqlite3.connect(to)
     try:
         a.backup(b)
     finally:
         b.close()
         a.close()
+
+
+def _sqlite(src: Path, out: Path) -> None:
+    """SQLite's online backup of `src`, xz-packed, at `out`."""
+    out.parent.mkdir(parents=True, exist_ok=True)
+    copy = out.with_suffix(".part")
+    _backup(src, copy)
     packed = out.with_suffix(".xz.part")
     with copy.open("rb") as f, lzma.open(packed, "wb") as z:
         shutil.copyfileobj(f, z)
