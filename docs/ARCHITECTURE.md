@@ -1836,7 +1836,8 @@ answer is written to), `role` (chat, tasks or small, default chat), `on`, `idle_
 `wall_minutes`, `tool_rounds` (the steps one turn of the run's own conversation may take,
 in place of `max_tool_iterations`: `runs.binding` hands it to the dispatcher, and its
 sub-agents keep theirs), `daytime`, `on_fail` (When a run fails: `retry`, the default, or `skip`;
-Daydream, Followed sites and Watch videos ship `skip`).
+Daydream, Followed sites and Watch videos ship `skip`), `note_as_written` (Keep the note as
+written: a note the run writes itself gets nothing added under it, default false).
 
 **Variables.** The prompt, the reviewer prompt and the note are filled from the run's
 night, never from the clock (`schedules.fill`): `{{date}}` (for a `daytime` schedule the
@@ -1906,7 +1907,9 @@ call that is not the note's write has no answer: the run is done with the lead-i
 that call as its result, the note is not written, and the run's `error` says so. A note
 it wrote and then went on past (ok tool calls after its last write of it, the note older
 than the last of them) gets its final answer under "## <date> <label>", and the answer is
-the result. The app never replaces a note: it makes one or adds under it, and a note's own
+the result; with `note_as_written` the answer is the result alone and the note stays as the
+run left it, so a routine that checks its note as its last step checks the text that
+stays. The app never replaces a note: it makes one or adds under it, and a note's own
 index line stays. Without a final answer that note is the result still, and the run's
 `error` says how many calls came after it.
 

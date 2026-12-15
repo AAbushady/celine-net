@@ -1,0 +1,1 @@
+, and it is written to {{path}} as it is: the facts in your own words, no citations and no list of sources or links. A note you write there yourself with notebook__write or notebook__edit stays exactly as you last wrote it, whatever calls come after that write, and your final answer is kept as the run's result, apart from the note

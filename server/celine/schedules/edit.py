@@ -14,8 +14,8 @@ from ..core.event_types import SETTINGS_CHANGED
 CLOCK = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)$")
 FIELDS = ("label", "summary", "cron", "time", "prompt", "after", "reviewer", "reviewer_prompt",
           "turns", "note", "role", "on", "idle_only", "wall_minutes", "tool_rounds",
-          "daytime", "on_fail")
-KEPT = ("daytime", "on_fail")   # left out of a write, the stored values stay
+          "daytime", "on_fail", "note_as_written")
+KEPT = ("daytime", "on_fail", "note_as_written")   # left out of a write, the stored values stay
 
 
 def record_texts(c, s, by: str) -> None:

@@ -20,7 +20,9 @@ there:
                                   # rounds per turn (Settings, Advanced)
     on_fail = "retry"          # when a run fails: "retry" runs it again up to three
                                   # times for the same night, "skip" ends it skipped with no notice
-    daytime = false               # true: its dates are the calendar date of its slot
+    note_as_written = false       # true: a note the run writes itself stays as it wrote it,
+                                  # its final answer never added under it (runs.py)
+    daytime = false              # true: its dates are the calendar date of its slot
     prompt = '''What happened in the world on {{day_before}}? ...'''
 
 The prompt, the reviewer prompt and the note path are filled from the run's date, never
@@ -42,7 +44,8 @@ from pathlib import Path
 NAME = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
 REVIEWER = re.compile(r"^[a-z][a-z0-9_-]{0,40}\.md$")   # room for <name>-reviewer.md
 KEYS = {"label", "summary", "cron", "prompt", "after", "reviewer", "turns", "note", "role",
-        "on", "idle_only", "wall_minutes", "tool_rounds", "daytime", "on_fail"}
+        "on", "idle_only", "wall_minutes", "tool_rounds", "daytime", "on_fail",
+        "note_as_written"}
 ON_FAIL = ("retry", "skip")   # When a run fails (schedules/runs.py _fail)
 RESULT = re.compile(r"\{\{result:([a-z][a-z0-9_-]{0,31})\}\}")
 DAILY = re.compile(r"^(\d{1,2}) (\d{1,2}) \* \* \*$")
@@ -71,6 +74,7 @@ class Schedule:
     summary: str = ""
     on_fail: str = "retry"
     tool_rounds: int | None = None
+    note_as_written: bool = False
     title: str = ""            # the label with its name and the user's filled in (load)
 
     @property
@@ -88,6 +92,7 @@ class Schedule:
                 "idle_only": self.idle_only,
                 "daytime": self.daytime,
                 "on_fail": self.on_fail,
+                "note_as_written": self.note_as_written,
                 **({"wall_minutes": self.wall_minutes} if self.wall_minutes else {}),
                 **({"tool_rounds": self.tool_rounds} if self.tool_rounds else {}),
                 "prompt": self.prompt}
@@ -226,7 +231,8 @@ def parse(name: str, raw: dict, reviewer_prompt: str | None) -> Schedule:
     if role not in run_roles():
         raise _invalid("role", f"The role is one of {', '.join(run_roles())}.")
     flags = {}
-    for key, default in (("on", True), ("idle_only", False), ("daytime", False)):
+    for key, default in (("on", True), ("idle_only", False), ("daytime", False),
+                         ("note_as_written", False)):
         flags[key] = raw.get(key, default)
         if not isinstance(flags[key], bool):
             raise _invalid(key, "This must be true or false.")
@@ -246,7 +252,8 @@ def parse(name: str, raw: dict, reviewer_prompt: str | None) -> Schedule:
                     tuple(dict.fromkeys(after)), reviewer,
                     (reviewer_prompt or "").strip() if reviewer else "", turns,
                     note.strip(), role, flags["on"], flags["idle_only"], wall,
-                    flags["daytime"], summary.strip(), on_fail, rounds)
+                    flags["daytime"], summary.strip(), on_fail, rounds,
+                    flags["note_as_written"])
 
 
 def check_after(schedules: dict[str, Schedule], one: Schedule) -> None:

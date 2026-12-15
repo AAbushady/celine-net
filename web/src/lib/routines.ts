@@ -29,6 +29,8 @@ export type ScheduleBody = {
   on: boolean
   /** left out, the stored one stays */
   on_fail?: OnFail
+  /** left out, the stored one stays */
+  note_as_written?: boolean
 }
 
 /** one of the fourteen days: failed when a schedule's newest try that day failed */

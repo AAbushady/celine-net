@@ -846,6 +846,8 @@ export type SavedSchedule = {
   tool_rounds: number | null
   /** When a run fails: retry runs a failed run again up to three times for the same day, skip ends it skipped */
   on_fail: "retry" | "skip"
+  /** a note the run writes itself stays as it wrote it; its final answer is never added under it */
+  note_as_written: boolean
   applied: boolean
 }
 
@@ -884,6 +886,8 @@ export type Schedule = {
   tool_rounds: number | null
   /** When a run fails: retry runs a failed run again up to three times for the same day, skip ends it skipped */
   on_fail: "retry" | "skip"
+  /** a note the run writes itself stays as it wrote it; its final answer is never added under it */
+  note_as_written: boolean
 }
 
 /** A field's choices, the server's words. */
@@ -897,6 +901,7 @@ export type ScheduleHelp = {
   idle_only: string
   wall_minutes: string
   tool_rounds: string
+  note_as_written: string
 }
 
 /** GET /schedules. */

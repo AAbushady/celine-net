@@ -87,6 +87,7 @@ or press New schedule on the Routines page.
 | `tool_rounds` | most tool rounds one turn of a run may take, 1 or more, in place of Tool rounds per turn (Settings, Advanced, default 100), which applies when it is left out; the run's sub-agents keep theirs. Daydream ships 1000, so its time limit is what ends it |
 | `daytime` | `true`: `{{date}}` is the date the routine runs on (otherwise it is the day the run belongs to on the Routines page, the day before for a run after midnight) |
 | `on_fail` | When a run fails: `"retry"` (default) runs a run that failed on an error again, up to three times the same day, 15 minutes, 1 hour and 4 hours after the one before, never past its next run; `"skip"` ends it Skipped with no notice |
+| `note_as_written` | Keep the note as written: `true` keeps a note the run writes itself exactly as it last wrote it, and its final answer is the run's result alone; `false` (default) adds the final answer under the note when the run works on after writing it |
 
 The prompt, reviewer file and note can use `{{date}}`, `{{day_before}}`, `{{weekday}}`,
 `{{username}}`, `{{name}}`, the pronouns, `{{result:<routine>}}` (another routine's

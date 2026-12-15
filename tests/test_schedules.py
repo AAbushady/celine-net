@@ -1230,10 +1230,12 @@ def _write(note: str, content: str) -> list:
 NOTE = "diary/2026-10-10-review.md"     # {{date}} on _one_run's clock
 
 
-async def _one_run(store, cfg, backend, clock=None, *skills) -> dict:
-    """One run of a self-review with a note; `skills` beside the notebook's."""
+async def _one_run(store, cfg, backend, clock=None, *skills, as_written=False) -> dict:
+    """One run of a self-review with a note; `skills` beside the notebook's; `as_written`
+    its note_as_written."""
     cfg.schedules = {"review": _s("review", "0 4 * * *", "Review the night.",
-                                  label="Self-review", note="diary/{{date}}-review.md")}
+                                  label="Self-review", note="diary/{{date}}-review.md",
+                                  note_as_written=as_written)}
     app = _app(store, cfg, backend)
     for skill in skills:
         app.registry.add(skill)
@@ -1315,6 +1317,40 @@ async def test_a_note_the_agent_wrote_then_went_on_past_gets_its_answer_under_it
     assert kept.startswith(draft + "\n\n## 2026-10-10 "), kept
     assert kept.endswith("\n\nDiagnosis: the mail.\n")
     assert await notebook_index.summary(store, NOTE) == "The review.", "its own index line"
+    told = json.dumps(backend.calls[0][-1]["content"])
+    assert "the app adds your final answer under what you wrote there" in told, \
+        "the run is told what the app does with a note it went on past"
+
+
+async def test_a_note_kept_as_written_gets_nothing_added_after_the_runs_last_call(
+        store, cfg, monkeypatch):
+    """Bug #182: the self-review writes its note, exports and lints it as its last step,
+    then answers. With note_as_written the app adds nothing under the note, so what the
+    lint read is what stays; the answer is the result alone."""
+    from celine.skills.notebook import unstamped
+    from celine.turns import store as turns
+    clock = Clock(datetime(2026, 10, 10, 4, tzinfo=UTC))
+    monkeypatch.setattr(turns, "now", lambda: iso(clock.at))
+    review = "# Self-review\n\nWent well: the search.\nDid not: the mail."
+    note = cfg.agent.notebook / NOTE
+
+    def lint():
+        os.utime(note, (clock.at.timestamp(), clock.at.timestamp()))
+        clock.at += timedelta(minutes=1)
+        return [ToolCallDelta(index=0, id="r", name="notebook__read",
+                              arguments=json.dumps({"path": NOTE})),
+                Done(reason="tool_calls")]
+    backend = Writer({"Review the night": _write(NOTE, review),
+                      "Saved": lint,
+                      "Went well": [TextDelta("Joe, the night went well."),
+                                    Done(reason="stop")]})
+    row = await _one_run(store, cfg, backend, clock, as_written=True)
+    assert (row["state"], row["result"], row["error"]) == \
+        ("done", "Joe, the night went well.", None)
+    assert unstamped(note.read_text()).strip() == review, "nothing added under the note"
+    told = json.dumps(backend.calls[0][-1]["content"])
+    assert "stays exactly as you last wrote it, whatever calls come after" in told
+    assert "adds your final answer under" not in told
 
 
 async def test_a_note_the_agent_wrote_then_went_on_past_with_no_answer_stays_and_says_so(

@@ -41,6 +41,9 @@ HELP = {
                     "Advanced.",
     "tool_rounds": "The most tool rounds one turn of a run may take; its sub-agents keep "
                    "theirs. Empty uses Tool rounds per turn in Settings, Advanced.",
+    "note_as_written": "On: a note the run writes itself stays as it last wrote it, and its "
+                       "final answer is the run's result alone. Off: when the run works on "
+                       "after writing its note, its final answer is added under the note.",
 }
 OnFail = Literal["retry", "skip"]
 
@@ -72,6 +75,8 @@ class Schedule(Answer):
                                                 "null for Tool rounds per turn")
     on_fail: OnFail = Field(description="When a run fails: retry runs a failed run again up "
                                         "to three times for the same day, skip ends it skipped")
+    note_as_written: bool = Field(description="a note the run writes itself stays as it wrote "
+                                              "it; its final answer is never added under it")
 
 
 class SavedSchedule(Schedule):
@@ -95,6 +100,7 @@ class ScheduleHelp(Answer):
     idle_only: str
     wall_minutes: str
     tool_rounds: str
+    note_as_written: str
 
 
 class RoleOption(Answer):
@@ -222,7 +228,8 @@ def _view(s) -> dict:
             "reviewer": s.reviewer, "reviewer_prompt": s.reviewer_prompt, "turns": s.turns,
             "note": s.note, "role": s.role, "on": s.on, "idle_only": s.idle_only,
             "daytime": s.daytime, "wall_minutes": s.wall_minutes,
-            "tool_rounds": s.tool_rounds, "on_fail": s.on_fail}
+            "tool_rounds": s.tool_rounds, "on_fail": s.on_fail,
+            "note_as_written": s.note_as_written}
 
 
 def _planned(cfg, taken: set[tuple[str, str]], now_: datetime) -> list[dict]:
@@ -275,7 +282,9 @@ async def put_schedule(request: Request, services: TheServices, name: str) -> Sa
     wall_minutes (minutes it may run, null: the Routine time limit),
     tool_rounds (steps one turn of a run may take, null: Tool rounds per turn),
     daytime (true: its dates are the calendar date of its slot, not the night's),
-    on_fail (retry or skip; daytime and on_fail left out, the stored ones stay)}: the
+    on_fail (retry or skip), note_as_written (true: a note the run writes itself gets
+    nothing added under it); daytime, on_fail and note_as_written left out, the stored
+    ones stay}: the
     whole schedule, made or replaced.
     `reviewer_prompt` is the reviewer's text, written to the file `reviewer` names
     (`<name>-reviewer.md` when none is named); empty: no reviewer. -> the schedule as in

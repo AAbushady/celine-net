@@ -82,7 +82,7 @@ const LIVE: State[] = ['waiting', 'running']
 type Draft = {
   key: string; label: string; summary: string; when: 'daily' | 'cron'; time: string; cron: string; after: string[]; role: string
   prompt: string; has_reviewer: boolean; reviewer: string; reviewer_prompt: string; turns: string; note: string; on: boolean
-  idle_only: boolean; wall: string; rounds: string; daytime: boolean; on_fail: OnFail
+  idle_only: boolean; wall: string; rounds: string; daytime: boolean; on_fail: OnFail; note_as_written: boolean
 }
 const draftOf = (s: Schedule | null): Draft => ({
   key: s?.name ?? '', label: s?.label ?? '', summary: s?.summary ?? '', when: s && !s.time ? 'cron' : 'daily', time: s?.time ?? '02:00', cron: s?.cron ?? '0 2 * * *',
@@ -90,6 +90,7 @@ const draftOf = (s: Schedule | null): Draft => ({
   reviewer: s?.reviewer ?? '', reviewer_prompt: s?.reviewer_prompt ?? '', turns: String(s?.turns ?? 8), note: s?.note ?? '',
   on: s?.on ?? true, idle_only: s?.idle_only ?? false, wall: s?.wall_minutes != null ? String(s.wall_minutes) : '', daytime: s?.daytime ?? false,
   rounds: s?.tool_rounds != null ? String(s.tool_rounds) : '', on_fail: s?.on_fail ?? 'retry',
+  note_as_written: s?.note_as_written ?? false,
 })
 const bodyOf = (d: Draft): ScheduleBody => ({
   label: d.label.trim(), summary: d.summary, ...(d.when === 'daily' ? { time: d.time } : { cron: d.cron.trim() }), prompt: d.prompt, after: d.after,
@@ -97,6 +98,7 @@ const bodyOf = (d: Draft): ScheduleBody => ({
   turns: Number(d.turns) || 0, note: d.note.trim(), on: d.on, idle_only: d.idle_only,
   daytime: d.daytime, wall_minutes: d.wall.trim() ? Number(d.wall) || null : null,
   tool_rounds: d.rounds.trim() ? Number(d.rounds) || null : null, on_fail: d.on_fail,
+  note_as_written: d.note_as_written,
 })
 /** the long texts of a schedule, by the editor's key */
 const TEXTS = { prompt: { field: 'prompt', label: 'Prompt' }, reviewer: { field: 'reviewer_prompt', label: 'Reviewer prompt' } } as const
@@ -774,6 +776,8 @@ function SchedulePage({ name, s, all, roles, words, day, draft, onDraft, save: s
               <Input mono value={d.note} placeholder="diary/{{day_before}}.md" onChange={e => put({ note: e.target.value })} />
             </Field>
             {d.note.trim() && notePath.data && notePath.data !== d.note.trim() && <p className="routines-prose routines-prose--quiet routines-mono">{notePath.data}</p>}
+            {d.note.trim() && <Switch checked={d.note_as_written} onChange={note_as_written => put({ note_as_written })} label="Keep the note as written"
+                                      help={words?.help.note_as_written} />}
           </Section>
           <Section id="s-rev" title="Reviewer" action={<Switch label="Reviewer" hideLabel checked={d.has_reviewer} onChange={has_reviewer => put({ has_reviewer })} />}>
             {d.has_reviewer ? (

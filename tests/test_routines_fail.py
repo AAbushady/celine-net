@@ -258,7 +258,8 @@ async def test_the_schedule_list_gives_its_choices_and_help_and_a_write_keeps_on
         got = (await api.get("/api/schedules")).json()
         assert got["choices"]["on_fail"] == [{"value": "retry", "label": "Retry"},
                                              {"value": "skip", "label": "Skip"}]
-        assert set(got["help"]) == {"on_fail", "idle_only", "wall_minutes", "tool_rounds"}
+        assert set(got["help"]) == {"on_fail", "idle_only", "wall_minutes", "tool_rounds",
+                                    "note_as_written"}
         for text in got["help"].values():
             assert text.endswith(".") and len(text) <= 220 and "{{" not in text
         body = {"label": "Morning", "time": "07:30", "prompt": "Go.", "after": [],
@@ -275,6 +276,15 @@ async def test_the_schedule_list_gives_its_choices_and_help_and_a_write_keeps_on
         assert (saved["tool_rounds"], cfg.schedules["morning"].tool_rounds) == (1000, 1000)
         assert (await api.put("/api/schedules/morning", json={**body, "tool_rounds": None})
                 ).json()["tool_rounds"] is None, "null: Tool rounds per turn again"
+        assert saved["note_as_written"] is False, "a note gets the answer under it by default"
+        assert (await api.put("/api/schedules/morning", json={**body, "note_as_written": True})
+                ).json()["note_as_written"] is True
+        assert (await api.put("/api/schedules/morning", json=rest)).json()["note_as_written"] \
+            is True, "a write that leaves it out keeps it"
+        assert cfg.schedules["morning"].note_as_written
+        r = await api.put("/api/schedules/morning", json={**body, "note_as_written": "yes"})
+        assert r.status_code == 400 and \
+            r.json()["error"]["detail"]["field"] == "note_as_written"
 
 
 # ---- the run page in words --------------------------------------------------------------

@@ -24,7 +24,7 @@ RUNS_MAX = 50       # runs one routines__list(runs=) gives at most
 RESULT_LINE = 160   # characters of a run's result's last line
 # what routines__write changes when it is given, besides its time or cron
 FIELDS = ("label", "prompt", "role", "on", "note", "after", "wall_minutes", "tool_rounds",
-          "daytime")
+          "daytime", "note_as_written")
 AROUND = 2          # unchanged lines kept around each change on its card
 
 
@@ -49,8 +49,8 @@ def changed(old, given: dict) -> dict:
 
 def _typed(key: str, v):
     """A routines__write argument as the tool takes it: a model may send "true" or "180"."""
-    if isinstance(v, str) and key in ("on", "daytime") and v.strip().lower() in ("true",
-                                                                                 "false"):
+    if isinstance(v, str) and key in ("on", "daytime", "note_as_written") and \
+            v.strip().lower() in ("true", "false"):
         return v.strip().lower() == "true"
     if isinstance(v, str) and key in ("wall_minutes", "tool_rounds") and v.strip().isdigit():
         return int(v)
@@ -251,6 +251,12 @@ class Routines:
         daytime: Annotated[bool | None, "true: {{date}} is the calendar date of its slot. "
                                         "false: the date of its night, which from 12:00 on "
                                         "is the next date."] = None,
+        note_as_written: Annotated[bool | None, "true: a note the run writes itself stays as "
+                                                "it last wrote it, whatever calls come after, "
+                                                "and its final answer is the result alone. "
+                                                "false: when the run works on after writing "
+                                                "its note, its final answer is added under "
+                                                "it."] = None,
     ) -> ToolResult:
         """Make or change a Routine with the same checks as the Routines page. A change
         changes only what you give; everything else stays as it is. A new routine needs
@@ -269,7 +275,8 @@ class Routines:
                                           f"{', '.join(missing)}.", is_error=True)
         body = changed(old, {"label": label, "prompt": prompt, "role": role, "on": on,
                              "note": note, "after": after, "wall_minutes": wall_minutes,
-                             "tool_rounds": tool_rounds, "daytime": daytime, "time": time,
+                             "tool_rounds": tool_rounds, "daytime": daytime,
+                             "note_as_written": note_as_written, "time": time,
                              "cron": cron})
         try:
             s, applied = await save(self.app, name, body, "agent")

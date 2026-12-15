@@ -76,7 +76,9 @@ as its result, the note is not written, and the run's `error` says so. A note it
 and then went on past (ok tool calls after its last write of it, the note older than the
 last of them) gets its final answer under what it wrote, and the answer is the result
 (bug 89: a note written first as a log kept its placeholder); what the run wrote stays (bug
-94: the app never replaces a note). With no final answer the note is the result still, and the run's
+94: the app never replaces a note). A routine with `note_as_written` gets nothing added under
+a note it wrote: its final answer is the result alone, and the note stays as the run left it
+(bug #182: the self-review lints its note as its last step). With no final answer the note is the result still, and the run's
 `error` says how many calls came after it. A later run of the same night reads that error under the result (`results`), a
 run that ended with none says why and, when the notebook has its note, which note it is,
 when it was written and its lines (bug 133), and its
@@ -230,14 +232,17 @@ def _say(cfg, name: str, **values) -> str:
     return prompts.fill(cfg, __file__, name, **values).strip()
 
 
-def final_words(note: str, first: bool = False, kept: bool = False) -> str:
-    """final.md (with note.md's clause for `note`, the notebook path, when there is one):
-    what the result of a run is, said to it after a reviewer's talk; `first`, with the
+def final_words(note: str, first: bool = False, kept: bool = False,
+                as_written: bool = False) -> str:
+    """final.md (with note.md's clause for `note`, the notebook path, when there is one;
+    note_as_written.md's for a routine whose note is kept as written): what the result of
+    a run is, said to it after a reviewer's talk; `first`, with the
     prompt, adds early.md: the note written first and kept current, so a run cut short
     leaves how far it got. `kept`: the note is there already (a routine that runs more
     than once a day shares it), and early_kept.md asks for this run's part at its end, where
     "write it first" led a run to replace the parts of the day's earlier runs."""
-    clause = prompts.text(__file__, "note.md").strip().replace("{{path}}", note) if note else ""
+    said = "note_as_written.md" if as_written else "note.md"
+    clause = prompts.text(__file__, said).strip().replace("{{path}}", note) if note else ""
     words = prompts.text(__file__, "final.md").strip().replace("{{note}}", clause)
     if first and note:
         early = "early_kept.md" if kept else "early.md"
@@ -1237,7 +1242,8 @@ class Scheduler:
             # it touched since the run began is its own whole
             start = self._note_text(note)
             # what this run must leave, said with the prompt
-            where = final_words(note, first=True, kept=start is not None)
+            where = final_words(note, first=True, kept=start is not None,
+                                as_written=s.note_as_written)
             if not fresh and start is not None and self._note_touched(note, started):
                 start = None
             if fresh:
@@ -1268,9 +1274,12 @@ class Scheduler:
                 if error and final:
                     # later work made its note old: the answer goes under what it wrote
                     # there (bug 89) and replaces none of it: a run that wrote its whole
-                    # review and then worked on lost it to a 12-line answer (bug 94)
+                    # review and then worked on lost it to a 12-line answer (bug 94). A
+                    # routine whose note is kept as written gets nothing added: the
+                    # self-review lints its note as its last step (bug #182)
                     answer = said
-                    error = await self._write_note(cid, note, said, s, day.isoformat())
+                    error = None if s.note_as_written else \
+                        await self._write_note(cid, note, said, s, day.isoformat())
             elif not final:
                 error = (f"The note {note} was not written: the run ended with a tool call "
                          "and no answer after it.")
@@ -1447,7 +1456,8 @@ class Scheduler:
         who = s.reviewer.removesuffix(".md")
         sender = f"system:{who}"
         rule = _say(cfg, "background.md", final=final_words(
-            note, first=True, kept=self._note_text(note) is not None))
+            note, first=True, kept=self._note_text(note) is not None,
+            as_written=s.note_as_written))
         line = _say(cfg, "reviewer_first.md", who=who)
         history = [{"role": "user", "content": (await self._turn(
             cid, "system:schedules", "\n\n".join([prompt, line, rule]), "trigger",
@@ -1490,7 +1500,8 @@ class Scheduler:
             if ends:
                 break
         answer, final = await self._turn(cid, "system:schedules", silent + _say(
-            cfg, "talk_over.md", who=who, final=final_words(note)), "trigger", {"run": rid})
+            cfg, "talk_over.md", who=who, final=final_words(note, as_written=s.note_as_written)),
+            "trigger", {"run": rid})
         return answer, final, " ".join(talk) or None
 
     async def _settle(self, cid: str) -> None:

@@ -24,6 +24,9 @@ daytime = false                   # true: {{date}} is the calendar date of the s
                                   # the night's date (for routines that run in the day)
 on_fail = "retry"                 # when a run fails: "retry" runs it again up to three
                                   # times for the same night, "skip" ends it skipped with no notice
+note_as_written = false           # true: a note the run writes itself stays as it last wrote
+                                  # it; false: when the run works on after writing it, its
+                                  # final answer is added under it
 
 # The prompt (and the reviewer file, and note) can hold:
 #   {{date}} {{day_before}} {{weekday}}  dates of the run

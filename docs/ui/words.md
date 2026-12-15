@@ -278,6 +278,7 @@ block at the end of this file lists the words no UI string uses.
 | Trigger, Triggers, Folder, Event | what starts a run: changes in a folder, or an event of a source | Zapier, GitHub Actions |
 | Schedule, Runs after, Reviewer, Turns | Routines | GitHub Actions "schedule" |
 | No runs | a day in Routines with nothing in it | GitHub Actions "no workflow runs" |
+| Keep the note as written | a schedule's switch under its Note: a note the run writes itself stays as it last wrote it, and its final answer is the run's result alone; off, a run that works on after writing its note gets its final answer added under it | plain |
 | When a run fails, Retry, Skip | a schedule's choice in Limits: Retry runs a failed run again for the same day, 15 minutes after it failed, then 1 hour and 4 hours after each failed retry, never past the next run; Skip ends it Skipped with no notice | GitHub Actions "Re-run jobs", "Skipped" |
 | Retry, Retry of, Retried | on a failed, skipped or stopped run's page: run it again now; the facts that link a retry and the run it retries | GitHub Actions "Re-run", "Attempt #2" |
 | Correction by (its name), (time); Correction: | the agent's own correction of a finished run's result, written later (routines__amend): a quote above the result on the run's page, newest first, with this line under it; a run's row starts its line with Correction: and the newest one's first line. The result stays as the run gave it | newspapers "Correction"; X "Community Notes" for the same job |

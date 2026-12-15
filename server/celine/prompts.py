@@ -58,6 +58,9 @@ APP: dict[str, tuple[str, str]] = {
                                                 "is its result."),
     "schedules.note": ("A run's note", "Added when a routine writes its result into a "
                                        "note."),
+    "schedules.note_as_written": ("A run's note as written", "Added when a routine whose "
+                                                             "note is kept as written writes "
+                                                             "its result into a note."),
     "schedules.early": ("A run's note first", "Asks a routine run to write its note "
                                               "before the work and keep it current."),
     "schedules.early_kept": ("A run's part of a kept note", "Asks a routine run whose note "

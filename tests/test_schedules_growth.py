@@ -133,7 +133,7 @@ async def test_a_mission_that_goes_on_by_itself_holds_no_routine_unless_asked(st
         "Waiting until your chat is done", "Advanced: routines wait for missions"
 
 
-async def test_a_routine_she_switches_off_is_told_to_the_user_and_daytime_can_be_set(
+async def test_a_routine_she_switches_off_is_told_to_the_user_and_daytime_and_note_can_be_set(
         store, cfg, monkeypatch):
     from celine.schedules.skill import Routines
     from celine.skills import ToolContext
@@ -143,7 +143,7 @@ async def test_a_routine_she_switches_off_is_told_to_the_user_and_daytime_can_be
 
     async def save(app, name, body, by):
         s = Schedule(name, body["label"], body["cron"], body["prompt"], on=body["on"],
-                     daytime=body["daytime"])
+                     daytime=body["daytime"], note_as_written=body["note_as_written"])
         cfg.schedules[name] = s
         return s, True
     monkeypatch.setattr("celine.schedules.edit.save", save)
@@ -155,6 +155,9 @@ async def test_a_routine_she_switches_off_is_told_to_the_user_and_daytime_can_be
             "SELECT from_addr, kind, text FROM intercom WHERE to_addr='user'")])
     out = await skill.write(ctx, name="world", daytime=True)
     assert not out.is_error and cfg.schedules["world"].daytime, out.content
+    out = await skill.write(ctx, name="world", note_as_written=True)
+    assert not out.is_error and cfg.schedules["world"].note_as_written, out.content
+    assert cfg.schedules["world"].daytime, "what the write left out stays"
     assert await told() == [], "a change that leaves it on says nothing"
     out = await skill.write(ctx, name="world", on=False)
     assert not out.is_error and out.content.endswith(", off."), out.content
