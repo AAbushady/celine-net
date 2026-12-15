@@ -540,6 +540,92 @@ async def test_a_clip_takes_a_second_picture_where_its_preset_has_one(app, store
         r.content
 
 
+async def test_a_clip_follows_the_motion_of_another_clip_where_its_preset_takes_one(
+        app, store, monkeypatch):
+    """Bug #183: a character swap takes a driving clip through {{motion}}. The clip goes up
+    into its node, and the new clip has its frames at their rate (or `seconds` of them) and
+    the picture's shape; a clip in the box comes in first. Motion to a preset without it, a
+    preset with it and no motion, a picture as the motion and more seconds than the motion
+    clip has each fail with the reason."""
+    import tomllib
+    from celine import box_files
+    probed: list[str] = []
+
+    async def stream(data: bytes, ext: str):
+        probed.append(ext)
+        return frames_mod.Stream(frames=99, fps=16.0, width=832, height=480)
+    monkeypatch.setattr(frames_mod, "stream", stream)
+
+    async def boxed(cfg, rel, *, transport=None):
+        if rel != "~/moves/dance.mp4":
+            raise FileNotFoundError(f"No file {rel} in the shellbox home.")
+        yield b"\x00\x00\x00\x18ftypmp42 a dance"
+    monkeypatch.setattr(box_files, "stream", boxed)
+
+    cid = await conversations.create(store)
+    made_ctx, _ = await _call(store, cid, "i1")
+    pic = ImageGenerator(app.cfg)
+    pic.app = app
+    await pic.generate(made_ctx, items=[{"prompt": "a dancer"}], wait=True)
+    [ib] = await batches_mod.list_batches(store, "images", conversation=cid)
+    src = ib["items"][0]["attachment"]["id"][:8]
+    skill = VideoGenerator(app.cfg)
+    skill.app = app
+    ctx, _ = await _call(store, cid, "v0", "video_generator__generate")
+    r = await skill.generate(ctx, items=[{"prompt": "She dances."}], wait=True)
+    assert not r.is_error, r.content
+    [vb] = await batches_mod.list_batches(store, "video", conversation=cid)
+    moves = vb["items"][0]["attachment"]["id"][:8]
+
+    folder = presets.folder("video")
+    data = tomllib.loads((folder / "wan2.2-5b.toml").read_text(encoding="utf-8"))
+    wf = json.loads((folder / "wan2.2-5b.json").read_text(encoding="utf-8"))
+    wf["21"] = {"class_type": "LoadVideo", "inputs": {"file": "drive.mp4"}}
+    data["parameters"]["motion"] = {"inputs": [["21", "file"]]}
+    presets.save("video", "wan2.2-5b", data, wf, "edited")
+    wan = presets.of("video")["wan2.2-5b"]
+    assert wan.task == "video" and "Follows a motion clip" in presets.docs(wan, True)
+    assert "motion" not in [x["name"] for x in presets.view(wan)["parameters"]]
+
+    async def made(call: str, item: dict) -> tuple[str, dict]:
+        ctx, _ = await _call(store, cid, call, "video_generator__generate")
+        r = await skill.generate(ctx, items=[item], wait=True)
+        b = (await batches_mod.list_batches(store, "video", conversation=cid))[0]
+        return r.content, b
+
+    said, b = await made("v1", {"prompt": "She dances.", "source": src, "motion": moves})
+    item = b["items"][0]
+    assert item["state"] == "done" and f"Motion of clip {moves} (" in said, said
+    assert item["preset"] == "wan2.2-5b" and item["motion"]["id"].startswith(moves)
+    assert (item["length"], item["fps"]) == (97, 16.0), "its frames at their rate, 4n + 1"
+    assert item["height"] > item["width"], "the picture's shape, not the motion clip's"
+    g = app.fake.graphs[-1]
+    assert g["21"]["inputs"]["file"] == "celine-in.mp4", "the motion clip went up into its node"
+    assert g["7"]["inputs"]["image"] == "celine-src.png"
+    assert (g["8"]["inputs"]["length"], g["11"]["inputs"]["fps"]) == (97, 16.0)
+    shown = comfy_api.Batch.model_validate(batches_mod.view(b)).items[0]
+    assert shown.motion is not None, "the page's answer has it"
+
+    said, b = await made("v2", {"prompt": "She dances.", "source": src, "motion": moves,
+                                "seconds": 2})
+    assert b["items"][0]["length"] == 33, said
+    said, b = await made("v3", {"prompt": "She dances.", "source": src,
+                                "motion": "~/moves/dance.mp4"})
+    assert b["items"][0]["state"] == "done" and "(dance.mp4)." in said, said
+    assert probed[-1] == "mp4"
+
+    said, _ = await made("v4", {"prompt": "She dances.", "source": src, "motion": moves,
+                                "seconds": 10})
+    assert "has 99 frames (6.2 s): a clip that follows it lasts that long at most." in said
+    said, _ = await made("v5", {"prompt": "She dances.", "motion": moves,
+                                "preset": "ltx2.3-22b"})
+    assert "follows no motion clip: leave motion out, or use wan2.2-5b." in said, said
+    said, _ = await made("v6", {"prompt": "She dances.", "preset": "wan2.2-5b"})
+    assert "follows a motion clip: give motion, a clip's short id" in said, said
+    said, _ = await made("v7", {"prompt": "She dances.", "motion": src})
+    assert "is not a clip: motion is a clip's short id or a video file" in said, said
+
+
 async def test_a_clip_moves_to_a_track_from_the_second_it_is_given(app, store, monkeypatch):
     """A clip with a track goes to the preset that takes one, also when another comes first
     in the list: the track goes up into its node, cut from track_start for the clip's own

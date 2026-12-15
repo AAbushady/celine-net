@@ -102,6 +102,9 @@ PARAMETERS: dict[str, dict[str, tuple[str, str, str]]] = {
                                                   "its picture nodes off."),
         "clip": ("video", "Clip", "The clip a sound preset makes the sound for; its picture "
                                   "stays as it was."),
+        "motion": ("video", "Motion clip", "The clip whose motion the new clip follows, such "
+                                           "as the moves a character swap copies; the new "
+                                           "clip's frames and their rate come from it."),
         "audio": ("audio", "Track", "The track a clip moves to and keeps as its sound, such as "
                                     "a voice its mouth follows."),
         "audio_start": ("number", "Track start", "Where in the track the clip starts, in "
@@ -109,7 +112,7 @@ PARAMETERS: dict[str, dict[str, tuple[str, str, str]]] = {
     },
 }
 # what the app sends ComfyUI per clip, from the item: its node's own value is never used
-PER_CLIP = ("clip", "audio")
+PER_CLIP = ("clip", "audio", "motion")
 # an edit's images: the parameter each fills and the field of its item it comes from
 IMAGES = ("image", "image2", "image3", "image4")
 SOURCES = ("source", "source2", "source3", "source4")
@@ -625,6 +628,10 @@ def docs(p: Preset, first: bool) -> str:
         if p.takes("image2"):
             facts.append("Takes a second picture as `source2`; what it does with it is in "
                          "its text below.")
+        if p.takes("motion"):
+            facts.append("Follows a motion clip, which every clip of it takes: `motion` (a "
+                         "clip's short id, or a video file in your box). The new clip has "
+                         "that clip's frames and their rate, or `seconds` of them.")
         if p.takes("audio"):
             facts.append("Moves to a track, which every clip of it takes: `track` (a "
                          "track's short id, or an audio file in your box) and `track_start`, "

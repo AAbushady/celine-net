@@ -46,6 +46,12 @@ that stretch of the track as its sound. A voice alone, such as a vocal stem, syn
 under a full mix the mouth can follow the drums. Cut a song into clips by `track_start`, each
 clip `seconds` long from there, so they line up again in the edit.
 
+A clip that moves the way another clip moves, such as a character swap: an item with
+`motion` (a clip's short id, or a video file in your box, like `~/moves/dance.mp4`), on a
+preset that follows a motion clip (its line below says so), most often with `source`, the
+picture of who moves. The new clip has the motion clip's frames and their rate; `seconds`
+takes that much of it from its start.
+
 When to use: {{username}} asks for a video, an animation, a moving picture or a picture
 of yours to come alive, or you want to make one for yourself. When not: a still picture is enough (image_generator is
 faster), or the GPU is busy with something {{username}} waits on.

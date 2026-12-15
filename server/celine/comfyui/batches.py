@@ -49,7 +49,7 @@ import secrets
 import sqlite3
 import time
 from collections.abc import Callable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 import anyio
@@ -64,6 +64,9 @@ from ..settings.registry import provider_headers
 from . import life, presets as presets_mod, server as server_mod
 from .presets import ImageError
 from ..core.event_types import IMAGES_BATCH, MUSIC_BATCH, VIDEO_BATCH
+
+if TYPE_CHECKING:
+    from .frames import Stream
 
 log = logging.getLogger("celine.comfyui")
 
@@ -484,8 +487,9 @@ class Batches:
 
     async def _clip_slot(self, item: dict, raw: dict, ordered, cid, own: bool) -> None:
         """A clip as the agent gave it, checked like an image: its prompt as it is, a start
-        picture (`source`) as an edit's source is named, its length from `seconds`, its
-        size fitted to the preset (and to the picture's shape when it has one)."""
+        picture (`source`) as an edit's source is named, its length from `seconds` (or from
+        the motion clip it follows), its size fitted to the preset (and to the picture's
+        shape when it has one, else the motion clip's)."""
         if not item["prompt"].strip():
             raise ImageError("The prompt is empty.")
         pictures = [(key, image) for key, image in CLIP_PICTURES if raw.get(key)]
@@ -493,49 +497,82 @@ class Batches:
             got = await named_image(self.app.cfg, self.app.store, str(raw[key]), cid, own)
             item[key] = {k: got[k] for k in ("id", "sha256", "filename", "media_type")}
         track = str(raw.get("track") or "").strip()
+        motion = str(raw.get("motion") or "").strip()
         name = str(raw.get("preset") or "").strip() or None
         p, pid = self._pick("video", ordered, name, "video", [],
                             lambda q: all(q.takes(image) for _, image in pictures)
-                            and q.takes("audio") == bool(track))
+                            and q.takes("audio") == bool(track)
+                            and q.takes("motion") == bool(motion))
         if raw.get("source") and not p.takes("image"):
             raise ImageError(f"{p.label} starts from no picture: leave source out.")
         if raw.get("source2") and not p.takes("image2"):
-            takes = [q.id for q in presets_mod.of("video").values() if q.takes("image2")]
             raise ImageError(f"{p.label} takes no second picture: leave source2 out, or use "
-                             + (" or ".join(takes) if takes else
-                                "a preset with {{image2}} (propose_preset)") + ".")
+                             f"{_takers('image2')}.")
         if track and not p.takes("audio"):
-            takes = [q.id for q in presets_mod.of("video").values() if q.takes("audio")]
             raise ImageError(f"{p.label} moves to no track: leave track out, or use "
-                             + (" or ".join(takes) if takes else
-                                "a preset with {{audio}} (propose_preset)") + ".")
+                             f"{_takers('audio')}.")
         if p.takes("audio") and not track:
             raise ImageError(f"{p.label} moves to a track: give track, a track's short id or "
                              f"an audio file in your box.")
+        if motion and not p.takes("motion"):
+            raise ImageError(f"{p.label} follows no motion clip: leave motion out, or use "
+                             f"{_takers('motion')}.")
+        if p.takes("motion") and not motion:
+            raise ImageError(f"{p.label} follows a motion clip: give motion, a clip's short id "
+                             f"or a video file in your box.")
         item.update(preset=p.id, provider=pid)
-        fps = float(raw.get("fps") or p.default("fps"))
+        moves = await self._motion(item, motion, cid) if motion else None
+        fps = float(raw.get("fps") or (moves.fps if moves else p.default("fps")))
+        step = p.frame_step         # the model takes frame_step * n + 1 frames (Wan 4, LTX 8)
         frames = int(p.default("length"))
         if raw.get("seconds") is not None:
             s = raw["seconds"]
             if isinstance(s, bool) or not isinstance(s, (int, float)) or s <= 0:
                 raise ImageError("seconds is how long the clip lasts, a number above 0.")
-            # the model takes frame_step * n + 1 frames (Wan 4, LTX 8)
-            step = p.frame_step
             frames = int(round(s * fps / step)) * step + 1
+        elif moves:                 # the whole motion clip, as far as one clip goes
+            frames = (min(moves.frames, presets_mod.FRAMES_MAX) - 1) // step * step + 1
         if frames > presets_mod.FRAMES_MAX:
             raise ImageError(f"{frames} frames is past the most a clip has, "
                              f"{presets_mod.FRAMES_MAX} ({presets_mod.FRAMES_MAX / fps:.0f} s "
                              f"at {fps:g} a second).")
-        item.update(length=max(5, frames), fps=fps)
+        frames = max(5, frames)
+        if moves and frames > moves.frames:
+            raise ImageError(f"{item['motion']['filename']} has {moves.frames} frames "
+                             f"({moves.frames / moves.fps:.1f} s): a clip that follows it "
+                             f"lasts that long at most.")
+        item.update(length=frames, fps=fps)
         if item.get("negative") and not p.takes("negative"):
             item.pop("negative")
         if track:
             await self._track(item, track, raw.get("track_start"), cid)
-        shape = None
+        shape = (moves.width, moves.height) if moves else None
         if first := item.get("source") or item.get("source2"):
             path = blob_path(self.app.cfg, first["sha256"])
-            shape = image_size(path.read_bytes()) if path.exists() else None
+            shape = image_size(path.read_bytes()) if path.exists() else shape
         item["width"], item["height"] = p.fit(raw.get("width"), raw.get("height"), shape)
+
+    async def _motion(self, item: dict, ref: str, cid: str | None) -> Stream:
+        """The clip a clip follows the motion of (`ref`: a clip's short id, or a file of its
+        own as shell__get_file names one) into the item, and its picture as ffprobe reads
+        it: its frames, their rate and its size."""
+        from . import frames
+        row = await life.own(self.app.cfg, self.app.store, ref, cid)
+        if isinstance(row, str):
+            raise ImageError(row)
+        if not str(row.get("media_type") or "").startswith("video/"):
+            raise ImageError(f"{row['filename']} is not a clip: motion is a clip's short id or "
+                             f"a video file, like an MP4.")
+        path = blob_path(self.app.cfg, row["sha256"])
+        if not path.exists():
+            raise ImageError(f"The file of {row['filename']} is no longer stored.")
+        data = await anyio.to_thread.run_sync(path.read_bytes)
+        try:
+            got = await frames.stream(data, _suffix(row["filename"], "mp4"))
+        except frames.FramesError as e:
+            raise ImageError(f"{row['filename']} could not be read as a clip: {e}") from None
+        item["motion"] = {k: row[k] for k in ("id", "sha256", "filename", "media_type")}
+        return got
 
     async def _track(self, item: dict, ref: str, start: Any, cid: str | None) -> None:
         """The track a clip moves to (`ref`, a file of its own as shell__get_file names one)
@@ -944,9 +981,19 @@ class Batches:
         return await anyio.to_thread.run_sync(_smaller, data, src["media_type"],
                                               edge * SOURCE_SCALE)
 
+    async def _send(self, comfy, f: dict, end: str) -> str:
+        """A stored file of an item (`f`: id, sha256, filename, media_type) uploaded to
+        ComfyUI as it is, under a name of its own ending in `end`. -> the name ComfyUI
+        gives it."""
+        path = blob_path(self.app.cfg, f["sha256"])
+        if not path.exists():
+            raise ImageError(f"The file of {f['filename']} is no longer stored.")
+        data = await anyio.to_thread.run_sync(path.read_bytes)
+        return await comfy.upload(data, f"celine-{uuid4().hex[:16]}{end}", f["media_type"])
+
     async def _clip(self, b: dict, item: dict, servers: "_Servers", note) -> None:
-        """One clip: its start picture uploaded (scaled down when large), or for a sound the
-        clip it is for, the workflow run, the clip stored as the item's attachment and its
+        """One clip: its start picture uploaded (scaled down when large), the clip whose
+        motion it follows, or for a sound the clip it is for, the workflow run, the clip stored as the item's attachment and its
         stills (the frames its look shows) beside it, bound to the batch and out of the
         conversation's images."""
         from .. import attachments
@@ -959,13 +1006,12 @@ class Batches:
             values["negative"] = item["negative"]
         if heard := item.get("sound_for"):
             await note("Sending the clip to ComfyUI")
-            path = blob_path(self.app.cfg, heard["sha256"])
-            if not path.exists():
-                raise ImageError(f"The file of {heard['filename']} is no longer stored.")
-            data = await anyio.to_thread.run_sync(path.read_bytes)
-            values["clip"] = await comfy.upload(
-                data, f"celine-{uuid4().hex[:16]}{_CLIP_EXT.get(heard['media_type'], '.mp4')}",
-                heard["media_type"])
+            values["clip"] = await self._send(comfy, heard, _CLIP_EXT.get(
+                heard["media_type"], ".mp4"))
+        if moves := item.get("motion"):
+            await note("Sending the motion clip to ComfyUI")
+            values["motion"] = await self._send(comfy, moves,
+                                                f".{_suffix(moves['filename'], 'mp4')}")
         pictures = [(image, item[key]) for key, image in CLIP_PICTURES if item.get(key)]
         if pictures:
             await note("Sending " + " and ".join(
@@ -977,13 +1023,7 @@ class Batches:
                 data, f"celine-{uuid4().hex[:16]}{_EXT.get(media, '.png')}", media)
         if track := item.get("track"):
             await note("Sending the track to ComfyUI")
-            path = blob_path(self.app.cfg, track["sha256"])
-            if not path.exists():
-                raise ImageError(f"The file of {track['filename']} is no longer stored.")
-            data = await anyio.to_thread.run_sync(path.read_bytes)
-            values["audio"] = await comfy.upload(
-                data, f"celine-{uuid4().hex[:16]}.{_suffix(track['filename'])}",
-                track["media_type"])
+            values["audio"] = await self._send(comfy, track, f".{_suffix(track['filename'])}")
             values["audio_start"] = item.get("track_start", 0.0)
         if p.takes("no_image"):
             values["no_image"] = "image" not in values
@@ -1207,11 +1247,17 @@ ITEM_KEYS = ("prompt", *presets_mod.SOURCES, "preset", "negative", "width", "hei
              "model", "loras", "variant")
 
 
-def _suffix(filename: str) -> str:
-    """A sound file's ending as ComfyUI and ffprobe read it ("mp3"): letters and digits
-    only, wav when it has none."""
+def _suffix(filename: str, none: str = "wav") -> str:
+    """A sound file's or a clip's ending as ComfyUI and ffprobe read it ("mp3"): letters
+    and digits only, `none` when it has none."""
     end = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
-    return re.sub(r"[^a-z0-9]", "", end)[:5] or "wav"
+    return re.sub(r"[^a-z0-9]", "", end)[:5] or none
+
+
+def _takers(param: str) -> str:
+    """The video presets that take `param`, or how to make one."""
+    takes = [q.id for q in presets_mod.of("video").values() if q.takes(param)]
+    return " or ".join(takes) if takes else f"a preset with {{{{{param}}}}} (propose_preset)"
 
 
 def _int(v: Any, positive: bool = True) -> int | None:

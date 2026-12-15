@@ -223,7 +223,9 @@ each input the app fills, and upload it. The placeholders are `{{prompt}}`, `{{s
 `{{image}}` (a start picture: its node goes when there is none), `{{image2}}` (a second
 picture, such as the frame a first-last-frame clip ends on; its node goes the same way) and
 `{{no_image}}` (true
-when the clip has no start picture, for a switch or a bypass); a workflow with `{{clip}}`
+when the clip has no start picture, for a switch or a bypass), `{{motion}}` (the LoadVideo
+file of a clip whose motion the new clip follows, such as a character swap's driving clip:
+the new clip has its frames at their rate); a workflow with `{{clip}}`
 (the LoadVideo file of the agent's clip it makes the sound for) is a sound preset, which
 takes `{{prompt}}`, `{{seed}}`, `{{length:121}}` and `{{fps:24}}` from that clip; after the
 colon is the default. Download workflow gives a preset back in the same form.

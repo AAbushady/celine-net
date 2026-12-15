@@ -53,6 +53,10 @@ class Item(TypedDict, total=False):
                           "id, or an audio file in your box, like ~/song/vocals.wav. A voice "
                           "alone gives the closest lip sync."]
     track_start: Annotated[float, "The second of the track the clip starts at. Default 0."]
+    motion: Annotated[str, "A clip whose motion the clip follows, for a preset that takes "
+                           "one (its line in the guide says so): a clip's short id, or a "
+                           "video file in your box, like ~/moves/dance.mp4. The clip has its "
+                           "frames and their rate, or seconds of them."]
     seconds: Annotated[float, "How long the clip lasts. Empty: the preset's default."]
     negative: Annotated[str, "What to keep out of it, when the preset reads a negative "
                              "prompt."]
@@ -80,6 +84,8 @@ def item_line(i: dict, cfg, lives: bool = False) -> str:
     if i.get("track"):
         src += (f" To track {i['track']['id'][:SHORT]} ({i['track']['filename']}) from "
                 f"{i.get('track_start') or 0:g} s.")
+    if i.get("motion"):
+        src += f" Motion of clip {i['motion']['id'][:SHORT]} ({i['motion']['filename']})."
     if i["state"] != "done":
         return (f"{n}. {label}, {size}, {secs}, seed {i['seed']}: "
                 f"{i.get('note') or i['state']}.{src}")
@@ -130,14 +136,14 @@ class VideoGenerator(Generator):
         self,
         ctx: ToolContext,
         items: Annotated[list[Item], "The clips, in order: each from its prompt, or with "
-                                     "source from a picture, and with track moving to a "
-                                     "track."],
+                                     "source from a picture, with track moving to a "
+                                     "track, and with motion following a clip's motion."],
         count: Annotated[int, "How many clips of each item, each with its own seed. "
                               "Default 1."] = 1,
         wait: Annotated[bool, WAIT] = False,
     ) -> ToolResult:
         """Make short video clips with ComfyUI: from a prompt, or from a picture brought to
-        life (`source`). Load the guide first: it has the prompt rules. The call returns at
+        life (`source`), moving as another clip moves (`motion`). Load the guide first: it has the prompt rules. The call returns at
         once with the batch id and one slot per clip; a clip takes minutes. The clips are
         made one after the other and appear in this conversation as each is done;
         {{username}} sees them there. When the batch is done, one message from the app
@@ -147,38 +153,41 @@ class VideoGenerator(Generator):
         of days set in Settings unless video_generator__keep keeps it. Returns: the batch
         id and each slot."""
         from .places import place_of
-        tracks = await self._box_tracks(ctx, items)
-        if isinstance(tracks, str):
-            return ToolResult(content=tracks, is_error=True)
+        brought = await self._box_files(ctx, items)
+        if isinstance(brought, str):
+            return ToolResult(content=brought, is_error=True)
         chat = await ctx.store.read(lambda c: place_of(c, ctx.conversation_id)) == "chat"
-        return await batch_generate(self.app, ctx, "video", tracks, count, wait,
+        return await batch_generate(self.app, ctx, "video", brought, count, wait,
                                     lambda b, s, waited=None: self._text(b, s, chat, waited))
 
-    async def _box_tracks(self, ctx: ToolContext, items: list) -> list | str:
-        """The items with each track that is a file in its box (~/ or /) brought into the app
-        as a file of this call, named by its id from then on; the sentence why one did not
-        come, else."""
+    async def _box_files(self, ctx: ToolContext, items: list) -> list | str:
+        """The items with each track and motion clip that is a file in its box (~/ or /)
+        brought into the app as a file of this call, named by its id from then on; the
+        sentence why one did not come, else."""
         from .. import box_files
         out, got = [], {}
         for item in items:
-            ref = str(item.get("track") or "").strip() if isinstance(item, dict) else ""
-            if not ref.startswith(("~/", "/")):
-                out.append(item)
-                continue
-            if ref not in got:
-                try:
-                    row = await attachments.save_stream(
-                        self.cfg, ctx.store, box_files.stream(self.cfg, ref),
-                        ref.rsplit("/", 1)[-1], None, tool_call_id=ctx.tool_call_id,
-                        in_message=False, limit=int(self.cfg.r("max_attachment_bytes")))
-                except (FileNotFoundError, RuntimeError) as e:
-                    return str(e)
-                except CelineError as e:
-                    return e.message
-                except httpx.HTTPError as e:
-                    return f"Your box did not answer ({type(e).__name__}), so {ref} did not come."
-                got[ref] = row["id"]
-            out.append({**item, "track": got[ref]})
+            item = dict(item) if isinstance(item, dict) else item
+            for key in ("track", "motion"):
+                ref = str(item.get(key) or "").strip() if isinstance(item, dict) else ""
+                if not ref.startswith(("~/", "/")):
+                    continue
+                if ref not in got:
+                    try:
+                        row = await attachments.save_stream(
+                            self.cfg, ctx.store, box_files.stream(self.cfg, ref),
+                            ref.rsplit("/", 1)[-1], None, tool_call_id=ctx.tool_call_id,
+                            in_message=False, limit=int(self.cfg.r("max_attachment_bytes")))
+                    except (FileNotFoundError, RuntimeError) as e:
+                        return str(e)
+                    except CelineError as e:
+                        return e.message
+                    except httpx.HTTPError as e:
+                        return (f"Your box did not answer ({type(e).__name__}), so {ref} did "
+                                f"not come.")
+                    got[ref] = row["id"]
+                item[key] = got[ref]
+            out.append(item)
         return out
 
     @tool(read_only=False, destructive=False, open_world=True, timeout=batches_mod.WAIT_MAX)

@@ -96,6 +96,8 @@ export type BatchItem = {
   track?: SourceFile | null
   /** the second of its track the clip starts at */
   track_start?: number | null
+  /** the clip whose motion a clip follows */
+  motion?: SourceFile | null
 }
 
 export type BatchItemPatch = {

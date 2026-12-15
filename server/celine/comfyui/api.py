@@ -135,6 +135,8 @@ class BatchItem(Answer):
                                      description="the track a clip moves to and keeps as its sound")
     track_start: float | None = Field(default=None,
                                       description="the second of its track the clip starts at")
+    motion: SourceFile | None = Field(default=None,
+                                      description="the clip whose motion a clip follows")
 
 
 class Batch(Answer):

@@ -25,7 +25,7 @@ EXPECTED_TABLES = {
 }
 LOG_TABLES = {"events", "global_events", "raw_responses", "requests", "terminal_commands"}
 NOTEBOOK_TABLES = {"notebook_index", "notebook_fts"}
-LATEST = 56
+LATEST = 57
 
 
 def _version(db) -> int:
@@ -1068,3 +1068,38 @@ def test_0052_hides_every_github_token_a_page_showed_wherever_it_was_kept(tmp_pa
     assert json.loads(texts[0]) == {"url": "data:text/plain,****", "also": "****"}
     assert texts[1:4] == [" It starts **** and goes on.", "A plain reply about ghp_short. ",
                           "Your new token: ****. Copy it now. "]
+
+
+def test_0057_makes_an_own_sound_preset_that_takes_a_picture_follow_its_clip_once(tmp_path):
+    """A preset of the user's own with task sound, {{clip}} and a picture is a clip that
+    follows a motion clip: its clip becomes motion, its task video. A sound preset without a
+    picture, one that has motion already and a file that does not parse stay as they are."""
+    import importlib.util
+    import tomllib
+    spec = importlib.util.spec_from_file_location(
+        "m0057", next(MIGRATIONS_DIR.glob("0057_*.py")))
+    step = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(step)
+    db = tmp_path / "celine.db"
+    step.up(None, db)                                  # no presets: nothing to do
+    folder = tmp_path / "settings" / "video_presets"
+    folder.mkdir(parents=True)
+    head = 'label = "X"\nworkflow = "x.json"\n'
+    swap = head + ('task = "sound"\n[parameters.image]\ninputs = [["3", "image"]]\n'
+                   '[parameters.clip]\ninputs = [["15", "file"]]\n'
+                   '[parameters.fps]\ninputs = [["20", "fps"], ["27", "fps"]]\n')
+    sound = head + 'task = "sound"\n[parameters.clip]\ninputs = [["5", "file"]]\n'
+    both = swap + '[parameters.motion]\ninputs = [["9", "file"]]\n'
+    for name, text in (("swap", swap), ("sound", sound), ("both", both), ("bad", "not [")):
+        (folder / f"{name}.toml").write_text(text)
+    step.up(None, db)
+    got = tomllib.loads((folder / "swap.toml").read_text())
+    assert got["task"] == "video" and "clip" not in got["parameters"]
+    assert got["parameters"]["motion"] == {"inputs": [["15", "file"]]}
+    assert got["parameters"]["fps"] == {"inputs": [["20", "fps"], ["27", "fps"]]}
+    assert (got["label"], got["workflow"]) == ("X", "x.json")
+    for name, text in (("sound", sound), ("both", both), ("bad", "not [")):
+        assert (folder / f"{name}.toml").read_text() == text, name
+    before = (folder / "swap.toml").read_bytes()
+    step.up(None, db)
+    assert (folder / "swap.toml").read_bytes() == before, "run again, it writes nothing"

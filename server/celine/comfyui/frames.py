@@ -1,7 +1,8 @@
 """A clip's frames, sampled at even times by ffmpeg (in the app's image), so the agent sees
 how a clip it made moves: `sample` gives each frame's index, its time and a JPEG of it, the
 longer side at most EDGE pixels. Nothing here is stored; video_generator__look keeps what it
-shows with its call. `lasts` reads how long a track or a clip lasts."""
+shows with its call. `lasts` reads how long a track or a clip lasts, `stream` how many
+frames a clip has, their rate and its size."""
 from __future__ import annotations
 
 import json
@@ -26,6 +27,15 @@ class Frame:
     index: int              # its frame number, from 0
     seconds: float          # its time in the clip
     jpeg: bytes
+
+
+@dataclass(frozen=True)
+class Stream:
+    """A clip's picture as ffprobe reads it."""
+    frames: int
+    fps: float
+    width: int
+    height: int
 
 
 def picks(total: int, n: int) -> list[int]:
@@ -74,22 +84,40 @@ async def audio_streams(data: bytes) -> int:
         return len(probe.get("streams") or [])
 
 
+async def _probe(clip: Path) -> Stream:
+    """The first video stream of the file `clip`: its frames counted, their rate, its size."""
+    probe = json.loads(await _run(
+        "ffprobe", "-v", "error", "-select_streams", "v:0", "-count_packets", "-show_entries",
+        "stream=nb_read_packets,avg_frame_rate,width,height", "-of", "json", str(clip)))
+    try:
+        s = probe["streams"][0]
+        num, _, den = str(s["avg_frame_rate"]).partition("/")
+        return Stream(int(s["nb_read_packets"]), float(num) / float(den or 1),
+                      int(s["width"]), int(s["height"]))
+    except (KeyError, IndexError, ValueError, ZeroDivisionError):
+        raise FramesError("ffprobe found no video stream in the clip.") from None
+
+
+async def stream(data: bytes, ext: str) -> Stream:
+    """The picture of the clip `data`, a file of type `ext` ("mp4"): its frames, their rate
+    and its size."""
+    with tempfile.TemporaryDirectory(prefix="celine-frames-") as tmp:
+        clip = Path(tmp) / f"clip.{ext}"
+        clip.write_bytes(data)
+        got = await _probe(clip)
+    if got.frames <= 0 or got.fps <= 0:
+        raise FramesError("ffprobe found no frames in the clip.")
+    return got
+
+
 async def sample(data: bytes, n: int) -> tuple[int, list[Frame]]:
     """(how many frames the clip `data`, an MP4, has; `n` of them, spread evenly from its
     first to its last)."""
     with tempfile.TemporaryDirectory(prefix="celine-frames-") as tmp:
         clip = Path(tmp) / "clip.mp4"
         clip.write_bytes(data)
-        probe = json.loads(await _run(
-            "ffprobe", "-v", "error", "-select_streams", "v:0", "-count_packets",
-            "-show_entries", "stream=nb_read_packets,avg_frame_rate", "-of", "json", str(clip)))
-        try:
-            stream = probe["streams"][0]
-            total = int(stream["nb_read_packets"])
-            num, _, den = str(stream["avg_frame_rate"]).partition("/")
-            fps = float(num) / float(den or 1)
-        except (KeyError, IndexError, ValueError, ZeroDivisionError):
-            raise FramesError("ffprobe found no video stream in the clip.") from None
+        got = await _probe(clip)
+        total, fps = got.frames, got.fps
         chosen = picks(total, n)
         select = "+".join(f"eq(n\\,{i})" for i in chosen)
         await _run("ffmpeg", "-v", "error", "-i", str(clip), "-vf",
