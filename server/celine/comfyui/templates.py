@@ -6,12 +6,13 @@ lists each template with its title, description, tags, models and the files it r
 /templates/<name>.json gives one as ComfyUI's page draws it, a graph of nodes and links with each node's widget
 values as a bare list. `api` turns that into {id: {class_type, inputs}} with what ComfyUI says of its nodes
 (/object_info): each widget value is named by the node's inputs in their order, a subgraph's nodes come out
-under its node's id ("340:286"), with what goes in and out of it wired through, and what only the page draws
+under its node's id ("340:286"), with what goes in and out of it wired through (a value its node shows as an
+inner node's widget reaches every input it feeds with that widget's value), and what only the page draws
 goes: notes, reroutes (their links pass through), the page's own primitives (their value goes into what they
 feed), the page's views (PAGE_VIEWS, named in `left_out`), nodes that are off (mode 2) and nodes bypassed
 (mode 4: what feeds one goes on to what it fed, by type).
-What it could not place is said, not guessed. Only templates that run on this machine are listed: none of
-ComfyUI's paid cloud nodes."""
+What it could not place is said, not guessed, a linked input left without a value too. Only templates that run
+on this machine are listed: none of ComfyUI's paid cloud nodes."""
 from __future__ import annotations
 
 import json
@@ -285,7 +286,30 @@ def api(page: dict[str, Any], info: dict[str, Any]) -> Result:
         for x, v in zip(widgets, values):
             if x.get("name") == name:
                 return ("value", v)
-        return None
+        return promoted(scope, k)
+
+    def promoted(scope: tuple, k: int) -> tuple | None:
+        """The value of a subgraph input its node shows as an inner node's widget (the page's proxyWidgets,
+        which save no widgets_values on the subgraph's node): that widget's value on the inner node it feeds,
+        the shown one first."""
+        g, _path, _parent, inst = scope
+        shown = [(str(p[0]), str(p[1])) for p in (inst.get("properties") or {}).get("proxyWidgets") or []
+                 if isinstance(p, list) and len(p) == 2]
+        found: list[tuple[bool, Any]] = []
+        for o, s, t, ts in g.links.values():
+            node = g.nodes.get(t)
+            ins = (node or {}).get("inputs") or []
+            if o != -10 or s != k or node is None or ts >= len(ins):
+                continue
+            widget = str((ins[ts].get("widget") or {}).get("name") or "")
+            entry = info.get(str(node.get("type")))
+            wv = node.get("widgets_values")
+            if not widget or entry is None or not isinstance(wv, list):
+                continue
+            named, _bad = widget_values(str(node.get("type")), entry, list(wv))
+            if widget in named:
+                found.append(((str(t), widget) not in shown, named[widget]))
+        return ("value", min(found, key=lambda f: f[0])[1]) if found else None
 
     def walk(scope: tuple) -> None:
         g, path, _parent, _inst = scope
@@ -313,15 +337,18 @@ def api(page: dict[str, Any], info: dict[str, Any]) -> Result:
             inputs, bad = widget_values(typ, entry, list(node.get("widgets_values") or [])
                                         if isinstance(node.get("widgets_values"), list) else [])
             res.problems += [f"Node {aid}: {b}." for b in bad]
+            declared = {n for part in ("required", "optional") for n in (entry.get("input") or {}).get(part) or {}}
             for i, slot in enumerate(node.get("inputs") or []):
                 if slot.get("link") is None:
                     continue
                 got = resolve_link(scope, int(slot["link"]))
                 name = str(slot.get("name"))
                 if got is None:
-                    if name not in inputs:
-                        continue
-                elif got[0] == "link":
+                    if name not in inputs and name not in declared:
+                        res.problems.append(f"Node {aid} ({typ}) has no {name}: the link into it leads to no "
+                                            f"value.")
+                    continue
+                if got[0] == "link":
                     inputs[name] = [got[1], got[2]]
                 else:
                     inputs[name] = got[1]

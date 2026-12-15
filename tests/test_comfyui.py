@@ -860,6 +860,53 @@ def test_a_template_comes_out_in_api_format_as_its_page_runs_it():
         TEMPLATE_INFO["VAEEncode"] = _spec(("pixels", ["IMAGE", {}]), ("vae", ["VAE", {}]))
 
 
+def test_a_subgraph_value_shown_from_an_inner_widget_reaches_every_input_it_feeds():
+    """A subgraph's node that shows its values as inner nodes' widgets (the page's proxyWidgets, no
+    widgets_values of its own): each value is the shown widget's, and reaches a math node's sockets too; a
+    socket whose link leads to no value is named (bug 184)."""
+    from celine.comfyui import templates as templates_mod
+    info = {**TEMPLATE_INFO,
+            "PrimitiveInt": _spec(("value", ["INT", {"control_after_generate": "fixed"}])),
+            "ComfyMathExpression": _spec(
+                ("expression", ["STRING", {"multiline": True}]),
+                ("values", ["COMFY_AUTOGROW_V3", {"template": {"input": {"required": {
+                    "value": ["FLOAT,INT,BOOLEAN", {}]}}}, "names": ["a", "b", "c"], "min": 1}]))}
+
+    def n(nid, typ, inputs=(), widgets=(), mode=0):
+        return {"id": nid, "type": typ, "mode": mode, "inputs": list(inputs), "outputs": [],
+                "widgets_values": list(widgets)}
+
+    def widget(name, lid):
+        return {"name": name, "type": "INT", "widget": {"name": name}, "link": lid}
+
+    def socket(name, lid):
+        return {"name": name, "type": "FLOAT,INT,BOOLEAN", "link": lid}
+
+    def link(lid, origin, slot, target, tslot):
+        return {"id": lid, "origin_id": origin, "origin_slot": slot, "target_id": target, "target_slot": tslot}
+
+    sub = {"id": "sg-two", "inputs": [{"name": "length", "type": "INT"}, {"name": "overlap", "type": "INT"}],
+           "nodes": [n(64, "PrimitiveInt", [widget("value", 201)], [17, "fixed"]),
+                     n(60, "PrimitiveInt", [widget("value", 202)], [49, "fixed"]),
+                     n(61, "PrimitiveInt", [widget("value", 203)], [3, "fixed"]),
+                     n(62, "ComfyMathExpression", [socket("values.a", 204), socket("values.b", 205),
+                                                   socket("values.c", 206), socket("values.d", None)],
+                       ["(a - b) * c"]),
+                     n(63, "PrimitiveInt", widgets=[2, "fixed"], mode=2)],
+           "links": [link(201, -10, 0, 64, 0), link(202, -10, 0, 60, 0), link(203, -10, 1, 61, 0),
+                     link(204, -10, 0, 62, 0), link(205, -10, 1, 62, 1), link(206, 63, 0, 62, 2)]}
+    shell = n(20, "sg-two", [{"name": "length", "label": "frames", "type": "INT",
+                              "widget": {"name": "length"}, "link": None}])
+    shell["properties"] = {"proxyWidgets": [["60", "value"], ["61", "value"]]}
+    res = templates_mod.api({"nodes": [shell], "links": [], "definitions": {"subgraphs": [sub]}}, info)
+    assert res.graph["20:62"]["inputs"] == {"expression": "(a - b) * c", "values.a": 49, "values.b": 3}
+    assert res.graph["20:64"]["inputs"] == {"value": 49}, "the shown widget's value, not its own"
+    assert res.placed == {"frames": ["20:64 value", "20:60 value", "20:62 values.a"],
+                          "overlap": ["20:61 value", "20:62 values.b"]}
+    assert res.problems == ["Node 20:62 (ComfyMathExpression) has no values.c: the link into it leads to "
+                            "no value."]
+
+
 async def test_the_templates_are_listed_and_one_is_read_as_a_workflow(app, store):
     """list_templates lists the ones that run here, by words; read_template gives one in API format with
     where its values went, the files it reads and saves and those ComfyUI lacks, in parts when long."""
